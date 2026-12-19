@@ -165,7 +165,6 @@ extern "system" {
 #[link(name = "wtsapi32")]
 extern "system" {
     fn WTSQueryUserToken(session_id: u32, token: *mut Handle) -> Bool;
-    fn WTSGetActiveConsoleSessionId() -> u32;
 }
 
 /// Session id of the calling process (0 for a Windows service).
@@ -180,16 +179,28 @@ pub fn current_session_id() -> u32 {
     }
 }
 
-/// Active interactive console session when it differs from the caller's own
-/// session. `None` when running inside that session or when nobody is logged
-/// on to the console.
+/// Preferred active interactive user session when it differs from the
+/// caller's own session. `None` when running inside a user session or when no
+/// signed-in user is attached to an active session.
+///
+/// Unlike the old implementation this does not trust
+/// `WTSGetActiveConsoleSessionId()`: when the user connects over RDP the
+/// physical console session may be sitting at the logon screen with nobody
+/// signed in, so `WTSQueryUserToken(console)` fails with ERROR_NO_TOKEN.
+#[allow(dead_code)]
 pub fn user_session_for_service() -> Option<u32> {
-    let sid = unsafe { WTSGetActiveConsoleSessionId() };
-    if sid == u32::MAX || sid == 0 || sid == current_session_id() {
-        None
-    } else {
-        Some(sid)
+    user_sessions_for_service(None).into_iter().next()
+}
+
+/// Ordered active interactive user sessions with a signed-in user that the
+/// session-0 service may launch processes in. Empty outside session 0 (a
+/// console-mode service uses normal child processes) and when no user is
+/// signed in to an active session.
+pub fn user_sessions_for_service(preferred: Option<u32>) -> Vec<u32> {
+    if current_session_id() != 0 {
+        return Vec::new();
     }
+    wallpaper_core::sysinfo::active_user_sessions(preferred)
 }
 
 fn wide(s: &OsStr) -> Vec<u16> {
@@ -333,14 +344,11 @@ fn create_inheritable_pipe() -> Result<(OwnedHandle, OwnedHandle), String> {
     Ok((wrap(read), wrap(write)))
 }
 
-/// Start `exe` with `args` in the active interactive user session using the
-/// logged-in user's token. Only call when [`user_session_for_service`] is
-/// `Some`; returns an error if the token or process creation fails.
-///
-/// Stdin/stdout are connected to anonymous pipes; stderr goes to NUL.
-pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<SessionProc, String> {
-    let session = user_session_for_service()
-        .ok_or_else(|| "no interactive user session is available".to_string())?;
+/// Create a process in one specific `session` using that session's user token.
+/// Errors are `(message, transient)`: `transient` is true for the
+/// ERROR_NO_TOKEN race where the session exists but its user token is not
+/// ready yet.
+fn spawn_in_session_once(session: u32, exe: &Path, args: &[OsString]) -> Result<SessionProc, (String, bool)> {
     let mut sa = SecurityAttributes {
         n_length: std::mem::size_of::<SecurityAttributes>() as u32,
         lp_security_descriptor: std::ptr::null_mut(),
@@ -349,10 +357,14 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
 
     let mut user_token: Handle = std::ptr::null_mut();
     if unsafe { WTSQueryUserToken(session, &mut user_token) } == 0 || user_token.is_null() {
-        return Err(format!(
-            "WTSQueryUserToken(session {session}): {}",
-            std::io::Error::last_os_error()
-        ));
+        let err = std::io::Error::last_os_error();
+        let transient = err.raw_os_error() == Some(1008); // ERROR_NO_TOKEN
+        let msg = if transient {
+            format!("session {session}: WTSQueryUserToken: no user token yet ({err})")
+        } else {
+            format!("session {session}: WTSQueryUserToken failed: {err}")
+        };
+        return Err((msg, transient));
     }
     let user_token = wrap(user_token);
 
@@ -368,7 +380,13 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
         )
     };
     if dup_ok == 0 || primary_raw.is_null() {
-        return Err(format!("DuplicateTokenEx: {}", std::io::Error::last_os_error()));
+        return Err((
+            format!(
+                "session {session}: DuplicateTokenEx: {}",
+                std::io::Error::last_os_error()
+            ),
+            false,
+        ));
     }
     let primary = wrap(primary_raw);
     drop(user_token);
@@ -392,13 +410,25 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
     }
     let _env_guard = EnvGuard(env);
 
-    let (stdin_read, stdin_write) = create_inheritable_pipe()?;
+    let (stdin_read, stdin_write) = create_inheritable_pipe().map_err(|e| (format!("session {session}: {e}"), false))?;
     if unsafe { SetHandleInformation(stdin_write.as_raw_handle() as Handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
-        return Err(format!("SetHandleInformation(stdin): {}", std::io::Error::last_os_error()));
+        return Err((
+            format!(
+                "session {session}: SetHandleInformation(stdin): {}",
+                std::io::Error::last_os_error()
+            ),
+            false,
+        ));
     }
-    let (stdout_read, stdout_write) = create_inheritable_pipe()?;
+    let (stdout_read, stdout_write) = create_inheritable_pipe().map_err(|e| (format!("session {session}: {e}"), false))?;
     if unsafe { SetHandleInformation(stdout_read.as_raw_handle() as Handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
-        return Err(format!("SetHandleInformation(stdout): {}", std::io::Error::last_os_error()));
+        return Err((
+            format!(
+                "session {session}: SetHandleInformation(stdout): {}",
+                std::io::Error::last_os_error()
+            ),
+            false,
+        ));
     }
     let nul_name: Vec<u16> = "NUL".encode_utf16().chain(std::iter::once(0)).collect();
     let nul_raw = unsafe {
@@ -413,7 +443,10 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
         )
     };
     if nul_raw == INVALID_HANDLE_VALUE || nul_raw.is_null() {
-        return Err(format!("CreateFileW(NUL): {}", std::io::Error::last_os_error()));
+        return Err((
+            format!("session {session}: CreateFileW(NUL): {}", std::io::Error::last_os_error()),
+            false,
+        ));
     }
     let nul = wrap(nul_raw);
 
@@ -454,10 +487,13 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
         )
     };
     if ok == 0 || pi.h_process.is_null() {
-        return Err(format!(
-            "CreateProcessAsUserW({}, session {session}): {}",
-            exe.display(),
-            std::io::Error::last_os_error()
+        return Err((
+            format!(
+                "session {session}: CreateProcessAsUserW({}): {}",
+                exe.display(),
+                std::io::Error::last_os_error()
+            ),
+            false,
         ));
     }
     drop(nul);
@@ -483,6 +519,84 @@ pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<Ses
     })
 }
 
+/// Start `exe` with `args` in an active interactive user session that has a
+/// signed-in user.
+///
+/// Candidate sessions are ordered with `preferred` first, then the console
+/// session when it has a user, then the newest remaining active session (see
+/// [`wallpaper_core::sysinfo::select_user_sessions`]). For each candidate
+/// `WTSQueryUserToken` is retried up to three times, 150 ms apart and
+/// re-enumerating sessions in between, because a session that is signing in
+/// or reconnecting can transiently fail with ERROR_NO_TOKEN (1008). The error
+/// lists every failed attempt.
+///
+/// Stdin/stdout are connected to anonymous pipes; stderr goes to NUL.
+pub fn spawn_in_user_session(
+    exe: &Path,
+    args: &[OsString],
+    preferred: Option<u32>,
+) -> Result<SessionProc, String> {
+    let mut candidates = user_sessions_for_service(preferred);
+    if candidates.is_empty() {
+        let observed: Vec<String> = wallpaper_core::sysinfo::enumerate_sessions()
+            .into_iter()
+            .map(|s| {
+                format!(
+                    "session {} [{}] user={} state={}",
+                    s.id,
+                    if s.station.is_empty() { "?" } else { &s.station },
+                    if s.user.is_empty() { "none" } else { &s.user },
+                    s.state
+                )
+            })
+            .collect();
+        return Err(format!(
+            "no active interactive session with a signed-in user is available ({} observed)",
+            if observed.is_empty() {
+                "no sessions".to_string()
+            } else {
+                observed.join("; ")
+            }
+        ));
+    }
+    let mut attempts: Vec<String> = Vec::new();
+    for round in 0..3 {
+        let mut transient = false;
+        for &session in &candidates {
+            match spawn_in_session_once(session, exe, args) {
+                Ok(proc) => return Ok(proc),
+                Err((msg, is_transient)) => {
+                    transient |= is_transient;
+                    if attempts.last().map(String::as_str) != Some(msg.as_str()) {
+                        tracing::warn!("Interactive-session launch attempt failed: {msg}");
+                        attempts.push(msg);
+                    }
+                }
+            }
+        }
+        if !transient || round == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        candidates = user_sessions_for_service(preferred);
+        if candidates.is_empty() {
+            attempts.push("retry: no active interactive session with a signed-in user".to_string());
+            break;
+        }
+    }
+    Err(format!(
+        "could not start {} in an interactive user session: {}",
+        exe.display(),
+        attempts.join("; ")
+    ))
+}
+
+/// Start `exe` in the first eligible interactive user session.
+#[allow(dead_code)]
+pub fn spawn_in_active_user_session(exe: &Path, args: &[OsString]) -> Result<SessionProc, String> {
+    spawn_in_user_session(exe, args, None)
+}
+
 /// Locate `WallpaperAIInferenceWorker.exe` for an installation or dev tree.
 pub fn find_worker_exe(app_home: &Path) -> PathBuf {
     for p in [
@@ -502,6 +616,7 @@ pub fn probe_engine_in_user_session(
     app_home: &Path,
     engine_dir: &Path,
     backend: &str,
+    preferred: Option<u32>,
 ) -> Result<Vec<DeviceInfo>, String> {
     let worker = find_worker_exe(app_home);
     if !worker.is_file() {
@@ -511,7 +626,7 @@ pub fn probe_engine_in_user_session(
         OsString::from("--probe-devices"),
         engine_dir.as_os_str().to_os_string(),
     ];
-    let mut proc = spawn_in_active_user_session(&worker, &args)?;
+    let mut proc = spawn_in_user_session(&worker, &args, preferred)?;
     drop(proc.stdin.take());
     let mut stdout = proc.stdout.take().ok_or_else(|| "worker probe stdout unavailable".to_string())?;
     let reader = std::thread::spawn(move || {
@@ -552,6 +667,7 @@ pub fn cached_probe(
     engine_dir: &Path,
     backend: &str,
     ttl: Duration,
+    preferred: Option<u32>,
 ) -> Result<Vec<DeviceInfo>, String> {
     let key = engine_dir.to_string_lossy().to_string();
     if let Some((t, v)) = cache.lock().unwrap().get(&key) {
@@ -559,7 +675,7 @@ pub fn cached_probe(
             return Ok(v.clone());
         }
     }
-    let res = probe_engine_in_user_session(app_home, engine_dir, backend);
+    let res = probe_engine_in_user_session(app_home, engine_dir, backend, preferred);
     if let Ok(v) = &res {
         cache.lock().unwrap().insert(key, (Instant::now(), v.clone()));
     }

@@ -40,22 +40,38 @@ claims of failure or success.
   `docs\BUILD.md`); the SDK itself is a build-time tool and is not shipped.
 - **Vulkan inside the Windows service (GPU-PV session-0 limitation and
   workaround).** On this Hyper-V GPU-PV guest the NVIDIA Vulkan driver only
-  enumerates the GPU in the active interactive user session (session 1). A
-  worker started by the LocalSystem service in session 0 saw only the CPU device
-  and the Vulkan engine silently generated on the CPU while history recorded
-  `backend = "vulkan"`. The service now launches `WallpaperAIInferenceWorker.exe`
-  (and short-lived device probes) in the active console user session through
-  `WTSQueryUserToken` + `DuplicateTokenEx` + `CreateProcessAsUserW`
-  (`crates\wallpaper-service\src\winsession.rs`); the worker then genuinely uses
-  `Vulkan0` and `nvidia-smi` shows RTX 4060 load during the job. Both the runner
-  pre-flight and `Engine::load` reject a GPU backend when no device of that
-  backend is exposed, so without a logged-in interactive user (or on a machine
-  where the driver still hides the GPU) a GPU job fails with a clear message
-  instead of silently running on CPU. The worker launched in the user session
-  runs as that interactive user and therefore needs access to the model/image
-  paths the service passes (normal per-user `%LocalAppData%\WallpaperAI` layout).
-  Console-mode (`--console`) services running in the user session spawn the
-  worker normally.
+  enumerates the GPU in an interactive user session, not in the LocalSystem
+  service's session 0. A worker started by the service in session 0 saw only
+  the CPU device and the Vulkan engine silently generated on the CPU while
+  history recorded `backend = "vulkan"`. The service now enumerates WTS
+  sessions (`WTSEnumerateSessionsW`/`WTSQuerySessionInformationW`), chooses a
+  user session (active RDP/interactive session preferred, then a console
+  session with a signed-in user, then the newest; the service's own session is
+  excluded; console-mode services keep using normal child processes) and
+  launches `WallpaperAIInferenceWorker.exe` (and short-lived device probes) in
+  that session through `WTSQueryUserToken` + `DuplicateTokenEx` +
+  `CreateProcessAsUserW` (`crates\wallpaper-core\src\sysinfo.rs`,
+  `crates\wallpaper-service\src\winsession.rs`, `state.rs`, `runner.rs`). This
+  matters when Windows reports the console session as
+  `WTSGetActiveConsoleSessionId()` while nobody is signed in there and the real
+  user is in an active RDP session (verified live: `rdp-tcp#0` session 1 for
+  `user`, console session 2 Connected with no user; worker launched in session
+  1 and `nvidia-smi` showed RTX 4060 load). Token acquisition retries 3×150 ms
+  and re-enumerates sessions. Both the runner pre-flight and `Engine::load`
+  reject a GPU backend when no device of that backend is exposed, so without a
+  logged-in interactive user (or on a machine where the driver still hides the
+  GPU) a GPU job fails with a clear message instead of silently running on CPU.
+  The worker launched in the user session runs as that interactive user and
+  therefore needs access to the model/image paths the service passes (normal
+  per-user `%LocalAppData%\WallpaperAI` layout). A 5 s runner ticker restarts
+  the worker if its session disappears or if it still runs in the service
+  session while a user session is available; an unexpected worker exit
+  mid-job is detected immediately, the job is marked `interrupted`, and the
+  worker is respawned in the user session (~1.5–2 s; verified live). Live
+  logoff, RDP disconnect/reconnect, second-user-session creation and fast user
+  switching were **NOT TESTED** without losing the remote session in this VM;
+  the selection and restart decisions are covered by unit tests
+  (`select_user_sessions`, `worker_restart_follows_interactive_session_liveness`).
 
 ## Performance and memory
 
@@ -72,9 +88,13 @@ claims of failure or success.
   not linger as an orphan holding the ≈1.6 GB model. SCM restarts the service
   using failure actions 5 s / 15 s / 60 s (reset after 86400 s without failure);
   note that a second crash within that period waits 15 s, not 5 s. The running
-  job is marked `interrupted` by the restarted service. After an external kill
-  of the worker (service still alive), `status.worker` may report the previous
-  state until `RestartWorker` or the next job.
+  job is marked `interrupted` by the restarted service. When the worker is
+  killed while the service stays alive, an active job is marked `interrupted`
+  and the runner restarts the worker after a 1500 ms backoff in the user
+  session (new PID, `restarts` incremented; measured 1966 ms from kill to the
+  respawned worker in the installed verification). Killing an **idle** worker
+  is not noticed by the session ticker; it is detected on the next job/probe
+  write or via `RestartWorker`.
 - Peak memory for a job includes the 1.46 GiB model plus activations; on an
   8 GB RAM machine a full-size generation can still fail or thrash under memory
   pressure. Quiet mode's
@@ -116,10 +136,14 @@ claims of failure or success.
   cancelled, not boosted.
 - **Presence boost and user-switch cancellation are verified by logic tests and
   simulated agent polls, not by a real second Windows user account / fast user
-  switching on this machine** (see `docs/TEST_RESULTS.md`). The service prefers
-  the active console session; a GUI running in a different simultaneous session
-  (RDP) is not the interactive owner, its background jobs are not served and
-  its manual jobs do not auto-apply to the console desktop.
+  switching on this machine** (see `docs/TEST_RESULTS.md`). User resolution
+  prefers a console session with a signed-in user, then the most recently seen
+  online agent's session, then the first active user session from WTS
+  enumeration (with an RDP-only logon, session 1 is the interactive owner).
+  When several active user sessions exist only the selected one owns
+  background work; a GUI running in a different simultaneous session is not
+  the interactive owner, its background jobs are not served and its manual
+  jobs do not auto-apply to the selected user's desktop.
 - Building the C++ engine and the Rust workspace in parallel can exhaust RAM on
   low-memory machines. Use `-Jobs 1` and `CARGO_BUILD_JOBS=1` there; a parallel
   Cargo build on the 8 GB test machine failed once with
@@ -221,8 +245,21 @@ claims of failure or success.
   left-click show and the three-item context menu where the session allowed
   automation; see `docs/TEST_RESULTS.md`).
 - The GUI is a Slint desktop window; it relies on the OS for window chrome and
-  DPI scaling. Accessibility (screen readers) and keyboard navigation were not
+  DPI scaling. The main window is resizable (initial client size 1120×664,
+  minimum 1000×600; Win32 window style includes `WS_THICKFRAME` and the
+  maximize/minimize boxes) and lays out its content responsively; the Backend
+  monitor strip is collapsed to a 28 px header by default and expands to 58 px
+  on click. Resizing was verified programmatically (1320×700) and the minimum
+  size with a simulated mouse drag to 800×500 stopping at 1016×639 window size
+  (1000×600 client); per-monitor DPI scaling and high-contrast themes were not
+  exercised. Accessibility (screen readers) and keyboard navigation were not
   tested.
+- All five executables (GUI, service, agent, worker, installer) embed the
+  application icon as a Win32 icon resource (multi-size ICO 16–256 px) and the
+  GUI also uses the 256 px PNG as its Slint window icon; title-bar and
+  extracted-resource icons were verified on the installed build. Windows may
+  cache stale taskbar/Explorer icons for the same path after an upgrade, in
+  which case Explorer or the icon cache needs a refresh.
 - Theme support covers standard light/dark Windows modes and the DWM accent
   color. Windows Contrast Themes (high contrast) and "Show accent color on
   title bars" are not specifically handled; the window title bar stays on the
@@ -273,10 +310,11 @@ claims of failure or success.
   The CPU engine keeps reporting the PDH `0.0%` (it does no GPU work) and
   occasional PDH read failures (`0xC0000BBA`) still yield `gpu_percent = null`
   (`n/a`). Counter names are English-only by design (`PdhAddEnglishCounterW`).
-- The strip is a 30 px bar above the toast line; long values are elided on
-  narrow windows. Disk I/O rates are process transfer counters and include
-  pagefile-backed/file I/O attributed to the service/worker (e.g. model load
-  read spikes and log writes).
+- The Backend monitor is a collapsible 28 px header bar at the bottom of the
+  window (expanded to a 58 px panel with metrics on click); long values are
+  elided on narrow windows. Disk I/O rates are process transfer counters and
+  include pagefile-backed/file I/O attributed to the service/worker (e.g. model
+  load read spikes and log writes).
 
 ## Features explicitly out of scope or placeholder
 
@@ -297,12 +335,15 @@ claims of failure or success.
   multi-monitor setup (the test machine reports a single active display; three
   display entries appeared in enumeration, one active).
 - The service resolves the interactive user's data directory from the active
-  console session. Fast user switching triggers background-job cancellation and
-  scheduler ownership transfer (the interactive owner is re-evaluated from WTS
-  and agent polls), but the database, models and settings directory is resolved
-  at service start and is not switched per user; multiple simultaneous
-  interactive sessions share the active console user's data directory and only
-  the console user receives wallpaper actions.
+  interactive user session (the same WTS session enumeration as the worker
+  launcher: preferred active session, then a console session with a signed-in
+  user, then the newest; in an RDP-only logon this is the active RDP user, not
+  the empty console session). Fast user switching triggers background-job
+  cancellation and scheduler ownership transfer (the interactive owner is
+  re-evaluated from WTS and agent polls), but the database, models and settings
+  directory is resolved at service start and is not switched per user; multiple
+  simultaneous active interactive sessions share the selected user's data
+  directory and only the selected active user receives wallpaper actions.
 
 ## Build/package
 

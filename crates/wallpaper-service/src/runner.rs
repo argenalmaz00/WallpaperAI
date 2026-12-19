@@ -73,7 +73,31 @@ struct WorkerProc {
     stdin: WorkerStdin,
     events: mpsc::UnboundedReceiver<WorkerEvent>,
     pid: u32,
+    /// Session the worker process runs in. `Some` only for workers started
+    /// in an interactive user session via `CreateProcessAsUserW`; `None` for
+    /// ordinary child processes (console mode or service session 0).
+    session: Option<u32>,
     alive: bool,
+}
+
+/// Whether an existing inference worker must be restarted because the
+/// interactive session it was launched in is gone (or because it still runs
+/// in the service session while a user session is available).
+///
+/// Console-mode services (`service_session != 0`) manage the worker as an
+/// ordinary child and never restart it for session reasons.
+fn worker_needs_restart(
+    worker_session: Option<u32>,
+    live_sessions: &[u32],
+    service_session: u32,
+) -> bool {
+    if service_session != 0 {
+        return false;
+    }
+    match worker_session {
+        Some(ws) => !live_sessions.contains(&ws),
+        None => !live_sessions.is_empty(),
+    }
 }
 
 fn dispatch_worker_line(line: &str, tx: &mpsc::UnboundedSender<WorkerEvent>) {
@@ -110,14 +134,23 @@ impl WorkerProc {
         };
         // A Windows service runs in session 0. GPU drivers on this machine
         // (Hyper-V GPU-PV) only expose the GPU to the interactive user
-        // session, so launch the worker with the logged-in user's token.
-        let cross_session =
-            crate::winsession::current_session_id() == 0
-                && crate::winsession::user_session_for_service().is_some();
+        // session, so launch the worker with the token of an active signed-in
+        // user session (preferring the session reported as interactive in
+        // the presence snapshot, otherwise the console session with a user,
+        // otherwise any active RDP session). Ordinary child processes are
+        // only used from a user session or when nobody is signed in.
+        let preferred = if crate::winsession::current_session_id() == 0 {
+            state.presence().session_id
+        } else {
+            None
+        };
+        let cross_session = crate::winsession::current_session_id() == 0
+            && !crate::winsession::user_sessions_for_service(preferred).is_empty();
         let (mut me, launched_in) = if cross_session {
-            let mut proc = crate::winsession::spawn_in_active_user_session(
+            let mut proc = crate::winsession::spawn_in_user_session(
                 &exe,
                 &[std::ffi::OsString::from("--stdio")],
+                preferred,
             )
             .map_err(|e| format!("spawn worker in interactive user session: {e}"))?;
             let stdin_file = proc.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
@@ -142,6 +175,7 @@ impl WorkerProc {
                 stdin: WorkerStdin::Session(tokio::fs::File::from_std(stdin_file)),
                 events: rx,
                 pid,
+                session: Some(session),
                 alive: true,
             };
             (me, format!("session {session}"))
@@ -173,6 +207,7 @@ impl WorkerProc {
                 stdin: WorkerStdin::Tokio(stdin),
                 events: rx,
                 pid,
+                session: None,
                 alive: true,
             };
             (me, "service session".to_string())
@@ -225,13 +260,85 @@ fn set_worker_status(state: &Arc<AppState>, f: impl FnOnce(&mut WorkerStatus)) {
     f(&mut inner.worker);
 }
 
+/// Restart the worker when the interactive user session it was launched in
+/// is no longer live (for example the user signed out, switched sessions or
+/// reconnected with RDP into a new session) or when a worker running in the
+/// service session can now be moved into a freshly signed-in user session.
+///
+/// The replacement is spawned eagerly so the next job or probe uses a worker
+/// in the current interactive session.
+async fn ensure_live_worker_session(
+    state: &Arc<AppState>,
+    worker: &mut Option<WorkerProc>,
+    restarts: &mut u32,
+) {
+    let service_session = crate::winsession::current_session_id();
+    let Some(old_session) = worker.as_ref().map(|w| w.session) else {
+        return;
+    };
+    let live = crate::winsession::user_sessions_for_service(None);
+    if !worker_needs_restart(old_session, &live, service_session) {
+        return;
+    }
+    if let Some(mut w) = worker.take() {
+        let _ = tokio::time::timeout(Duration::from_secs(2), w.send(&json!({"type":"Shutdown"}))).await;
+        w.kill().await;
+    }
+    *restarts += 1;
+    tracing::warn!(
+        "Interactive session for the inference worker changed (worker session {:?}, active user sessions {:?}); restarting worker (restart #{})",
+        old_session,
+        live,
+        *restarts
+    );
+    set_worker_status(state, |s| {
+        s.alive = false;
+        s.pid = None;
+        s.session_id = None;
+        s.stage = "restarting".into();
+        s.restarts = *restarts;
+    });
+    match WorkerProc::spawn(state).await {
+        Ok(w) => {
+            set_worker_status(state, |s| {
+                s.alive = true;
+                s.pid = Some(w.pid);
+                s.session_id = w.session;
+                s.stage = "idle".into();
+                s.last_error = None;
+            });
+            *worker = Some(w);
+        }
+        Err(e) => {
+            tracing::warn!("Worker restart after session change failed: {e}");
+            set_worker_status(state, |s| {
+                s.alive = false;
+                s.pid = None;
+                s.last_error = Some(e);
+            });
+        }
+    }
+}
+
 pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<JobCommand>) {
     let mut worker: Option<WorkerProc> = None;
     let mut restarts: u32 = 0;
     let mut backoff_ms: u64 = 1500;
+    let mut session_tick = tokio::time::interval(Duration::from_secs(5));
+    session_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The first tick completes immediately; consume it so the first check
+    // happens after five seconds or when a command arrives.
+    session_tick.tick().await;
 
     loop {
-        let cmd = match rx.recv().await {
+        let cmd = tokio::select! {
+            cmd = rx.recv() => cmd,
+            _ = session_tick.tick() => {
+                ensure_live_worker_session(&state, &mut worker, &mut restarts).await;
+                continue;
+            }
+        };
+        let cmd = match cmd {
             Some(c) => c,
             None => break,
         };
@@ -245,6 +352,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                 set_worker_status(&state, |s| {
                     s.alive = false;
                     s.pid = None;
+                    s.session_id = None;
                     s.stage = "stopped".into();
                 });
                 break;
@@ -260,6 +368,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                 }
                 state.inner.lock().unwrap().worker.alive = false;
                 state.inner.lock().unwrap().worker.pid = None;
+                state.inner.lock().unwrap().worker.session_id = None;
                 state.inner.lock().unwrap().worker.stage = "idle".into();
             }
             JobCommand::Probe { model_id, model_path, respond } => {
@@ -277,6 +386,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                 if state.inner.lock().unwrap().shutdown {
                     return;
                 }
+                ensure_live_worker_session(&state, &mut worker, &mut restarts).await;
                 let Some(job) = state.take_next_job() else { break };
                 if worker.is_none() {
                     match WorkerProc::spawn(&state).await {
@@ -284,6 +394,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                             set_worker_status(&state, |s| {
                                 s.alive = true;
                                 s.pid = Some(w.pid);
+                                s.session_id = w.session;
                                 s.restarts = restarts;
                                 s.stage = "idle".into();
                                 s.last_error = None;
@@ -315,6 +426,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                     set_worker_status(&state, |s| {
                         s.alive = false;
                         s.pid = None;
+                        s.session_id = None;
                         s.stage = "restarting".into();
                         s.restarts = restarts;
                     });
@@ -338,6 +450,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                             set_worker_status(&state, |s| {
                                 s.alive = true;
                                 s.pid = Some(w.pid);
+                                s.session_id = w.session;
                                 s.stage = "idle".into();
                                 s.last_error = None;
                             });
@@ -365,15 +478,20 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
 async fn probe_with_worker(
     state: &Arc<AppState>,
     worker: &mut Option<WorkerProc>,
-    model_id: &str,
+    _model_id: &str,
     model_path: &str,
 ) -> Result<String, String> {
+    {
+        let mut restarts = state.inner.lock().unwrap().worker.restarts;
+        ensure_live_worker_session(state, worker, &mut restarts).await;
+    }
     if worker.is_none() {
         match WorkerProc::spawn(state).await {
             Ok(w) => {
                 set_worker_status(state, |s| {
                     s.alive = true;
                     s.pid = Some(w.pid);
+                    s.session_id = w.session;
                 });
                 *worker = Some(w);
             }
@@ -518,7 +636,7 @@ async fn run_job(
     let mut vram_limit_mb: Option<u32> = None;
     let mut vram_note = String::new();
     if on_gpu {
-        let devices = match state.probe_engine_fresh(&engine_dir, &backend_key) {
+        let devices = match state.probe_engine_fresh_in(&engine_dir, &backend_key, presence.session_id) {
             Ok(v) => v,
             Err(e) => {
                 fail_job(
@@ -676,6 +794,10 @@ async fn run_job(
                         return false;
                     }
                     Some(WorkerEvent::Bye) | None => {
+                        // Also flag the local handle so the runner takes the
+                        // restart branch immediately instead of dispatching the
+                        // next queued job to a dead worker.
+                        worker.alive = false;
                         mark_interrupted(state, &mut job, "Inference worker exited unexpectedly (crash or out of memory). The job was marked interrupted; use Retry to run it again.".into());
                         return false;
                     }
@@ -975,6 +1097,25 @@ mod tests {
             last_run_at: None,
             created_at: String::new(),
         }
+    }
+
+    #[test]
+    fn worker_restart_follows_interactive_session_liveness() {
+        // Console-mode services never restart workers for session reasons.
+        assert!(!worker_needs_restart(None, &[1], 1));
+        assert!(!worker_needs_restart(Some(1), &[], 1));
+        // RDP bug scenario: service in session 0, worker launched in the
+        // active RDP session 1; session 1 stays live.
+        assert!(!worker_needs_restart(Some(1), &[1], 0));
+        // Worker in session 1 while another session (2) is live: restart.
+        assert!(worker_needs_restart(Some(1), &[2], 0));
+        // Worker in the service session while a user session is live: move it.
+        assert!(worker_needs_restart(None, &[1], 0));
+        // Nobody signed in: a service-session worker is kept (CPU jobs).
+        assert!(!worker_needs_restart(None, &[], 0));
+        // No live user session: a session worker is stale and replaced (or
+        // falls back to the service session until a user signs in again).
+        assert!(worker_needs_restart(Some(1), &[], 0));
     }
 
     #[test]

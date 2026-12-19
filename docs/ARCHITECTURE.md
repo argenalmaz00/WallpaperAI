@@ -62,18 +62,22 @@ inference, or cloud API is part of the product.
   priorities); spawns `WallpaperAIInferenceWorker.exe`, tracks job progress,
   cancellation, retries, interruption on service shutdown, and output files.
   When the service runs in session 0 (SCM/LocalSystem) and a user is signed in
-  to the active console session, the worker and short-lived device probes are
-  launched in that interactive session (`winsession.rs`: `WTSQueryUserToken` +
-  `DuplicateTokenEx` + `CreateEnvironmentBlock` + `CreateProcessAsUserW` with
-  inherited pipe handles); console-mode services and the fallback path spawn a
-  normal child process. This is required on the test Hyper-V GPU-PV VM, where
-  Vulkan exposes the GPU only inside the interactive session. Before a GPU job
-  the pre-flight VRAM check only considers devices whose `backend` matches the
+  to an active interactive user session (WTS session enumeration prefers an
+  active RDP/console user session over an empty console session), the worker
+  and short-lived device probes are launched in that interactive session
+  (`winsession.rs`: `WTSQueryUserToken` + `DuplicateTokenEx` +
+  `CreateEnvironmentBlock` + `CreateProcessAsUserW` with inherited pipe
+  handles); console-mode services and the fallback path spawn a normal child
+  process. This is required on the test Hyper-V GPU-PV VM, where Vulkan
+  exposes the GPU only inside the interactive session. Before a GPU job the
+  pre-flight VRAM check only considers devices whose `backend` matches the
   selected GPU backend; if no such device is visible it fails the job with a
   clear message instead of running on the CPU and labelling it as GPU.
 - **Worker supervisor**: detects worker exit, reports `restarts`, restarts on
-  demand (`RestartWorker`) or before the next job; a dead worker never stops
-  the service.
+  demand (`RestartWorker`), before the next job, and immediately (1500 ms
+  backoff) after an unexpected exit during a job, in the user session; a 5 s
+  ticker restarts it if the user session it ran in disappears; a dead worker
+  never stops the service.
 - **Scheduler loop** (`loops.rs`): wakes periodically, syncs the interactive
   owner, checks enabled schedules and battery state, enqueues due jobs only
   while a current interactive user exists, computes next run; supports
@@ -118,10 +122,12 @@ inference, or cloud API is part of the product.
 - Per-user data: `%LocalAppData%\WallpaperAI\` (`settings.json`, `wallpaper.db`,
   `images/`, `models/`, `logs/`, `tmp/`). Override for tests:
   `WALLPAPER_AI_DATA_DIR`.
-- A service running in session 0 resolves the active console user's profile via
-  `WTSQueryUserToken` + `GetUserProfileDirectoryW`, so it uses the interactive
-  user's data instead of the SYSTEM profile. If no user is logged in it falls
-  back to `%ProgramData%\WallpaperAI\userdata`.
+- A service running in session 0 resolves the active interactive user
+  session's profile via `WTSQueryUserToken` + `GetUserProfileDirectoryW`
+  (iterating the WTS-enumerated active user sessions, so an RDP-only logon
+  uses the RDP user's profile instead of the empty console), so it uses the
+  interactive user's data instead of the SYSTEM profile. If no user is logged
+  in it falls back to `%ProgramData%\WallpaperAI\userdata`.
 - Machine-wide: `%ProgramData%\WallpaperAI\logs\service.log`.
 - Installation root: directory of the executable; override with
   `WALLPAPER_AI_HOME`. `engines/<backend>/` is resolved under that root.
@@ -208,10 +214,16 @@ inference, or cloud API is part of the product.
   unavailable", and the backend loop keeps retrying; the first successful
   status response sets `service-available = true`, removes the banner and
   refreshes the strip without restarting the GUI.
-- **Backend monitor strip**: a 30 px bar above the toast line on every page
-  shows `format_app_metrics()` of `GetAppMetrics` — service/worker PIDs, CPU %,
-  RAM working set and private MB, on-disk GB/MB, read/write KB/s and GPU % with
-  the effective backend (e.g. `[cpu]`) — refreshed every 1.2 s tick.
+- **Backend monitor strip**: a collapsible panel at the bottom of every page
+  (28 px header collapsed by default with "click to show resource usage",
+  expanded to 58 px with metrics) shows `format_app_metrics()` of
+  `GetAppMetrics` — service/worker PIDs, CPU %, RAM working set and private
+  MB, on-disk GB/MB, read/write KB/s and GPU % with the effective backend
+  (e.g. `[vulkan]`/`[cpu]`) — refreshed every 1.2 s tick.
+- **Window and chrome**: resizable Slint window with initial client size
+  1120×664 and minimum 1000×600; responsive layout; `PButton` widths follow
+  caption text; app icon embedded as a Win32 resource in all executables and
+  used as the window/taskbar icon (`assets\wallpaperai.ico` / `-256.png`).
 - Single instance via named mutex `Local\WallpaperAI.Gui`; activation events
   `Local\WallpaperAI.GuiShow` / `Local\WallpaperAI.GuiQuit`.
 - Auto-start mode: `WallpaperAI.exe --autostart` (aliases `--minimized`,

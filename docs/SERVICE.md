@@ -79,13 +79,18 @@ reader there.
 5. On `SERVICE_CONTROL_SHUTDOWN` the same shutdown path is used.
 
 The inference worker (`WallpaperAIInferenceWorker.exe`) is spawned lazily or
-on demand by the runner; it is re-spawned after a crash before the next job or
-via "Restart worker" in the GUI / `wai-cli restart-worker`. Worker crashes
-increment `worker.restarts` and never terminate the service.
+on demand by the runner. An unexpected worker exit during a job marks the job
+`interrupted` and respawns the worker after a 1500 ms backoff in the user
+session; otherwise a dead worker is replaced before the next job/probe or via
+"Restart worker" in the GUI / `wai-cli restart-worker`. A 5 s ticker restarts
+the worker if the interactive user session it ran in disappears. Worker
+restarts increment `worker.restarts` and never terminate the service.
 
 When the SCM service (LocalSystem, session 0) starts the worker while a user is
-signed in to the active console session, the worker and short-lived device
-probes are created in that interactive user session using
+signed in to an active interactive user session (WTS session enumeration
+prefers an active RDP/console user session over an empty console session), the
+worker and short-lived device probes are created in that interactive user
+session using
 `WTSQueryUserToken`/`DuplicateTokenEx`/`CreateProcessAsUserW`
 (`crates\wallpaper-service\src\winsession.rs`), with stdin/stdout pipes back to
 the service. This is needed on the Hyper-V GPU-PV test VM, where the Vulkan
@@ -161,9 +166,11 @@ The service tracks which interactive user currently owns background work and
 whether the user is present:
 
 - **User resolution** (`AppState::presence` / `sync_owner` in `state.rs`):
-  prefers the active console session (`WTSGetActiveConsoleSessionId`) when it
-  has a signed-in user (WTS user name or online agent for that session); falls
-  back to the most recently seen online agent (for RDP-only sessions).
+  prefers the console session when it has a signed-in user (WTS user name or
+  online agent for that session); otherwise the most recently seen online
+  agent's session; otherwise the first active user session from the WTS
+  enumeration (`select_user_sessions`, e.g. the active RDP session when the
+  console sits at the logon screen without a user).
 - **Presence**: lock state and idle seconds come from the online agent for the
   current session; if the agent is not running, the service uses
   `WTSSessionInfoEx` lock state and its own idle timer (only meaningful when
@@ -227,10 +234,12 @@ rights on `%ProgramData%\WallpaperAI` (shared logs), and leaves
 ACL). `LocalSystem` already has full control of user profiles, which is how the
 service reads/writes the interactive user's data from session 0.
 
-When the service runs in session 0 it resolves the active console user's
-profile via `WTSQueryUserToken` + `GetUserProfileDirectoryW`, so the database,
-models and images stay in the user's own profile rather than SYSTEM's. If no
-user is logged on, it falls back to `%ProgramData%\WallpaperAI\userdata`.
+When the service runs in session 0 it resolves the active interactive user
+session's profile (the same WTS user-session enumeration as the worker
+launcher: active RDP/console user session rather than an empty console) via
+`WTSQueryUserToken` + `GetUserProfileDirectoryW`, so the database, models and
+images stay in the user's own profile rather than SYSTEM's. If no user is
+logged on, it falls back to `%ProgramData%\WallpaperAI\userdata`.
 `WALLPAPER_AI_DATA_DIR` overrides this resolution and is intended for isolated
 tests only.
 

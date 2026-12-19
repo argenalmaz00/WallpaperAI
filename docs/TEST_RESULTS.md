@@ -22,9 +22,9 @@ PowerShell. Сеть во время тестов использовалась �
 | --- | --- | --- | --- |
 | 1 | Генерация на CPU | **PASS** | Реальные PNG через CPU-движок, smoke-тест 14/14, установленная служба, задачи `cf5bea94…`, `085e22c2…` |
 | 2 | Генерация CUDA | **NOT TESTED** | CUDA Toolkit 12.9.1 собран локально, но в госте Hyper-V GPU-PV `cuInit=2`/0 устройств — CUDA не инициализируется; CUDA-движок не собран; GPU-путь реализован через Vulkan (§9.1) |
-| 3 | Генерация Vulkan | **PASS** | Vulkan SDK 1.4.370, движок `engines\vulkan`, RTX 4060 `Vulkan0` (7,1 ГиБ свободно из 8,0); консольная служба: 128×128/2 шага 4,2 с, 512×512/8 шагов 34,0 с (PNG 262 986 Б), quiet 7,6 с; установленная служба (worker в сеансе 1): 512×512/8 шагов 5,95 с, GPU 90%, VRAM 4303 МиБ — §9 |
+| 3 | Генерация Vulkan | **PASS** | Vulkan SDK 1.4.370, движок `engines\vulkan`, RTX 4060 `Vulkan0` (7,1 ГиБ свободно из 8,0); консольная служба: 128×128/2 шага 4,2 с, 512×512/8 шагов 34,0 с (PNG 262 986 Б), quiet 7,6 с; установленная служба (worker в сеансе 1): 512×512/8 шагов 5,95 с, GPU 90%, VRAM 4303 МиБ — §9; в RDP-конфигурации (`rdp-tcp#0` сеанс 1 активен, консоль 2 без пользователя) worker запущен в сеансе 1, GPU 87%, VRAM 4090 МБ — §11 |
 | 4 | Падение GUI | **PASS** | GUI убит во время задачи `d4e27938…`, служба завершила задачу, новый GUI показал историю |
-| 5 | Падение worker | **PASS** | Worker убит (smoke и установленная служба), служба жива, `restart-worker`, следующая задача прошла; отдельно проверено падение самой службы; после исправления worker установленной службы (pid 5048, сеанс 1) убит, `restart-worker` поднял pid 9980 (сеанс 1), GPU-задача `b430d9c1…` завершилась за 4207 мс — §9.3 |
+| 5 | Падение worker | **PASS** | Worker убит (smoke и установленная служба), служба жива, `restart-worker`, следующая задача прошла; отдельно проверено падение самой службы; после исправления worker установленной службы (pid 5048, сеанс 1) убит, `restart-worker` поднял pid 9980 (сеанс 1), GPU-задача `b430d9c1…` завершилась за 4207 мс — §9.3; убийство worker в середине задачи под установленной службой — перезапуск в сеансе 1 через 1966 мс, задача `interrupted`, следующая GPU-задача прошла — §11.3 |
 | 6 | Плановая генерация | **PASS** | Расписание `79b13bb7…` на 23:54:00 → задача `e983c24f…` в 23:54:04, готова за 9206 мс |
 | 7 | Применение обоев | **PASS** | Агент в сеансе пользователя применил PNG, реестр `HKCU\Control Panel\Desktop\WallPaper`, скриншот рабочего стола |
 | 8 | Автозапуск Windows | **NOT TESTED** | Физическая перезагрузка/вход нового пользователя не выполнялись; проверены служба, SCM, ключи `Run`, скрытый `--autostart` и трей |
@@ -37,7 +37,10 @@ PowerShell. Сеть во время тестов использовалась �
 19.12.2026 на финальной сборке — см. §8. Реальная GPU-генерация через Vulkan,
 исправление работы установленной службы в сеансе 1 (worker через
 `WTSQueryUserToken`/`CreateProcessAsUserW`), защита от тихого CPU-fallback и
-выравнивание точек/иконок GUI проверены в §9.
+выравнивание точек/иконок GUI проверены в §9. Исправление выбора сеанса при
+активном RDP-сеансе и консоли без пользователя, перезапуск убитого worker в
+пользовательском сеансе, сворачиваемый Backend monitor, изменяемое окно,
+авто-ширина кнопок и встроенные иконки проверены в §11.
 
 ## 2. Сборка и артефакты
 
@@ -1381,3 +1384,267 @@ RTX 4060; установленная служба на время теста о�
   теста), `build\feat2_req_settings*.json`.
 - Тестовый адаптер (не входит в поставку, после проверок удалён из
   библиотеки): `C:\Users\user\AppData\Local\Temp\opencode\lcm-lora-sdv1-5.safetensors`.
+
+## 11. Проверка от 19.12.2026: RDP/сеанс GPU, сворачиваемый Backend monitor, изменяемое окно, кнопки и иконки
+
+### 11.1. Что исправлено и добавлено
+
+- **Выбор пользовательского сеанса при RDP (служба в сеансе 0).** В
+  конфигурации «служба LocalSystem в сеансе 0; пользователь `user` в активном
+  RDP-сеансе 1 (`rdp-tcp#0`); консольный сеанс 2 в состоянии Connected без
+  пользователя» прежний выбор по `WTSGetActiveConsoleSessionId()` указывал на
+  сеанс 2, и `WTSQueryUserToken(2)` завершался `ERROR_NO_TOKEN 1008`.
+  `crates\wallpaper-core\src\sysinfo.rs` теперь перечисляет WTS-сеансы
+  (`WTSEnumerateSessionsW` + `WTSQuerySessionInformationW`), отбирает
+  активные пользовательские сеансы (`WTSActive` с непустым именем
+  пользователя, кроме сеанса службы) в порядке: предпочтительный активный
+  сеанс → консольный с пользователем → самый новый (по id). `winsession.rs` запускает worker и короткие
+  probe в выбранном сеансе (`WTSQueryUserToken` + `DuplicateTokenEx` +
+  `CreateProcessAsUserW`) с 3 попытками по 150 мс и повторным перечислением;
+  `state.rs` использует тот же выбор для probe/presence; `Engine::load` и
+  pre-flight отклоняют GPU-бэкенд, если в процессе нет устройства этого
+  бэкенда. В `WorkerStatus` добавлено поле `session_id`, в GUI-статусе —
+  `active_session`/`active_user`.
+- **Перезапуск worker после аварийного выхода.** В `runner.rs` добавлен
+  периодический тикер (5 с) `ensure_live_worker_session`, проверяющий
+  живость сеанса worker, и проверка перед задачами/probe. Живая проверка
+  выявила реальный дефект: при неожиданном выходе worker во время задачи
+  (`WorkerEvent::Bye`/EOF) обновлялся общий статус, но локальный флаг
+  `WorkerProc.alive` оставался `true`, поэтому ветка перезапуска не
+  срабатывала до следующей задачи. Исправлено: флаг сбрасывается, runner
+  сразу перезапускает worker (backoff 1500 мс) в пользовательском сеансе.
+  Логика выбора/перезапуска покрыта юнит-тестами
+  (`worker_restart_follows_interactive_session_liveness`, тесты `sysinfo`).
+- **GUI: Backend monitor.** Панель по умолчанию свёрнута в строку-заголовок
+  28 px («Backend monitor · click to show resource usage»); клик разворачивает
+  её в панель 58 px с метриками и подписью «click to collapse», повторный клик
+  сворачивает.
+- **GUI: изменяемое окно и кнопки.** Окно `AppWindow` имеет изменяемый размер:
+  начальный клиент 1120×664, минимум 1000×600 (Win32 min track 1016×639).
+  `PButton` вычисляет ширину из предпочтительной ширины подписи + отступы с
+  эллипсисом при нехватке места; у второстепенных кнопок есть фон, рамка 1 px
+  и состояния наведения/нажатия.
+- **Иконка.** Сгенерированы `assets\wallpaperai.ico` (9 размеров: 16, 20, 24,
+  32, 40, 48, 64, 128, 256; 32 bpp) и `assets\wallpaperai-256.png`
+  (`scripts\gen_icon.py`): скруглённая индиго-плитка с горным пейзажем в белой
+  рамке и искрами ИИ. Иконка встроена Win32-ресурсом во все 5 exe
+  (`scripts\build_support\embed_icon.rs` + `build.rs` в GUI, службе, агенте,
+  worker; `SetupIconFile` в `installer\WallpaperAI.iss`) и используется как
+  `icon` окна Slint.
+
+### 11.2. Сборка, юнит-тесты и smoke (финальная сборка)
+
+- `scripts\build.ps1 -Backends @('cpu','vulkan') -SkipEngine` (Vulkan SDK
+  1.4.370, `VULKAN_SDK=D:\opencode\vulkan\sdk_final`):
+  `build\feat3_build.log` — **успешно**, `All requested build/test steps
+  completed successfully`.
+  - `cargo test --workspace --lib` — **29/29 PASS**: `wallpaper-core` 11,
+    `wallpaper-inference` 4, `wallpaper-ipc` 0, `wallpaper-scheduler` 14.
+  - `tests\smoke.ps1 -Profile release` — **14/14 PASS** (реальная CPU-генерация
+    через консольную службу, изолированный `build\smoke_data`; установленная
+    служба на момент smoke отсутствовала).
+  - Inno Setup: `Successful compile`, `D:\opencode\WallpaperAI\dist\WallpaperAI-Setup.exe`;
+    ожидаемое предупреждение `UsedUserAreasWarning` (`PrivilegesRequired=admin`
+    + per-user `{localappdata}`).
+- После исправления `alive` в `runner.rs` выполнена финальная пересборка
+  `build\feat3_build2.log` (`scripts\build.ps1 -Backends @('cpu','vulkan')
+  -SkipEngine -SkipTests`): release `Finished ... in 5m 48s`, Setup успешно
+  пересобран. Затем отдельно:
+  - `cargo test -p wallpaper-service --bin WallpaperAIService --release` —
+    **6/6 PASS** (`build\feat3_tests_service.log`), включая
+    `runner::tests::worker_restart_follows_interactive_session_liveness`,
+    `runner::tests::schedule_params_honor_per_schedule_overrides`,
+    `appmetrics::tests::gpu_instance_pid_matching`;
+  - `cargo test -p wallpaper-gui --bin WallpaperAI --release` — **5/5 PASS**
+    (`build\feat3_tests_gui.log`).
+  - Итого юнит-тестов: **40/40** (29 lib + 6 service bin + 5 gui bin).
+- Итоговые артефакты `dist` (19.12.2026, после `feat3_build2`):
+
+| Файл | Размер, байт | SHA-256 (первые 16 hex) |
+| --- | ---: | --- |
+| `dist\WallpaperAI\WallpaperAI.exe` | 21 071 872 | `9D41DA89D3F0EB05` |
+| `dist\WallpaperAI\WallpaperAIService.exe` | 5 247 488 | `B1F71422CB6C00B4` |
+| `dist\WallpaperAI\WallpaperAIUserAgent.exe` | 2 333 696 | `9002082EA618AA10` |
+| `dist\WallpaperAI\WallpaperAIInferenceWorker.exe` | 1 771 008 | `6A4A5560631335E4` |
+| `dist\WallpaperAI\tools\wai-cli.exe` | 1 709 056 | `C2A41034E6A72B5B` |
+| `dist\WallpaperAI\engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7` |
+| `dist\WallpaperAI\engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21B` |
+| `dist\WallpaperAI-Setup.exe` | 37 510 698 | `E4C64000C5B5D14D` |
+
+Моделей/LoRA в `dist\WallpaperAI` нет (проверено счётчиком файлов при
+установке: 0).
+
+### 11.3. Переустановка и проверка установленной службы в RDP-конфигурации: 32/32 PASS
+
+- `build\feat3_install.ps1` (запуск через `build\elev_run.ps1`):
+  `uninstall-app.ps1` снял старую установку, затем тихая установка
+  `dist\WallpaperAI-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  /LOG=build\feat3_install_setup.log`. Результат
+  (`build\feat3_install_result.txt`): `elevated exit code: 0`; setup exit 0;
+  служба `WallpaperAIService` — `Running`, pid **1896**, **сеанс 0**; SHA-256
+  установленных `WallpaperAI.exe`, `WallpaperAIService.exe`,
+  `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe`,
+  `engines\cpu\stable-diffusion.dll`, `engines\vulkan\stable-diffusion.dll`
+  совпадают с `dist`; в каталоге установки 0 моделей/LoRA; ключ Event Log
+  (`TypesSupported = 7`, `EventMessageFile`), обе записи
+  `HKLM\...\Run` (`WallpaperAIUserAgent`, `WallpaperAI --autostart`); модель и
+  `wallpaper.db` пользователя сохранены; в Event Log 5 событий ID 1001 от
+  новой службы, включая «Interactive user: user (session 1)».
+- `build\feat3_installed_verify.ps1` (не elevated, `wai-cli` из
+  `target\release\examples`, `nvidia-smi`, WTS/SCM/hash-проверки):
+  **SUMMARY: 32 passed, 0 failed**, `VERIFY_EXIT=0`
+  (`build\feat3_installed_verify.txt`).
+  - **Сеансы:** `qwinsta` — `services` сеанс 0, `>rdp-tcp#0 user 1 Активен`,
+    `console 2 Подключено` (без пользователя); служба pid 1896 в сеансе 0;
+    `wai-cli status` → `kind=STATUS`, `active_session=1`,
+    `active_user=user`, `presence=User active`; `devices` (probe, запущенный
+    службой в сеансе 1) содержит `Vulkan0` — NVIDIA GeForce RTX 4060.
+  - **Иконки:** `ExtractIconEx` вернул по 2 иконки (large/small не нулевые)
+    для `WallpaperAI.exe`, `WallpaperAIService.exe`,
+    `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe` и
+    `WallpaperAI-Setup.exe`; иконка 32×32, извлечённая из установленного
+    `WallpaperAI.exe`, сохранена в `build\feat3_icon_extracted.png` и
+    визуально совпадает с `assets\wallpaperai-256.png`.
+  - **Baseline Vulkan 512×512** (6 шагов, seed 42, `--backend vulkan`), задача
+    `89300367-409e-4c37-90fb-ac70d8cf60f3`: `completed` за 5596 мс (полное
+    наблюдение 6601 мс); worker pid **6744**, **сеанс 1**, родитель 1896
+    (служба сеанса 0); `nvidia-smi` (9 замеров): пик загрузки GPU **87 %**,
+    VRAM до **4090 МБ**; `status.worker` → `alive=true`, `pid=6744`,
+    `session_id=1`, `restarts=0`; история `backend="vulkan"`; PNG 512×512,
+    SHA-256 `6E42AEB4F589…`.
+  - **Убийство worker в середине задачи:** задача
+    `1f5fe8d9-f65d-4fef-aedb-dfdd7598270c` поставлена на 14 шагов; worker pid
+    6744 убит во время генерации. Служба осталась жива и через **1966 мс**
+    подняла новый worker pid **3452** в **сеансе 1** (родитель 1896,
+    `status.worker.session_id=1`, `restarts=1`); убитая задача завершилась
+    статусом `interrupted` с сообщением «Inference worker exited unexpectedly
+    (crash or out of memory). The job was marked interrupted; use Retry to run
+    it again.» (не осталась в `running`). Следующая задача 128×128 (Vulkan,
+    `87414f23-cf4d-43dc-b67a-6f782fe035f0`) выполнена **на том же worker pid
+    3452**: `completed`, `backend="vulkan"`, пик GPU 40 %, VRAM 3971 МБ, PNG
+    128×128. В `C:\ProgramData\WallpaperAI\logs\service.log` — записи
+    «Inference worker process started in interactive user session 1 (pid
+    3452)» и предупреждение «Inference worker stopped unexpectedly; restarting
+    in 1500 ms (restart #1)» (всего 9 совпадений «interactive user session 1»).
+  - Примечание: первый прогон до исправления `alive` дал **27 passed,
+    5 failed** — не прошли именно проверки перезапуска после убийства
+    (следующая задача уходила в мёртвый worker); после исправления
+    `runner.rs`, пересборки и переустановки — 32/32.
+
+### 11.4. GUI: скриншоты, панель монитора, размеры окна, кнопки и иконка
+
+- Установленные клиенты запущены `build\feat2_start_clients.ps1`: агент pid
+  7068 и GUI pid 7204 в сеансе 1; worker pid 3452 в сеансе 1 (родитель —
+  служба pid 1896 в сеансе 0).
+- В текущем состоянии удалённого RDP-стола `Graphics.CopyFromScreen`/`BitBlt`
+  с экрана возвращает `ERROR_INVALID_HANDLE (6)` (при этом сам рабочий стол
+  `Default` и `OpenInputDesktop` доступны). Поэтому `build\feat2_gui_shot.ps1`
+  при сбое `CopyFromScreen` снимает окно через
+  `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT=2)`; снимки ниже сделаны так
+  (`build\feat3_gui_*.png`, 1136×703 / 1320×700, включая заголовок окна).
+- `build\feat3_gui_default.png` — окно 1136×703 (клиент **1120×664**) в
+  (20,10): в заголовке иконка приложения; страница Generate с последним
+  превью (`wallpaper-20261219-185850-78399b14.png`), кнопки «Apply as
+  wallpaper», «Regenerate», «Save», «Copy image», «Open folder», «Details»,
+  «Change», «Size & settings», «Generate» — все подписи целиком, без обрезки;
+  «Generate» и «Apply as wallpaper» — акцентные, второстепенные кнопки с
+  фоном и рамкой 1 px; нижняя панель **свёрнута**: строка 28 px
+  «Backend monitor · click to show resource usage».
+- `build\feat3_gui_monitor_open.png` — панель развёрнута кликом по заголовку
+  (клиентские координаты 672,615 доставлены окну сообщениями
+  `WM_LBUTTONDOWN`/`WM_LBUTTONUP` через `PostMessage`): высота 58 px, метрики
+  `svc #1896 + worker #3452 · CPU 0.1% · RAM 140 MB (priv 226) · Disk 1.62 GB,
+  I/O 1/36 KB/s · GPU 25.0% [vulkan]`, подпись «click to collapse». Значения
+  относятся к установленной службе pid 1896 и её worker pid 3452. Повторный
+  клик по заголовку сворачивает панель обратно (после возврата окна к
+  1136×703 — `build\feat3_gui_final_collapsed.png`, клиент 1120×664, снова
+  строка 28 px «click to show resource usage»).
+- `build\feat3_gui_large.png` — окно изменено на **1320×700** (клиент
+  **1304×661**): содержимое растянулось (превью-область шире, поле промпта,
+  кнопки и панель монитора заняли всю ширину, развёрнутая панель показывает
+  `svc #1896 + worker #3452 · CPU 0.1% · RAM 140 MB (priv 226) · Disk 1.62 GB,
+  I/O 1/36 KB/s · GPU 23.0% [vulkan]`).
+  - Стиль окна `0x16CF0000` содержит `WS_THICKFRAME | WS_MAXIMIZEBOX |
+    WS_MINIMIZEBOX` (окно изменяемого размера).
+  - `WM_GETMINMAXINFO` возвращает `minTrack = 1016×639` (клиент 1000×600 +
+    невидимая рамка/заголовок 16×39); `maxTrack = 0`.
+  - В предыдущем прогоне GUI (до переустановки, `build\new_gui_*.png`)
+    интерактивный drag мышью к 800×500 остановился на 1016×639 — минимум
+    удерживает сама Windows; прямой `SetWindowPos` может обойти трекинг
+    минимума (обычное поведение Win32).
+- **Иконка:** в снимках `feat3_gui_*.png` в левом верхнем углу заголовка
+  видна новая иконка; `build\feat3_icon_extracted.png` (32×32, извлечена
+  `ExtractIconEx` из установленного `WallpaperAI.exe`) совпадает с
+  `assets\wallpaperai-256.png`; ICO содержит 9 размеров 16–256 (32 bpp).
+- **Остальные страницы GUI** (переходы по боковому меню через PostMessage,
+  окно 1136×703, панель монитора свёрнута):
+  - `build\feat3_gui_settings.png` — Settings: «Reload», «Save settings»,
+    «Default», «Validate», «Remove», «Import model…», «Open models folder»,
+    «Import LoRA…», «Open LoRA folder», «Auto | CUDA | Vulkan | CPU» — все
+    подписи целиком; строка модели `stable-diffusion-v1-5-Q4_0.gguf` (1.46 GB,
+    `ready`) с эллипсисом в описании валидации; «No LoRA adapters yet».
+  - `build\feat3_gui_status.png` — Status & Logs: Status показывает
+    `Service: Running (v1.0.0) — uptime 00:08:20 — host KOMPUTER (pid 1896)`,
+    `Worker: alive (pid 3452) — stage: idle — restarts: 1 — loaded model:
+    stable-diffusion-v1-5-Q4_0.gguf`, `Interactive user: user (session 1)`,
+    `Backend: vulkan (2 devices)`; кнопки «Restart worker», «Refresh»,
+    «Retry», «Remove» целиком; длинный текст ошибки убитой задачи в списке
+    заданий аккуратно эллиптирован («…use Retry to run it again…»).
+  - `build\feat3_gui_schedules.png` — Schedules: «Pause», «Edit», «Run»,
+    «Delete», режимы «Once | Daily | Weekly | Seasonal | Random | Interval»,
+    бэкенды «Global | Auto | CPU | Vulkan | CUDA», «Default» +
+    `stable-diffusion-v1-5-Q4_0.gguf`, «New schedule» — без обрезки;
+    «Scheduler active».
+  - `build\feat3_gui_history.png` — History: «Open folder», «Apply», «Show»,
+    «Delete» целиком во всех строках (5 записей с превью, включая
+    `128×128 … vulkan · 4s` и `512×512 … vulkan · 5s`).
+
+### 11.5. Что НЕ ТЕСТИРОВАЛОСЬ в этой итерации (честные ограничения)
+
+- **CUDA** — NOT TESTED: движок не собирался и не поставляется в этой
+  Hyper-V GPU-PV ВМ (`cuInit=2`, 0 устройств; см. §9).
+- **Живая смена/исчезновение сеанса** (реальный logoff пользователя,
+  отключение/переподключение RDP, появление второго пользователя/сеанса,
+  fast user switching) — **NOT TESTED**: в ВМ нет безопасного способа
+  выполнить это без потери удалённого доступа/сеанса. Логика покрыта
+  юнит-тестом `worker_restart_follows_interactive_session_liveness`
+  (сценарии: сеанс worker жив; сеанс исчез; worker в сеансе службы при
+  доступном пользовательском сеансе; консольный режим; пользовательских
+  сеансов нет) и тестами перечисления/выбора сеансов `sysinfo`; тикер 5 с в
+  `runner.rs` вызывает перезапуск, если сеанс worker исчез. Вживую проверен
+  только выбор активного RDP-сеанса 1 при консоли 2 без пользователя и
+  перезапуск убитого worker в этом сеансе.
+- **Убийство idle worker** (без выполняемой задачи) тикером не обнаруживается
+  (обнаруживается при следующей задаче/probe/`RestartWorker`); живая проверка
+  покрывала убийство во время задачи (§11.3).
+- **Физический lock/unlock** (`require_locked`, триггер блокировки),
+  несколько мониторов разного разрешения, батарея/NIC, перезагрузка, вход
+  нового пользователя, чистый профиль, DPI-масштабирование и доступность
+  (screen reader) — NOT TESTED (как в §9–10).
+- В текущем RDP-состоянии синтетический ввод через `mouse_event` не
+  доставлялся (и экранный `BitBlt` возвращал ошибку 6), поэтому переключение
+  панели проверено адресной доставкой `WM_LBUTTONDOWN/UP` окну; в предыдущем
+  прогоне GUI (`build\new_gui_default.png`, `build\new_gui_monitor_open.png`)
+  панель разворачивалась настоящим кликом через `feat2_gui_shot.ps1 -Clicks`.
+
+### 11.6. Файлы доказательств (§11)
+
+- Сборка/тесты: `build\feat3_build.log`, `build\feat3_build2.log`,
+  `build\feat3_tests_service.log`, `build\feat3_tests_gui.log`.
+- Установка: `build\feat3_install.ps1`, `build\feat3_install_result.txt`,
+  `build\feat3_install_setup.log`, `build\elev_run.ps1`.
+- Установленная служба: `build\feat3_installed_verify.ps1`,
+  `build\feat3_installed_verify.txt`,
+  `C:\ProgramData\WallpaperAI\logs\service.log`.
+- GUI: `build\feat2_gui_shot.ps1` (fallback PrintWindow),
+  `build\feat3_gui_default.png`, `build\feat3_gui_monitor_open.png`,
+  `build\feat3_gui_large.png`, `build\feat3_gui_final_collapsed.png`,
+  `build\feat3_gui_settings.png`, `build\feat3_gui_status.png`,
+  `build\feat3_gui_schedules.png`, `build\feat3_gui_history.png`,
+  `build\cap_printwindow_0.png`,
+  `build\cap_printwindow_2.png`, `build\new_gui_default.png`,
+  `build\new_gui_monitor_open.png`, `build\new_gui_large.png`.
+- Иконки: `assets\wallpaperai.ico`, `assets\wallpaperai-256.png`,
+  `scripts\gen_icon.py`, `scripts\build_support\embed_icon.rs`,
+  `build\feat3_icon_extracted.png`; `installer\WallpaperAI.iss`
+  (`SetupIconFile`).

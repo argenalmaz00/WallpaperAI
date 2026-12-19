@@ -105,16 +105,26 @@ component PButton inherits Rectangle {
     in property <length> min-w: root.small ? 48px : 72px;
     callback clicked();
 
+    // Horizontal padding keeps captions away from the border; the button
+    // grows from its min-width to fit the label (and the label elides when a
+    // layout has to shrink the button below its preferred width).
+    property <length> pad-x: root.small ? 10px : 14px;
+
     height: root.small ? 28px : 34px;
     min-width: root.min-w;
+    preferred-width: max(root.min-w, caption.preferred-width + root.pad-x * 2);
+    horizontal-stretch: 0;
     border-radius: 5px;
     background: !root.is-enabled ? AppColors.input-disabled : (
         root.primary ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
         root.active ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
-        root.subtle ? (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : transparent)) :
+        root.subtle ? (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.panel2)) :
         (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.input))
     );
-    border-width: (root.primary || root.active || root.subtle) ? 0px : 1px;
+    // Secondary buttons ("subtle") keep a real button surface and border so
+    // they never read as plain text; only the accent (primary/active) states
+    // are borderless pills.
+    border-width: (root.primary || root.active) ? 0px : 1px;
     border-color: !root.is-enabled ? AppColors.border : AppColors.border-strong;
     animate background { duration: 90ms; }
 
@@ -122,13 +132,17 @@ component PButton inherits Rectangle {
         enabled: root.is-enabled;
         clicked => { root.clicked(); }
     }
-    Text {
+    caption := Text {
+        x: root.pad-x;
+        width: parent.width - root.pad-x * 2;
+        height: parent.height;
         text: root.label;
         color: !root.is-enabled ? AppColors.disabled-text : ((root.primary || root.active) ? AppColors.on-accent : AppColors.text);
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: root.small ? 12px : 13px;
         font-weight: (root.primary || root.active) ? 600 : 500;
+        overflow: elide;
     }
 }
 
@@ -225,6 +239,8 @@ component PCheck inherits HorizontalLayout {
         color: AppColors.text;
         vertical-alignment: center;
         font-size: 13px;
+        horizontal-stretch: 1;
+        overflow: elide;
     }
 }
 
@@ -306,8 +322,14 @@ component NavItem inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Wallpaper AI";
-    width: 1120px;
-    height: 664px;
+    // Resizable: preferred size is the initial client size; the Win32 window
+    // can be resized freely down to the minimums. Taskbar/title-bar icon is
+    // the same artwork embedded as the executable icon.
+    preferred-width: 1120px;
+    preferred-height: 664px;
+    min-width: 1000px;
+    min-height: 600px;
+    icon: @image-url("../../../assets/wallpaperai-256.png");
     background: AppColors.bg;
     default-font-family: "Segoe UI";
 
@@ -321,8 +343,10 @@ export component AppWindow inherits Window {
     // True once the background service answered; when false the window stays
     // open and shows a prominent "Service unavailable" card with a cross icon.
     in-out property <bool> service-available: false;
-    // Bottom strip: the backend application's own resource usage.
+    // Bottom strip: the backend application's own resource usage. The panel
+    // is collapsed by default to a single 28px header row and opens on click.
     in-out property <string> app-monitor-text: "Waiting for backend metrics…";
+    in-out property <bool> monitor-open: false;
 
     // Generate form
     in-out property <string> prompt;
@@ -505,7 +529,6 @@ export component AppWindow inherits Window {
         // ------------------------- navigation pane -------------------------
         Rectangle {
             width: 200px;
-            height: parent.height;
             background: AppColors.sidebar;
             border-width: 1px;
             border-color: AppColors.border;
@@ -1676,42 +1699,63 @@ export component AppWindow inherits Window {
 
             // ------------------- backend monitor strip -------------------
             // Resource usage of the Wallpaper AI backend processes themselves
-            // (service + inference worker), sampled by the service.
+            // (service + inference worker), sampled by the service. Collapsed
+            // by default to a compact header; click to expand the metrics.
             Rectangle {
-                height: 30px;
+                height: root.monitor-open ? 58px : 28px;
                 border-radius: 6px;
-                background: AppColors.panel;
+                background: root.monitor-open ? AppColors.panel : AppColors.panel2;
                 border-width: 1px;
-                border-color: AppColors.border;
-                HorizontalLayout {
+                border-color: root.monitor-open ? AppColors.border-strong : AppColors.border;
+                VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    spacing: 8px;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 3.5px;
-                            background: root.service-available ? AppColors.accent : AppColors.faint;
+                    padding-top: 2px;
+                    padding-bottom: 3px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: root.service-available ? AppColors.accent : AppColors.faint;
+                            }
+                        }
+                        Text {
+                            text: root.monitor-open ? "▾" : "▸";
+                            color: AppColors.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Backend monitor";
+                            color: AppColors.text;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.monitor-open ? "click to collapse" : "click to show resource usage";
+                            color: AppColors.faint;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
                         }
                     }
-                    Text {
-                        text: "Backend monitor";
-                        color: AppColors.text;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                    Text {
+                    if root.monitor-open : Text {
                         text: root.app-monitor-text;
                         color: AppColors.muted;
                         font-size: 10.5px;
-                        vertical-alignment: center;
                         horizontal-stretch: 1;
-                        overflow: elide;
+                        wrap: word-wrap;
                     }
                 }
+                TouchArea { clicked => { root.monitor-open = !root.monitor-open; } }
             }
 
             // ------------------------- global toast line -------------------------

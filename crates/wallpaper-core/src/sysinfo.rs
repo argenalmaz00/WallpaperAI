@@ -74,6 +74,143 @@ const WTS_CURRENT_SERVER_HANDLE: *mut c_void = std::ptr::null_mut();
 const WTS_USER_NAME: i32 = 5;
 const WTS_INFO_EX: i32 = 25;
 
+/// `WTS_CONNECTSTATE_CLASS::WTSActive`: a user is logged on to the session.
+pub const WTS_STATE_ACTIVE: u32 = 0;
+/// `WTS_CONNECTSTATE_CLASS::WTSConnected`: the session is connected to the
+/// terminal but nobody is signed in (for example the logon screen).
+pub const WTS_STATE_CONNECTED: u32 = 1;
+/// `WTS_CONNECTSTATE_CLASS::WTSDisconnected`: a user is still logged on but
+/// the session is not attached to a console/RDP connection.
+pub const WTS_STATE_DISCONNECTED: u32 = 4;
+
+#[repr(C)]
+struct WtsSessionInfoW {
+    session_id: u32,
+    station_name: *mut u16,
+    state: u32,
+}
+
+#[link(name = "wtsapi32")]
+extern "system" {
+    fn WTSEnumerateSessionsW(
+        server: *mut c_void,
+        reserved: u32,
+        version: u32,
+        session_info: *mut *mut WtsSessionInfoW,
+        count: *mut u32,
+    ) -> i32;
+}
+
+/// One entry of the Windows Terminal Services session table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionEntry {
+    pub id: u32,
+    pub state: u32,
+    /// Signed-in user name, empty when nobody is logged on to the session.
+    pub user: String,
+    /// Window station name (`console`, `rdp-tcp#0`, ...).
+    pub station: String,
+}
+
+/// Enumerate the local session table (sorted by session id).
+///
+/// Unlike `WTSGetActiveConsoleSessionId`, this sees RDP sessions while the
+/// physical console sits at the logon screen with no signed-in user.
+pub fn enumerate_sessions() -> Vec<SessionEntry> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut info: *mut WtsSessionInfoW = std::ptr::null_mut();
+        let mut count = 0u32;
+        if WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut info, &mut count) == 0
+            || info.is_null()
+        {
+            return out;
+        }
+        for i in 0..count as usize {
+            let s = &*info.add(i);
+            let station = if s.station_name.is_null() {
+                String::new()
+            } else {
+                let mut len = 0usize;
+                while *s.station_name.add(len) != 0 {
+                    len += 1;
+                }
+                String::from_utf16_lossy(std::slice::from_raw_parts(s.station_name, len))
+            };
+            out.push(SessionEntry {
+                id: s.session_id,
+                state: s.state,
+                user: session_user(s.session_id).unwrap_or_default(),
+                station,
+            });
+        }
+        WTSFreeMemory(info as *mut c_void);
+    }
+    out.sort_by_key(|s| s.id);
+    out
+}
+
+/// Pick the active sessions that have a real signed-in user and are usable by
+/// a session-0 service.
+///
+/// Eligible sessions are `WTSActive`, have a non-empty user name, are not the
+/// caller's own session and are not session 0. Order:
+/// 1. `preferred` when it is eligible (the user the state machine considers
+///    interactive, e.g. reported by the tray agent),
+/// 2. the console session when it has a user (preserves the original
+///    console-first preference),
+/// 3. the remaining sessions, newest (highest id) first.
+///
+/// A console session sitting at the logon screen (`WTSConnected`, empty user)
+/// is never returned, which is what broke GPU generation on RDP-only logons.
+pub fn select_user_sessions(
+    entries: &[SessionEntry],
+    exclude_session: u32,
+    preferred: Option<u32>,
+    console_session: Option<u32>,
+) -> Vec<u32> {
+    let eligible: Vec<&SessionEntry> = entries
+        .iter()
+        .filter(|e| {
+            e.state == WTS_STATE_ACTIVE
+                && e.id != 0
+                && e.id != exclude_session
+                && !e.user.trim().is_empty()
+        })
+        .collect();
+    let mut out = Vec::new();
+    if let Some(p) = preferred {
+        if eligible.iter().any(|e| e.id == p) {
+            out.push(p);
+        }
+    }
+    if let Some(c) = console_session {
+        if eligible.iter().any(|e| e.id == c) && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    let mut rest: Vec<u32> = eligible
+        .iter()
+        .map(|e| e.id)
+        .filter(|id| !out.contains(id))
+        .collect();
+    rest.sort_unstable_by(|a, b| b.cmp(a));
+    out.extend(rest);
+    out
+}
+
+/// Ordered active interactive user sessions (see [`select_user_sessions`]),
+/// excluding the calling process's own session.
+pub fn active_user_sessions(preferred: Option<u32>) -> Vec<u32> {
+    let entries = enumerate_sessions();
+    select_user_sessions(
+        &entries,
+        current_session_id(),
+        preferred,
+        active_console_session(),
+    )
+}
+
 #[repr(C)]
 struct SystemInfo {
     processor_architecture: u16,
@@ -347,5 +484,89 @@ pub fn session_locked(session_id: u32) -> Option<bool> {
         };
         WTSFreeMemory(buf as *mut c_void);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u32, state: u32, user: &str, station: &str) -> SessionEntry {
+        SessionEntry {
+            id,
+            state,
+            user: user.to_string(),
+            station: station.to_string(),
+        }
+    }
+
+    #[test]
+    fn rdp_session_is_selected_when_console_has_no_signed_in_user() {
+        // Reproduction of the RDP bug: console session 2 sits at the logon
+        // screen (Connected, empty user), the user is signed in on RDP
+        // session 1 (Active). The old code returned console session 2 and
+        // WTSQueryUserToken(2) failed with ERROR_NO_TOKEN (1008).
+        let entries = vec![
+            entry(1, WTS_STATE_ACTIVE, "user", "rdp-tcp#0"),
+            entry(2, WTS_STATE_CONNECTED, "", "console"),
+        ];
+        assert_eq!(select_user_sessions(&entries, 0, None, Some(2)), vec![1]);
+        // The preferred (agent-reported) session is still the first choice.
+        assert_eq!(select_user_sessions(&entries, 0, Some(1), Some(2)), vec![1]);
+    }
+
+    #[test]
+    fn console_with_user_stays_first_then_rdp_then_newest() {
+        let entries = vec![
+            entry(1, WTS_STATE_ACTIVE, "local", "console"),
+            entry(4, WTS_STATE_ACTIVE, "older", "rdp-tcp#1"),
+            entry(3, WTS_STATE_ACTIVE, "newer", "rdp-tcp#0"),
+        ];
+        assert_eq!(
+            select_user_sessions(&entries, 0, None, Some(1)),
+            vec![1, 4, 3]
+        );
+        // A preferred session overrides the console-first default.
+        assert_eq!(
+            select_user_sessions(&entries, 0, Some(3), Some(1)),
+            vec![3, 1, 4]
+        );
+        // A preferred session that is not active-with-user is ignored.
+        assert_eq!(
+            select_user_sessions(&entries, 0, Some(2), Some(1)),
+            vec![1, 4, 3]
+        );
+    }
+
+    #[test]
+    fn ineligible_sessions_are_never_returned() {
+        let entries = vec![
+            entry(0, WTS_STATE_ACTIVE, "svc", "Services"),
+            entry(1, WTS_STATE_CONNECTED, "", "console"),
+            entry(2, WTS_STATE_ACTIVE, "", "rdp-tcp#0"),
+            entry(3, WTS_STATE_DISCONNECTED, "away", "rdp-tcp#1"),
+            entry(4, WTS_STATE_ACTIVE, "me", "rdp-tcp#2"),
+            entry(5, 6, "listener", "rdp-tcp"),
+            entry(6, WTS_STATE_ACTIVE, "   ", "rdp-tcp#3"),
+        ];
+        // Excluding the caller's own session (4) leaves nothing usable.
+        assert!(select_user_sessions(&entries, 4, None, Some(1)).is_empty());
+        // From session 0 only the active session with a real user is usable.
+        assert_eq!(select_user_sessions(&entries, 0, None, Some(1)), vec![4]);
+    }
+
+    #[test]
+    fn preferred_console_and_duplicates_are_ordered_without_repeats() {
+        let entries = vec![
+            entry(2, WTS_STATE_ACTIVE, "a", "console"),
+            entry(5, WTS_STATE_ACTIVE, "b", "rdp-tcp#0"),
+        ];
+        // Console preferred: it must appear only once (not again as console).
+        assert_eq!(
+            select_user_sessions(&entries, 0, Some(2), Some(2)),
+            vec![2, 5]
+        );
+        // No console id available: preferred then newest first.
+        assert_eq!(select_user_sessions(&entries, 0, Some(5), None), vec![5, 2]);
     }
 }

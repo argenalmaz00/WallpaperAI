@@ -327,17 +327,32 @@ impl AppState {
         );
     }
 
+    /// Preferred interactive session for spawning a worker or a probe. Never
+    /// blocks on the state lock: callers such as `refresh_summaries` already
+    /// hold it, in which case WTS session ranking simply runs without a
+    /// preferred hint.
+    fn preferred_session_nonblocking(&self) -> Option<u32> {
+        match self.inner.try_lock() {
+            Ok(inner) => Self::interactive_from_inner(&inner).map(|(sid, _)| sid),
+            Err(_) => None,
+        }
+    }
+
+    fn cross_session_probe(&self, backend_key: &str, preferred: Option<u32>) -> bool {
+        backend_key != "cpu"
+            && crate::winsession::current_session_id() == 0
+            && !crate::winsession::user_sessions_for_service(preferred).is_empty()
+    }
+
     /// Enumerate the devices of one engine build.
     ///
-    /// GPU engines are probed by a short-lived worker process in the active
+    /// GPU engines are probed by a short-lived worker process in an active
     /// interactive user session when the service runs in session 0 (GPU-PV
     /// drivers only expose the GPU there); CPU and console-mode runs probe
     /// in-process. Results are cached briefly to keep UI queries cheap.
     pub fn probe_engine(&self, engine_dir: &Path, backend_key: &str) -> Result<Vec<DeviceInfo>, String> {
-        let cross_session = backend_key != "cpu"
-            && crate::winsession::current_session_id() == 0
-            && crate::winsession::user_session_for_service().is_some();
-        if !cross_session {
+        let preferred = self.preferred_session_nonblocking();
+        if !self.cross_session_probe(backend_key, preferred) {
             return wallpaper_inference::probe_devices(engine_dir, backend_key);
         }
         crate::winsession::cached_probe(
@@ -346,19 +361,34 @@ impl AppState {
             engine_dir,
             backend_key,
             std::time::Duration::from_secs(6),
+            preferred,
         )
     }
 
     /// Like [`Self::probe_engine`] but always refreshes a cross-session probe
     /// (used for the pre-flight VRAM check right before a job starts).
     pub fn probe_engine_fresh(&self, engine_dir: &Path, backend_key: &str) -> Result<Vec<DeviceInfo>, String> {
-        let cross_session = backend_key != "cpu"
-            && crate::winsession::current_session_id() == 0
-            && crate::winsession::user_session_for_service().is_some();
-        if !cross_session {
+        let preferred = self.preferred_session_nonblocking();
+        self.probe_engine_fresh_in(engine_dir, backend_key, preferred)
+    }
+
+    /// Fresh probe with an explicit preferred session (the job runner passes
+    /// the presence snapshot it resolved for the job).
+    pub fn probe_engine_fresh_in(
+        &self,
+        engine_dir: &Path,
+        backend_key: &str,
+        preferred: Option<u32>,
+    ) -> Result<Vec<DeviceInfo>, String> {
+        if !self.cross_session_probe(backend_key, preferred) {
             return wallpaper_inference::probe_devices(engine_dir, backend_key);
         }
-        let res = crate::winsession::probe_engine_in_user_session(&self.app_home, engine_dir, backend_key);
+        let res = crate::winsession::probe_engine_in_user_session(
+            &self.app_home,
+            engine_dir,
+            backend_key,
+            preferred,
+        );
         if let Ok(v) = &res {
             self.probe_cache.lock().unwrap().insert(
                 engine_dir.to_string_lossy().to_string(),
@@ -403,8 +433,11 @@ impl AppState {
     // ---------------- interactive user / presence / multi-user ----------------
 
     /// Determine the interactive user from WTS session state and online agents.
-    /// Prefers the active console session when it has a signed-in user; falls
-    /// back to the most recently seen online agent (RDP sessions).
+    /// Prefers the active console session when it has a signed-in user; then
+    /// the most recently seen online agent (RDP sessions); finally any active
+    /// terminal-services session that has a signed-in user (for example an
+    /// RDP logon while the physical console sits at the logon screen with no
+    /// user).
     fn interactive_from_inner(inner: &Inner) -> Option<(u32, String)> {
         let online: Vec<(u32, &AgentSession)> = inner
             .agents
@@ -422,10 +455,15 @@ impl AppState {
                 return Some((console, user));
             }
         }
-        online
-            .iter()
-            .max_by_key(|(_, a)| a.last_seen)
-            .map(|(sid, a)| (*sid, a.user.clone()))
+        if let Some((sid, agent)) = online.iter().max_by_key(|(_, a)| a.last_seen) {
+            return Some((*sid, agent.user.clone()));
+        }
+        for sid in sysinfo::active_user_sessions(None) {
+            if let Some(user) = sysinfo::session_user(sid).filter(|u| !u.is_empty()) {
+                return Some((sid, user));
+            }
+        }
+        None
     }
 
     /// Current presence snapshot (who is signed in, locked/idle state and

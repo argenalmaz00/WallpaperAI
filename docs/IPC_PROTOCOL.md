@@ -108,10 +108,15 @@ wallpaper actions while another session owns the interactive desktop.
 
 `ServiceStatus` (returned by `STATUS`) additionally includes `active_user`,
 `active_session`, `session_locked`, `full_power_background` and
-`presence_detail` (all optional/defaulted for backwards compatibility).
+`presence_detail` (all optional/defaulted for backwards compatibility). Its
+`worker` object (`WorkerStatus`: `alive`, `pid`, `stage`, `restarts`,
+`loaded_model`, `engine_dir`, `last_error`) also carries optional `session_id`
+— the Windows session the inference worker runs in (set when the service
+launched it into an interactive user session, e.g. session 1; cleared when the
+worker is not running).
 
 `AppMetrics` (returned by `GET_APP_METRICS`, shown in the GUI bottom
-"Backend monitor" strip) contains: `service_pid`, `worker_pid` (optional),
+collapsible "Backend monitor" panel) contains: `service_pid`, `worker_pid` (optional),
 `cpu_percent` (sum of service+worker CPU time over all logical CPUs, 0–100),
 `ram_used_mb` (working set), `ram_private_mb`, `disk_used_mb` (size of the
 installed program folder plus the per-user data folder, cached ~10 s),

@@ -5,8 +5,10 @@
 //!
 //! The background service runs as LocalSystem in session 0, where `%LocalAppData%`
 //! points to the system profile. To keep using the interactive user's data the
-//! service resolves the active console session user's profile via WTS APIs.
-//! `WALLPAPER_AI_DATA_DIR` overrides the per-user directory (used by tests).
+//! service resolves the active interactive user session's profile via WTS APIs
+//! (session enumeration prefers an active RDP user session when the physical
+//! console sits at the logon screen). `WALLPAPER_AI_DATA_DIR` overrides the
+//! per-user directory (used by tests).
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -75,11 +77,7 @@ fn is_session_zero() -> bool {
     }
 }
 
-unsafe fn console_user_profile() -> Option<PathBuf> {
-    let session = WTSGetActiveConsoleSessionId();
-    if session == u32::MAX {
-        return None;
-    }
+unsafe fn profile_from_session_token(session: u32) -> Option<PathBuf> {
     let mut token: *mut c_void = std::ptr::null_mut();
     if WTSQueryUserToken(session, &mut token) == 0 || token.is_null() {
         return None;
@@ -96,6 +94,25 @@ unsafe fn console_user_profile() -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
+unsafe fn console_user_profile() -> Option<PathBuf> {
+    // A session-0 service cannot rely on WTSGetActiveConsoleSessionId: when
+    // the user is connected over RDP the physical console can sit at the
+    // logon screen with no user, so the console session has no user token.
+    // Use the same active interactive user sessions as the worker launcher;
+    // the legacy console id is only a fallback when enumeration found none.
+    let mut candidates = crate::sysinfo::active_user_sessions(None);
+    let legacy = WTSGetActiveConsoleSessionId();
+    if legacy != u32::MAX && legacy != 0 && !candidates.contains(&legacy) {
+        candidates.push(legacy);
+    }
+    for session in candidates {
+        if let Some(profile) = profile_from_session_token(session) {
+            return Some(profile);
+        }
+    }
+    None
 }
 
 /// Best-effort ACL grant so the logged-in user can access data directories

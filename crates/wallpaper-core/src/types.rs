@@ -575,6 +575,10 @@ pub struct WorkerStatus {
     pub loaded_model: Option<String>,
     pub engine_dir: Option<String>,
     pub last_error: Option<String>,
+    /// Windows session the inference worker runs in (set when the service
+    /// launched it into an interactive user session).
+    #[serde(default)]
+    pub session_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
