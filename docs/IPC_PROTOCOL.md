@@ -71,7 +71,9 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
   valid): `GenerationParams` adds `loras: Vec<LoraRef { lora_id, path, weight }>`,
   `fit_to_desktop`, `allow_upscale`, `target_width`, `target_height`;
   `ScheduleParams` adds `backend: Option<String>` (`None` = global setting,
-  `"auto"` = installed-engine preference, or `cpu`/`vulkan`/`cuda`),
+  `"auto"` = installed-engine preference, or `cpu`/`vulkan`/`cuda`; an explicit
+  `cuda` falls back to the next installed engine — Vulkan, then CPU — when no
+  CUDA engine is installed, and history records the engine that actually ran),
   `model_id: Option<String>`, `loras: Option<Vec<LoraRef>>` (`None` = global
   `settings.default_loras`, `Some([])` = no LoRA), `require_idle`,
   `min_idle_minutes`, `require_locked`, `max_cpu_percent`,
@@ -190,10 +192,13 @@ For a `Generate` request the worker:
 - switches to `BELOW_NORMAL_PRIORITY_CLASS` when `low_priority` is true;
 - with `quiet: true` enables `vae_tiling.enabled` and `auto_fit` engine options,
   and on non-CPU backends passes `vram_limit_mb` (when set) as the `max_vram`
-  engine option (GiB string, e.g. `"3.000"`); changing any of these options
-  reloads the cached engine;
+  engine option (GiB string, e.g. `"3.000"`); `vae_tiling.enabled` is also set
+  for GPU jobs above 1 megapixel (e.g. 1920×1080) even when not quiet; changing
+  any of these options reloads the cached engine;
 - keeps the loaded engine cached when `(engine_dir, model_path, threads, quiet,
-  device, vae_path, vram_limit_mb)` are unchanged.
+  device, vae_path, vram_limit_mb)` are unchanged. `Done.backend` is the engine
+  actually used (`vulkan` when a `cuda` request fell back), not the requested
+  label.
 
 ## 3. GUI activation events (GUI <-> GUI / agent)
 

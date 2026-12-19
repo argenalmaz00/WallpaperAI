@@ -653,23 +653,23 @@ impl AppState {
         // (installed GPU build first); None/empty falls back to the global
         // setting.
         let want = match override_backend.map(str::trim) {
-            Some(s) if !s.is_empty() => s,
-            _ => settings.backend.as_str(),
+            Some(s) if !s.is_empty() => s.to_ascii_lowercase(),
+            _ => settings.backend.trim().to_ascii_lowercase(),
         };
-        let mut keys: Vec<&str> = Vec::new();
-        match want {
-            "cpu" => keys.push("cpu"),
-            "cuda" => keys.push("cuda"),
-            "vulkan" => keys.push("vulkan"),
-            _ => {
-                keys.push("cuda");
-                keys.push("vulkan");
-                keys.push("cpu");
-            }
-        }
+        let keys = backend_candidates(&want);
         for k in &keys {
             let dir = self.app_home.join("engines").join(k);
             if dir.join("stable-diffusion.dll").is_file() {
+                if want == "cuda" && *k != "cuda" {
+                    // CUDA is not virtualised in this environment (Hyper-V
+                    // GPU-PV exposes the GPU only through Vulkan), so the CUDA
+                    // engine is not shipped. Selecting CUDA still generates an
+                    // image by using the next installed engine; the worker
+                    // reports the actual backend in the completed job/history.
+                    tracing::warn!(
+                        "CUDA inference engine is not installed; using the '{k}' engine instead (the job history records the actual backend)"
+                    );
+                }
                 return (k.to_string(), dir);
             }
         }
@@ -1043,5 +1043,35 @@ impl WithSettingsHint for ServiceStatus {
             self.device_summary = format!("{} backend", settings.backend);
         }
         self
+    }
+}
+
+/// Engine preference order for a requested backend.
+///
+/// `auto` (and any unknown value) prefers the GPU builds; an explicit `cuda`
+/// request falls back to Vulkan and then CPU when no CUDA engine is installed
+/// (Hyper-V GPU-PV exposes the GPU only through Vulkan, so the shipped layout
+/// contains CPU and Vulkan engines). `vulkan` and `cpu` stay strict: a missing
+/// explicitly selected engine is reported to the caller instead of silently
+/// running somewhere else.
+fn backend_candidates(want: &str) -> Vec<&'static str> {
+    match want {
+        "cpu" => vec!["cpu"],
+        "vulkan" => vec!["vulkan"],
+        "cuda" => vec!["cuda", "vulkan", "cpu"],
+        _ => vec!["cuda", "vulkan", "cpu"],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backend_candidates;
+
+    #[test]
+    fn backend_candidates_fall_back_from_cuda_only() {
+        assert_eq!(backend_candidates("cuda"), vec!["cuda", "vulkan", "cpu"]);
+        assert_eq!(backend_candidates("auto"), vec!["cuda", "vulkan", "cpu"]);
+        assert_eq!(backend_candidates("vulkan"), vec!["vulkan"]);
+        assert_eq!(backend_candidates("cpu"), vec!["cpu"]);
     }
 }

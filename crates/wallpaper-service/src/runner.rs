@@ -556,6 +556,23 @@ async fn probe_with_worker(
     }
 }
 
+/// Pre-flight free-VRAM guard.
+///
+/// The engine plans GPU memory itself (`auto_fit` managed weights plus a
+/// spatial VAE tiling retry on allocation failure). A pixels-based estimate
+/// must not reject the job before the engine tries: on an 8 GB card it counted
+/// the model weights twice once the worker had them resident and refused valid
+/// 1920x1080 Vulkan jobs. Only a device with practically no free VRAM is
+/// rejected here.
+fn vram_shortage_message(device: &str, free_mb: u64, total_mb: u64) -> Option<String> {
+    if free_mb >= VRAM_MARGIN_MB {
+        return None;
+    }
+    Some(format!(
+        "Not enough free GPU memory: {device} reports only {free_mb} MB free of {total_mb} MB, and a {VRAM_MARGIN_MB} MB reserve is required before starting the engine. Close GPU-heavy applications or select the CPU backend in Settings."
+    ))
+}
+
 fn fail_job(state: &Arc<AppState>, mut job: Job, message: String) {
     job.status = JobStatus::Failed;
     job.error = Some(message);
@@ -685,14 +702,16 @@ async fn run_job(
         if let Some(d) = dev.filter(|d| d.total_bytes > 0) {
             let free_mb = d.free_bytes / (1024 * 1024);
             let total_mb = d.total_bytes / (1024 * 1024);
-            let need_vram_mb = job.params.estimated_total_memory_mb(model.size_bytes, true) + VRAM_MARGIN_MB;
-            if free_mb < need_vram_mb {
-                let msg = format!(
-                    "Not enough free GPU memory: {} reports {} MB free of {} MB, but the job needs about {} MB of VRAM for the model weights and {}x{} buffers (plus a {} MB reserve). Close GPU-heavy applications, lower the resolution, or select the CPU backend in Settings.",
-                    d.name, free_mb, total_mb, need_vram_mb, job.params.width, job.params.height, VRAM_MARGIN_MB
-                );
+            if let Some(msg) = vram_shortage_message(&d.name, free_mb, total_mb) {
                 fail_job(state, job, msg);
                 return false;
+            }
+            let estimate_mb = job.params.estimated_total_memory_mb(model.size_bytes, true);
+            if free_mb < estimate_mb {
+                tracing::info!(
+                    "Job {}: {} MB free VRAM on {} is below the conservative {} MB estimate for {}x{}; relying on engine auto-fit and the VAE tiling retry",
+                    job.id, free_mb, d.name, estimate_mb, job.params.width, job.params.height
+                );
             }
             vram_note = format!("{free_mb}/{total_mb} MB free VRAM");
             if quiet && settings.quiet_gpu_limit_mb > 0 {
@@ -1097,6 +1116,20 @@ mod tests {
             last_run_at: None,
             created_at: String::new(),
         }
+    }
+
+    #[test]
+    fn vram_precheck_allows_1080p_with_resident_model() {
+        // Regression: 1920x1080 on an 8 GB Vulkan card while the worker has
+        // the model resident reports ~4 GB free. The engine fits the job with
+        // auto-fit and VAE tiling, so the pre-flight must not reject it.
+        assert!(vram_shortage_message("Vulkan0", 4072, 8188).is_none());
+        assert!(vram_shortage_message("Vulkan0", 7259, 8171).is_none());
+        // A device with essentially no free VRAM still fails with a clear
+        // message before the engine is asked to allocate anything.
+        let msg = vram_shortage_message("Vulkan0", 128, 8188).expect("must reject");
+        assert!(msg.contains("128 MB free"));
+        assert!(msg.contains("256 MB reserve"));
     }
 
     #[test]

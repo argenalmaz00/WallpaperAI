@@ -70,9 +70,12 @@ inference, or cloud API is part of the product.
   handles); console-mode services and the fallback path spawn a normal child
   process. This is required on the test Hyper-V GPU-PV VM, where Vulkan
   exposes the GPU only inside the interactive session. Before a GPU job the
-  pre-flight VRAM check only considers devices whose `backend` matches the
-  selected GPU backend; if no such device is visible it fails the job with a
-  clear message instead of running on the CPU and labelling it as GPU.
+  pre-flight check only considers devices whose `backend` matches the selected
+  GPU backend; if no such device is visible it fails the job with a clear
+  message instead of running on the CPU and labelling it as GPU. Free-VRAM
+  handling is described under "Resource policy" below: the engine's `auto_fit`
+  and VAE tiling decide whether a job fits, while the pre-flight only refuses a
+  device with less than the 256 MB reserve free.
 - **Worker supervisor**: detects worker exit, reports `restarts`, restarts on
   demand (`RestartWorker`), before the next job, and immediately (1500 ms
   backoff) after an unexpected exit during a job, in the user session; a 5 s
@@ -141,11 +144,16 @@ inference, or cloud API is part of the product.
 - Diagnostics: `--version`, `--probe <model> --engine-dir <dir>`,
   `--probe-devices --engine-dir <dir> [--backend <key>]`.
 - Engine directory selection: `engines/<backend-key>`; `auto` prefers an
-  installed GPU engine (`cuda`, then `vulkan`) over `cpu`. On GPU backends
-  `Engine::load` enumerates the devices of the loaded engine DLL and refuses to
-  create a context when no device of the requested backend (e.g. `Vulkan0` for
-  `vulkan`) is exposed in the worker's session, so a GPU-labelled job cannot
-  silently fall back to CPU inference.
+  installed GPU engine (`cuda`, then `vulkan`) over `cpu`. An explicit `cuda`
+  request also falls back to the next installed engine (`vulkan`, then `cpu`)
+  when no CUDA engine is installed: the service logs a warning, the worker runs
+  the fallback engine, and job history plus the GUI completion toast show the
+  backend that actually ran (`vulkan`), never the requested label. `vulkan` and
+  `cpu` stay strict (missing engine → clear "engine not installed" error). On
+  GPU backends `Engine::load` enumerates the devices of the loaded engine DLL
+  and refuses to create a context when no device of the requested backend (e.g.
+  `Vulkan0` for `vulkan`) is exposed in the worker's session, so a GPU-labelled
+  job cannot silently fall back to CPU inference.
 - The worker keeps the loaded engine context when consecutive jobs use the same
   engine directory, model path, thread count, quiet flag, device, VAE path and
   quiet VRAM cap; this avoids paying the model load cost twice for
@@ -160,19 +168,27 @@ inference, or cloud API is part of the product.
   and exits. This prevents an orphaned worker from staying alive with the loaded
   model after a service crash (see `docs/TEST_RESULTS.md` test 5a).
 - Resource policy (`runner.rs`): before spawning the engine the service always
-  checks free host RAM (working-memory estimate + 256 MB reserve), free VRAM of
-  the selected GPU device on GPU backends (`sd_device_memory` via
-  `probe_devices`, weights + buffers + 256 MB reserve) and the battery policy
-  for background jobs. Quiet jobs are restricted to the lowest `quiet_threads`
-  of `cpu_cores` (sent as `affinity_mask`), run at `BELOW_NORMAL_PRIORITY_CLASS`,
-  enable VAE tiling and `auto_fit`, and pass `quiet_gpu_limit_mb` as `max_vram`
-  on GPU backends; the service also rejects quiet jobs whose estimated working
-  memory exceeds the quiet memory budget. When the presence policy says the user
-  is away or the desktop is locked (with the user still signed in), background
-  jobs are boosted: full threads, all selected cores, normal priority, no
-  tiling — every resource check still applies. To apply the full-power boost
-  the quiet flag sent to the worker is cleared, and `affinity_mask` selects all
-  allowed cores.
+  checks free host RAM (working-memory estimate + 256 MB reserve), that the
+  selected GPU backend exposes a device in the worker's session, that its free
+  VRAM is at least the 256 MB reserve (`sd_device_memory` via `probe_devices`),
+  and the battery policy for background jobs. The pixel-based VRAM estimate
+  (weights + buffers + 256 MB) is only logged for information: it counted the
+  model weights twice once the worker kept them resident (it predicted ~9025 MB
+  for 1920×1080 on an 8 GB card reporting ~4072 MB free), so fitting is left to
+  the engine's `auto_fit` and VAE tiling, which are authoritative. Quiet jobs
+  are restricted to the lowest `quiet_threads` of `cpu_cores` (sent as
+  `affinity_mask`), run at `BELOW_NORMAL_PRIORITY_CLASS`, enable VAE tiling and
+  `auto_fit`, and pass `quiet_gpu_limit_mb` as `max_vram` on GPU backends; the
+  service also rejects quiet jobs whose estimated working memory exceeds the
+  quiet memory budget. Independently of quiet mode, GPU jobs above 1 megapixel
+  (for example 1920×1080) enable VAE tiling up front (`should_tile_vae` in
+  `engine.rs`): a full-frame decode on the 8 GB Vulkan card fails its ~4.8 GB
+  allocation and the engine retries with spatial tiling anyway. When the
+  presence policy says the user is away or the desktop is locked (with the
+  user still signed in), background jobs are boosted: full threads, all selected
+  cores, normal priority, no quiet tiling (large GPU outputs still tile) — every
+  resource check still applies. To apply the full-power boost the quiet flag
+  sent to the worker is cleared, and `affinity_mask` selects all allowed cores.
 
 ## Desktop agent (`WallpaperAIUserAgent.exe`)
 
@@ -265,7 +281,9 @@ inference, or cloud API is part of the product.
   manual run-now still work.
 - Per-schedule overrides: `params.backend` (`None` = global setting,
   `"auto"` = CUDA → Vulkan → CPU among installed engines, or an explicit
-  `cpu`/`vulkan`/`cuda`), `params.model_id` (falls back to the global default
+  `cpu`/`vulkan`/`cuda`; explicit `cuda` falls back to installed Vulkan/CPU
+  when no CUDA engine is present and history records the actual backend),
+  `params.model_id` (falls back to the global default
   model), `params.loras` (`None` = `settings.default_loras`, `Some(list)` = the
   schedule's own adapters/weights). Desktop fit and upscaling follow the global
   `auto_fit_desktop` / `upscale_to_desktop` settings for every job source.

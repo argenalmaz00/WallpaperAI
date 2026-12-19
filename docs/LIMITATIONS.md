@@ -23,11 +23,17 @@ claims of failure or success.
   initialize in this guest, so the CUDA engine was not built or shipped.
   `scripts/build_engine.ps1 -Backends cuda`, device probing, `engines\cuda`
   staging and installer/script copy rules exist for a machine with a working
-  CUDA driver, but that path was not verified here. Selecting CUDA in the UI
-  without an installed CUDA engine fails with a clear "engine not installed"
-  error instead of faking results. Prebuilt upstream CUDA binaries were
-  evaluated earlier and found impractically slow in this VM (~110 s per step);
-  they are not shipped.
+  CUDA driver, but that path was not verified here. Selecting CUDA (in the GUI,
+  schedules, `wai-cli --backend cuda` or the global setting) without an
+  installed CUDA engine no longer fails: the service falls back to the next
+  installed engine (Vulkan, then CPU), the worker performs a real generation on
+  that engine, the service log records `CUDA inference engine is not installed;
+  using the 'vulkan' engine instead`, and job history plus the GUI completion
+  toast report the backend that actually ran (`vulkan`), never `cuda`. If
+  `engines\cuda` is installed on a CUDA-capable machine it is used directly;
+  real CUDA kernel execution itself remains NOT TESTED here. Prebuilt upstream
+  CUDA binaries were evaluated earlier and found impractically slow in this VM
+  (~110 s per step); they are not shipped.
 - **Vulkan requires a Vulkan-capable GPU driver.** The engine links the system
   Vulkan loader (`vulkan-1.dll`, part of current NVIDIA/AMD/Intel graphics
   drivers); on this machine `vulkaninfo` reports Vulkan 1.4.357 and the RTX
@@ -109,20 +115,29 @@ claims of failure or success.
   priority, `auto_fit` and VAE tiling (see `docs/TEST_RESULTS.md` §9.8).
 - **VRAM pre-check and `Quiet GPU cap (MB)` are verified on the Vulkan engine
   only.** Before a job the service queries free VRAM through `sd_device_memory`
-  (`probe_devices`) in the session where the worker runs: on the RTX 4060 it
-  reported `7267/8171 MB free VRAM` in the installed-service test and `7.1 GiB
-  free of 8.0 GiB` (`Vulkan0`) in the console-service test, and the runner
-  admitted the jobs. During service jobs `nvidia-smi` peaked at 3540 MiB
+  (`probe_devices`) in the session where the worker runs and rejects the job
+  only when the device has less than the 256 MB reserve free. The pixel-based
+  estimate (weights + scaled activation buffers + 1.2 GiB runtime + 256 MB
+  reserve) is logged for information but no longer rejects jobs: once the
+  worker kept the model resident, an 8 GB card reported about 4072 MB free while
+  the estimate asked for 9025 MB at 1920×1080, and the old gate refused jobs
+  the engine completes. The engine's `auto_fit` and VAE tiling now decide
+  whether the job fits; GPU outputs above 1 megapixel additionally enable VAE
+  tiling up front (`should_tile_vae`). Verified live on the installed service:
+  a 1920×1080 Vulkan job completed with real GPU load (see
+  `docs/TEST_RESULTS.md` §12); the CUDA-labelled job ran the same Vulkan engine
+  as an honest fallback. During service jobs `nvidia-smi` peaked at 3540 MiB
   (128×128), 4303 MiB (512×512/8 steps) and 3740 MiB (quiet 128×128); the
   installed service's 512×512/8-step job peaked at 4300 MiB. A quiet Vulkan job
   ran with `vram_limit=Some(3072) MB` (passed to the engine as `max_vram` with
   `auto_fit`), one quiet thread (`cores=0x1`, BelowNormal) and completed in
-  7627 ms. The CPU backend is not subject to the VRAM check; the CUDA path
+  7627 ms. The CPU backend is not subject to the VRAM check; real CUDA execution
   could not be exercised here (see the CUDA note above).
-- **GPU working-memory need is a conservative estimate** (weights + scaled
-  activation buffers + 1.2 GiB runtime + 256 MiB reserve) and may reject a
-  tiny-resolution job that the engine could still fit by offloading; the error
-  message suggests lowering resolution, closing GPU-heavy apps or using CPU.
+- **The RAM pre-check estimate remains conservative** (activation buffers +
+  1.2 GiB runtime on GPU + 256 MB reserve): it is enforced before every job and
+  can refuse a large-resolution job on a low-RAM host even when the GPU itself
+  could hold the buffers. Lower the resolution, close memory-heavy
+  applications or use a machine with more RAM.
 - **CPU core selection is limited to 64 logical processors** (one Windows
   processor group). A machine with more than 64 logical CPUs would only see the
   first group; `parse_core_mask` rejects indices >= 64. Affinity is applied to
@@ -185,6 +200,14 @@ claims of failure or success.
   exercised with a real adapter downloaded for testing; see
   `docs/TEST_RESULTS.md` for exactly which adapter, steps and output were
   produced. No LoRA files are shipped with the installer.
+- **Output dimensions are aligned by the engine to the model's 64-pixel grid**
+  (`align_image_dimension` in `inference\stable-diffusion.cpp\src\core\image_geometry.cpp`,
+  called from `src\api\generation_program.cpp`): the nearest multiple of 64 is
+  used. Requesting 1920×1080 produces a 1920×1088 PNG and 1280×720 produces
+  1280×704. `jobs.params` keeps the requested size; `Done`, job history and the
+  PNG carry the aligned size (verified live in `docs/TEST_RESULTS.md` §12).
+  Sizes already on the 64-pixel grid (128×128, 512×512, 1920×1920, 1280×768…)
+  are unchanged.
 - **Desktop fit / upscaling** is a post-process on the decoded image
   (`plan_fit` / `GeneratedImage::fit_to_desktop`): centre crop to the primary
   monitor aspect, then Lanczos3 resize to the exact monitor size when
@@ -200,8 +223,10 @@ claims of failure or success.
 - **Per-schedule backend/model/LoRA/conditions** are stored in each
   `Schedule.params` with defaults for older schedules (no override → global
   settings). A per-schedule `backend` of `auto` prefers CUDA → Vulkan → CPU
-  among installed engines; an explicitly selected engine that is not installed
-  fails the job with the existing "engine not installed" error. Pre-run
+  among installed engines; an explicit `cuda` falls back to installed
+  Vulkan/CPU when no CUDA engine is present (history records the actual
+  backend), while an explicitly selected `vulkan` or `cpu` engine that is not
+  installed fails the job with the existing "engine not installed" error. Pre-run
   conditions are checked by the service loop every 10 s before a due schedule
   is enqueued: CPU %, free RAM, idle minutes and lock state come from the
   service's own metrics / presence snapshot; if a condition is not met the run

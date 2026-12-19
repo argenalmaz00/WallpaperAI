@@ -182,9 +182,11 @@ whether the user is present:
 - **User away** (no input for `away_minutes`) **or desktop locked while a user
   is signed in** → background jobs are *boosted to full power*: full threads
   (`cpu_threads` or all logical CPUs), all selected cores, normal priority, no
-  tiling. Every resource check is still enforced: available RAM, free VRAM of
-  the selected GPU (with a 256 MB reserve, GPU backends only), battery policy.
-  Manual (non-background) jobs always run at full power.
+  quiet tiling (GPU outputs above 1 megapixel still enable VAE tiling in the
+  engine). Resource checks still apply: available RAM, a matching GPU device in
+  the worker session, free VRAM of the selected GPU at least the 256 MB reserve
+  (GPU backends only; fitting is left to the engine's `auto_fit`), battery
+  policy. Manual (non-background) jobs always run at full power.
 - **CPU core selection**: `Settings.cpu_cores` (`""` = all, or `0,2-5`) is
   parsed into a 64-bit affinity mask (`parse_core_mask`). The runner sends
   `affinity_mask` to the worker, which calls `SetProcessAffinityMask` for the

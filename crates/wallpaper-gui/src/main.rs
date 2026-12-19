@@ -1230,6 +1230,11 @@ impl Backend {
     async fn handle_terminal_job(&mut self, job: Job, announce: bool, show_preview: bool) {
         match job.status {
             JobStatus::Completed => {
+                // The service records the backend the worker actually used, not
+                // the requested one (a CUDA request falls back to Vulkan/CPU on
+                // machines without a CUDA engine). Surface it in the toast so a
+                // fallback is visible immediately.
+                let mut actual_backend: Option<String> = None;
                 if show_preview {
                     self.refresh_history().await;
                     let rec = self
@@ -1238,6 +1243,7 @@ impl Backend {
                         .find(|h| h.job_id == job.id || Some(&h.id) == job.history_id.as_ref())
                         .cloned();
                     if let Some(rec) = rec {
+                        actual_backend = Some(rec.backend.clone()).filter(|b| !b.is_empty());
                         self.show_preview_record(rec, announce);
                     } else if let Some(path) = job.image_path.clone() {
                         self.spawn_preview(
@@ -1256,7 +1262,12 @@ impl Backend {
                     }
                 }
                 if announce {
-                    self.toast("Wallpaper generated");
+                    match actual_backend {
+                        Some(backend) if backend != "auto" => {
+                            self.toast(format!("Wallpaper generated ({backend})"))
+                        }
+                        _ => self.toast("Wallpaper generated"),
+                    }
                 }
             }
             JobStatus::Failed => {

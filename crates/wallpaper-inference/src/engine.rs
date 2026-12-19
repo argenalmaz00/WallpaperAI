@@ -115,13 +115,17 @@ impl GeneratedImage {
 
     fn to_dynamic(&self) -> Result<image::DynamicImage, String> {
         if self.channels == 3 {
-            Ok(image::RgbImage::from_raw(self.width, self.height, self.data.clone())
-                .ok_or_else(|| "image buffer size mismatch".to_string())?
-                .into())
+            Ok(
+                image::RgbImage::from_raw(self.width, self.height, self.data.clone())
+                    .ok_or_else(|| "image buffer size mismatch".to_string())?
+                    .into(),
+            )
         } else if self.channels == 1 {
-            Ok(image::GrayImage::from_raw(self.width, self.height, self.data.clone())
-                .ok_or_else(|| "image buffer size mismatch".to_string())?
-                .into())
+            Ok(
+                image::GrayImage::from_raw(self.width, self.height, self.data.clone())
+                    .ok_or_else(|| "image buffer size mismatch".to_string())?
+                    .into(),
+            )
         } else {
             Err(format!("unsupported channel count {}", self.channels))
         }
@@ -169,8 +173,8 @@ pub struct Engine {
     pub backend: String,
     pub device: String,
     pub threads: u32,
-    /// Quiet mode: enabled VAE tiling in the image-generation options to lower
-    /// peak memory during decode.
+    /// Quiet mode: caps the GPU-resident weight budget and always enables VAE
+    /// tiling to lower peak memory during sampling and decode.
     quiet: bool,
     pub engine_dir: PathBuf,
 }
@@ -334,7 +338,11 @@ impl Engine {
             if p.is_empty() {
                 return Err(format!(
                     "LoRA {} has no resolved file path",
-                    if l.lora_id.is_empty() { "(unknown)" } else { &l.lora_id }
+                    if l.lora_id.is_empty() {
+                        "(unknown)"
+                    } else {
+                        &l.lora_id
+                    }
                 ));
             }
             if !Path::new(p).is_file() {
@@ -346,7 +354,11 @@ impl Engine {
             loras.push((p, l.weight));
         }
 
-        let opt = Opt::new(self.api.clone(), unsafe { (self.api.sd_img_gen_opt_create)() }, "image")?;
+        let opt = Opt::new(
+            self.api.clone(),
+            unsafe { (self.api.sd_img_gen_opt_create)() },
+            "image",
+        )?;
         opt.str("prompt", &params.prompt)?;
         if !params.negative_prompt.is_empty() {
             opt.str("negative_prompt", &params.negative_prompt)?;
@@ -366,8 +378,13 @@ impl Engine {
             opt.str("sample.scheduler", &params.scheduler)?;
         }
         opt.int("batch_count", 1)?;
-        if self.quiet {
-            // Tiled VAE decode keeps peak memory lower for background jobs.
+        if should_tile_vae(&self.backend, self.quiet, params.width, params.height) {
+            // Tiled VAE decode keeps peak memory lower: always in quiet mode,
+            // and up front for large GPU outputs. At 1920x1080 on an 8 GB
+            // Vulkan card the full-frame decode allocates ~4.8 GB in one
+            // buffer, fails, and the engine retries with spatial tiling; asking
+            // for tiling directly avoids the failed attempt and its slower
+            // retry.
             opt.boolean("vae_tiling.enabled", true)?;
         }
 
@@ -392,7 +409,10 @@ impl Engine {
             )
         };
         if st != SD_STATUS_OK {
-            return Err(format!("Failed to register progress callback: {}", status_name(st)));
+            return Err(format!(
+                "Failed to register progress callback: {}",
+                status_name(st)
+            ));
         }
 
         let mut result: *mut c_void = std::ptr::null_mut();
@@ -427,14 +447,18 @@ impl Engine {
             }
             let ttype = unsafe { (self.api.sd_tensor_type)(tensor) };
             if ttype != SD_TENSOR_U8 {
-                return Err(format!("Unexpected image tensor type {ttype} (expected U8)"));
+                return Err(format!(
+                    "Unexpected image tensor type {ttype} (expected U8)"
+                ));
             }
             let rank = 3;
             let c = unsafe { (self.api.sd_tensor_dim)(tensor, 0) };
             let w = unsafe { (self.api.sd_tensor_dim)(tensor, 1) };
             let h = unsafe { (self.api.sd_tensor_dim)(tensor, 2) };
             if w <= 0 || h <= 0 || c <= 0 || c > 4 {
-                return Err(format!("Unexpected image tensor shape [{c},{w},{h}] rank {rank}"));
+                return Err(format!(
+                    "Unexpected image tensor shape [{c},{w},{h}] rank {rank}"
+                ));
             }
             let bytes = unsafe { (self.api.sd_tensor_byte_size)(tensor) };
             let data_ptr = unsafe { (self.api.sd_tensor_data)(tensor) };
@@ -500,6 +524,22 @@ impl Drop for Engine {
     }
 }
 
+/// Whether to ask the engine for spatial VAE tiling up front.
+///
+/// Quiet jobs always tile to keep peak memory low. GPU jobs above 1 megapixel
+/// (for example 1920x1080) tile too, because a full-frame VAE decode on an
+/// 8 GB card cannot allocate its ~4.8 GB working buffer and the engine has to
+/// fall back to tiling anyway. CPU jobs below the threshold keep the plain
+/// decode path.
+fn should_tile_vae(backend: &str, quiet: bool, width: u32, height: u32) -> bool {
+    if quiet {
+        return true;
+    }
+    let is_gpu = !backend.eq_ignore_ascii_case("cpu");
+    let pixels = width as u64 * height as u64;
+    is_gpu && pixels > 1024 * 1024
+}
+
 fn random_seed() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -518,10 +558,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vae_tiling_enabled_for_quiet_and_large_gpu_outputs() {
+        // Quiet jobs always tile.
+        assert!(should_tile_vae("cpu", true, 512, 512));
+        assert!(should_tile_vae("vulkan", true, 512, 512));
+        // Large GPU outputs tile up front (1080p full-frame decode fails to
+        // allocate on an 8 GB card and would retry with tiling anyway).
+        assert!(should_tile_vae("vulkan", false, 1920, 1080));
+        assert!(should_tile_vae("cuda", false, 1024, 1025));
+        // Small GPU jobs and ordinary CPU jobs use the plain decode path.
+        assert!(!should_tile_vae("vulkan", false, 1024, 1024));
+        assert!(!should_tile_vae("vulkan", false, 512, 512));
+        assert!(!should_tile_vae("cpu", false, 1920, 1080));
+    }
+
+    #[test]
     fn plan_fit_downscales_to_exact_target_aspect_preserving() {
         // 1024x1024 generated, 1920x1080 desktop: cover = 1.875, crop 1024x576.
         let p = plan_fit(1024, 1024, 1920, 1080, true).unwrap();
-        assert_eq!((p.crop_x, p.crop_y, p.crop_w, p.crop_h), (0, 224, 1024, 576));
+        assert_eq!(
+            (p.crop_x, p.crop_y, p.crop_w, p.crop_h),
+            (0, 224, 1024, 576)
+        );
         assert_eq!((p.out_w, p.out_h), (1920, 1080));
         assert!(p.upscaled);
     }

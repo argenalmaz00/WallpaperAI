@@ -1648,3 +1648,204 @@ RTX 4060; установленная служба на время теста о�
   `scripts\gen_icon.py`, `scripts\build_support\embed_icon.rs`,
   `build\feat3_icon_extracted.png`; `installer\WallpaperAI.iss`
   (`SetupIconFile`).
+
+## 12. Проверка от 19.12.2026: генерация 1920×1080 на Vulkan, выбор CUDA без CUDA-движка, окно не «поверх всех окон»
+
+### 12.1. Что исправлено
+
+- **Vulkan: отклонение крупных кадров pre-flight проверкой VRAM.** В
+  `crates\wallpaper-service\src\runner.rs` до запуска движка стоял жёсткий
+  отказ, если свободная VRAM меньше пиксельной оценки
+  `estimated_total_memory_mb` (веса + буферы + 256 МБ). Оценка для 1920×1080
+  равна **9025 МБ**, а 8-ГБ карта при уже загруженных в worker весах показывала
+  ~**4072 МБ** свободной VRAM (веса учитывались дважды), поэтому задания
+  1920×1080 (и другие крупные кадры) отклонялись до запуска движка с текстом
+  «Not enough free GPU memory…». Теперь `vram_shortage_message` отклоняет
+  задание только при свободной VRAM меньше резерва **256 МБ** (или если
+  устройство выбранного бэкенда вообще не видно в сеансе worker); соответствие
+  модели и буферов определяется движком (`auto_fit` включён по умолчанию,
+  плюс VAE tiling). Если свободной VRAM меньше консервативной оценки, в журнал
+  пишется информационная строка, задание не блокируется. Независимо от тихого
+  режима в `crates\wallpaper-inference\src\engine.rs` добавлена
+  `should_tile_vae`: для GPU-кадров больше 1 мегапикселя (например 1920×1080)
+  `vae_tiling.enabled = true` выставляется сразу, без первой неудачной попытки
+  полнокадрового декодирования.
+  - Прямой замер `engines\vulkan\sd-cli.exe` (1920×1080, 20 шагов, cfg 7, seed
+    42): **с `--vae-tiling`** — код 0, 79,5 с, пик VRAM 7586 МБ, `vae_decode`
+    12,0 с, `build\vulkan_1080p_test.png` (3 628 867 Б); **без `--vae-tiling`**
+    — код 0, 69,2 с, пик 7545 МБ, но сначала ошибка выделения
+    («Device memory allocation of size 4812963840 failed», буфер
+    20989870080), затем автоматический повтор движка с пространственным
+    тайлингом (`VAE ran out of memory; retrying with spatial tiling`),
+    `vae_decode` 18,75 с, `build\vulkan_1080p_notile.png`
+    (`build\vulkan_1080p_test.log`, `build\vulkan_1080p_notile.log`).
+  - Движок выравнивает запрошенные размеры по сетке 64 px
+    (`align_image_dimension` в `inference\stable-diffusion.cpp\src\core\image_geometry.cpp`,
+    вызов в `src\api\generation_program.cpp`): 1920×1080 → **1920×1088**,
+    1280×720 → **1280×704**. В `jobs.params` сохраняется запрошенный размер, в
+    `Done`/истории/PNG — выровненный.
+- **CUDA без установленного CUDA-движка.** `resolve_backend` в
+  `crates\wallpaper-service\src\state.rs` теперь использует
+  `backend_candidates`: `auto` и явный `cuda` перебирают `cuda → vulkan → cpu`;
+  `vulkan` и `cpu` остаются строгими (отсутствующий движок — понятная ошибка
+  «engine is not installed»). Если выбран CUDA, а `engines\cuda` нет (в этой
+  поставке его нет: в Hyper-V GPU-PV ВМ `cuInit=2`, 0 устройств), служба
+  пишет в журнал `CUDA inference engine is not installed; using the 'vulkan'
+  engine instead (the job history records the actual backend)`, worker реально
+  генерирует на установленном Vulkan-движке, а `Done.backend`, запись истории и
+  всплывающее уведомление GUI (`Wallpaper generated (vulkan)`) показывают
+  **фактический** бэкенд; `params.backend` сохраняет запрошенный `cuda`.
+  Реальное выполнение CUDA-ядер на этой машине по-прежнему **NOT TESTED**;
+  никакого подлога «cuda» в результате нет.
+- **Окно «поверх всех окон».** В коде приложения (Rust/Slint) вызовов
+  topmost/`HWND_TOPMOST`/`SetWindowPos` нет. Причиной был вспомогательный
+  скрипт съёмки скриншотов `build\feat2_gui_shot.ps1`: строка 33 вызывала
+  `SetWindowPos($h, HWND_TOPMOST (-1), 20, 10, 0, 0, SWP_NOSIZE|SWP_SHOWWINDOW)`,
+  что оставляло флаг `WS_EX_TOPMOST` на окне запущенного GUI (exstyle
+  `0x40118`). Скрипт исправлен на `HWND_NOTOPMOST (-2)` с `SWP_NOSIZE` (без
+  `SWP_NOZORDER`), который снимает topmost и перемещает окно в (20,10).
+  Установленный GUI (pid 9596) имеет exstyle **`0x40110`** — бит
+  `WS_EX_TOPMOST (0x8)` отсутствует как при запуске, так и после работы
+  скрипта съёмки.
+
+### 12.2. Сборка, юнит-тесты и smoke (финальная сборка)
+
+- `scripts\build.ps1 -SkipEngine -Backends @('cpu','vulkan')` (Vulkan SDK
+  1.4.370, `VULKAN_SDK=D:\opencode\vulkan\sdk_final`):
+  `build\feat4_build2.log` — **успешно**, `build_exit=0`,
+  `All requested build/test steps completed successfully`; release-сборка
+  `Finished ... in 6m 24s`, Inno Setup `Successful compile`, Setup
+  `dist\WallpaperAI-Setup.exe` (37 502 229 Б). Предыдущая сборка этой итерации
+  — `build\feat4_build.log` (без `vae_tiling` для крупных кадров, тоже
+  успешно).
+- Юнит-тесты (итого **43/43 PASS**):
+  - `cargo test --workspace --lib` (в `feat4_build2.log`): `wallpaper-core`
+    11/11, `wallpaper-inference` **5/5** (включая новый
+    `engine::tests::vae_tiling_enabled_for_quiet_and_large_gpu_outputs`),
+    `wallpaper-ipc` 0, `wallpaper-scheduler` 14/14 — 30/30;
+  - `cargo test -p wallpaper-service --bin WallpaperAIService --release`
+    (`build\feat4_tests_service.log`): **8/8**, включая новые
+    `runner::tests::vram_precheck_allows_1080p_with_resident_model` и
+    `state::tests::backend_candidates_fall_back_from_cuda_only`;
+  - `cargo test -p wallpaper-gui --bin WallpaperAI --release`
+    (`build\feat4_tests_gui.log`): **5/5**.
+- `tests\smoke.ps1` (в `feat4_build2.log`): **14/14 PASS** (реальная
+  CPU-генерация через консольную службу, `C:\Users\...\images\wallpaper-20261219-195410-eb659e0f.png`).
+- Итоговые артефакты `dist` (19.12.2026, после `feat4_build2`):
+
+| Файл | Размер, байт | SHA-256 (первые 16 hex) |
+| --- | ---: | --- |
+| `dist\WallpaperAI\WallpaperAI.exe` | 21 075 968 | `E50ACF083AE1A239` |
+| `dist\WallpaperAI\WallpaperAIService.exe` | 5 252 096 | `3A8F61A83637F800` |
+| `dist\WallpaperAI\WallpaperAIUserAgent.exe` | 2 333 696 | `D3E5C7B998574ADD` |
+| `dist\WallpaperAI\WallpaperAIInferenceWorker.exe` | 1 738 752 | `DCF2168363605F4E` |
+| `dist\WallpaperAI\tools\wai-cli.exe` | 1 709 056 | `6D1C43FC07C54FC0` |
+| `dist\WallpaperAI\engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7` |
+| `dist\WallpaperAI\engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21B` |
+| `dist\WallpaperAI-Setup.exe` | 37 502 229 | `80B279583697F58D` |
+
+`dist\WallpaperAI\README.md` и установленный `README.md` совпадают с
+обновлённым `docs\README.md` (SHA-256 `915769FCC83076CE…`).
+
+### 12.3. Переустановка и живая проверка установленной службы: 29/29 PASS
+
+- `build\feat4_install.ps1` через `build\elev_run.ps1`: `elevated exit code:
+  0`; `uninstall-app.ps1` снял старую установку, тихая установка
+  `dist\WallpaperAI-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  /LOG=build\feat4_install_setup.log` — `[PASS]` **17/17**
+  (`build\feat4_install_result.txt`): setup exit 0; служба
+  `WallpaperAIService` — `Running`, pid **1488**, **сеанс 0**; SHA-256
+  установленных `WallpaperAI.exe`, `WallpaperAIService.exe`,
+  `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe`,
+  `engines\cpu\stable-diffusion.dll`, `engines\vulkan\stable-diffusion.dll`
+  совпадают с `dist`; в каталоге установки 0 моделей/LoRA; ключ Event Log и
+  обе записи `HKLM\...\Run` на месте; модель и `wallpaper.db` пользователя
+  сохранены; в Event Log 5 событий ID 1001 новой службы (`Interactive user:
+  user (session 1)`).
+- `build\feat4_installed_verify.ps1` (не elevated, `wai-cli` из
+  `target\release\examples`, `nvidia-smi`, Win32 `GetWindowLongPtr`):
+  **SUMMARY: 29 passed, 0 failed**, `VERIFY_EXIT=0`
+  (`build\feat4_installed_verify.txt`, `build\feat4_verify_run.txt`).
+  - **Сеансы и устройства:** служба pid 1488 в сеансе 0; `status` →
+    `active_session=1`, `active_user=user`, `worker.alive=true`, worker pid
+    **6216**, `session_id=1`, `restarts=0`; `devices` (probe в сеансе 1) —
+    `CPU` (Intel Xeon E5-2680 v2) и `Vulkan0 — NVIDIA GeForce RTX 4060 (7.1
+    GiB free of 8.0 GiB)`; `engines\cuda\stable-diffusion.dll` отсутствует
+    (честный fallback).
+  - **Vulkan 1920×1080** (20 шагов, seed 42, `--backend vulkan`), финальный
+    прогон — задача `f402e85b-50d4-4649-9386-a537654d69f5`: `completed` за
+    **53 838 мс** (полное наблюдение 54 496 мс); worker pid 6216, сеанс 1,
+    родитель — служба pid 1488; `nvidia-smi` (69 замеров): пик загрузки GPU
+    **99 %**, VRAM до **5363 МБ**; PNG `wallpaper-20261219-200948-3fa08cac.png`
+    — **1920×1088** (2 145 751 Б), совпадает с `history.width/height`; история
+    `backend="vulkan"`, `duration_ms=53838`; `params` — 1920×1080; ошибки нет.
+    В журнале службы: `Job f402e85b…: 7259 MB free VRAM on Vulkan0 is below
+    the conservative 8769 MB estimate for 1920x1080; relying on engine auto-fit
+    and the VAE tiling retr…` и `completed in 53838 ms … (1920x1088, seed
+    42)`. Первый прогон до корректировки проверок скрипта — задача
+    `7cea4291-3b43-403e-9be1-b3350d2d21b7`: `completed` за 52 207 мс, пик GPU
+    99 %, VRAM 5236 МБ, PNG 1920×1088, `backend="vulkan"`.
+  - **Выбор CUDA** (1280×720, 8 шагов, seed 7, `--backend cuda`), финальный
+    прогон — задача `b2657f22-62ca-4955-b251-8bb747748e3a`: `completed` за
+    **6327 мс**; `params.backend="cuda"`, история **`backend="vulkan"`**
+    (фактический движок), `device=""` (авто), PNG
+    `wallpaper-20261219-201043-70e21076.png` — **1280×704** (999 877 Б),
+    пик GPU 99 %, VRAM 6178 МБ; worker — тот же pid 6216 в сеансе 1. В
+    `C:\ProgramData\WallpaperAI\logs\service.log` — 4 записи `WARN
+    WallpaperAIService::state: CUDA inference engine is not installed; using
+    the 'vulkan' engine instead (the job history records the actual backend)`
+    (две на постановку/запуск задания, 17:09:04Z и 17:10:42Z). Первый прогон —
+    задача `ec219072-a3ec-471d-92a5-3184943907df`: `completed` за 6429 мс,
+    история `vulkan`, PNG 1280×704, пик GPU 99 %, VRAM 6174 МБ.
+    Примечание: первый запуск `feat4_installed_verify.ps1` дал **25 passed,
+    3 failed** из-за слишком узких ожиданий самого скрипта (он требовал PNG
+    ровно 1920×1080/1280×720 и VRAM > 6000 МБ); после проверки исходников
+    движка (выравнивание по 64 px) и факта пика 5236 МБ проверки исправлены на
+    выровненные размеры 1920×1088/1280×704 и порог VRAM > 4000 МБ; повторный
+    прогон — 29/29 PASS. Код приложения при этом не менялся.
+  - **GUI не topmost:** установленный `WallpaperAI.exe` запущен (pid 9596,
+    hwnd 328588), `GWL_EXSTYLE = 0x40110` — бит `WS_EX_TOPMOST (0x8)`
+    отсутствует (для сравнения: до исправления у окна было `0x40118`). После
+    запуска `build\feat2_gui_shot.ps1 -Out build\feat4_gui_notopmost.png`
+    (снимок 1136×703 в (20,10) через `PrintWindow(ok=True)`, т.к.
+    `CopyFromScreen` в текущем RDP-состоянии даёт ошибку 6) exstyle остался
+    `0x40110` — окно по-прежнему не topmost.
+
+### 12.4. Что НЕ ТЕСТИРОВАЛОСЬ в этой итерации (честные ограничения)
+
+- **Реальное выполнение CUDA-ядер** — NOT TESTED: в Hyper-V GPU-PV ВМ
+  `cuInit=2`, 0 устройств; CUDA-движок не собирался и не поставляется.
+  Проверен только честный fallback `cuda → vulkan` с записью фактического
+  бэкенда. Сборка `scripts\build_engine.ps1 -Backends cuda` и установка
+  `engines\cuda` на машине с рабочим CUDA-драйвером не проверялись.
+- **Всплывающее уведомление GUI** «Wallpaper generated (vulkan)» проверено
+  сборкой и юнит-тестами GUI; интерактивное нажатие Generate в GUI и показ
+  самого тоста не выполнялись (живая генерация шла через тот же протокол
+  службы из `wai-cli`). Окно GUI запущено и проверено на отсутствие topmost.
+- **Проверка RAM** остаётся консервативной (см. `docs\LIMITATIONS.md`); на
+  машине с 16 ГБ RAM свободной памяти было достаточно (11,6 ГБ на момент
+  заданий), на машинах с меньшей RAM крупные задания могут отклоняться
+  RAM-проверкой.
+- **`fit_to_desktop` для 1920×1080** с выровненным кадром 1920×1088 отдельно
+  не проверялся в этой итерации (механизм подгонки не менялся; §9, §10).
+- Как и ранее NOT TESTED: живой logoff/RDP-переподключение/второй
+  пользователь, убийство idle-worker тикером, физическая блокировка экрана,
+  несколько мониторов разного разрешения, батарея/NIC, перезагрузка, новый
+  профиль, DPI/доступность.
+
+### 12.5. Файлы доказательств (§12)
+
+- Сборка/тесты: `build\feat4_build.log`, `build\feat4_build2.log`,
+  `build\feat4_inference_test.log`, `build\feat4_tests_service.log`,
+  `build\feat4_tests_gui.log`, `build\feat4_install.ps1`,
+  `build\feat4_install_result.txt`, `build\feat4_install_setup.log`.
+- Установленная служба: `build\feat4_installed_verify.ps1`,
+  `build\feat4_installed_verify.txt`, `build\feat4_verify_run.txt`,
+  `C:\ProgramData\WallpaperAI\logs\service.log`.
+- Изображения и GUI: `build\feat4_vulkan_1080p.png` (1920×1088),
+  `build\feat4_cuda_fallback_720p.png` (1280×704),
+  `build\feat4_gui_notopmost.png` (1136×703, exstyle `0x40110`).
+- Прямые замеры движка 1920×1080: `build\vulkan_1080p_test.png`,
+  `build\vulkan_1080p_notile.png`, `build\vulkan_1080p_test.log`,
+  `build\vulkan_1080p_notile.log`, `build\p1080.txt`, `build\n1080.txt`.
+- Исправленный скрипт съёмки: `build\feat2_gui_shot.ps1` (`HWND_NOTOPMOST`).

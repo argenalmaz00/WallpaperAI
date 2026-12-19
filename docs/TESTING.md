@@ -151,8 +151,8 @@ and reconnects automatically when the service returns (no GUI restart needed).
 | # | Scenario | How to run | Where recorded |
 | --- | --- | --- | --- |
 | 1 | CPU generation | `tests\smoke.ps1`, `wai-cli generate`, GUI Generate | `docs\TEST_RESULTS.md` §1 |
-| 2 | CUDA generation | Needs a working CUDA driver/toolkit (`scripts\build_engine.ps1 -Backends cuda`); on this Hyper-V GPU-PV VM `cuInit=2` (0 devices), so NOT TESTED here | `docs\TEST_RESULTS.md` §3 Тест 2 / §9.1 |
-| 3 | Vulkan generation | Build/stage `engines\vulkan` with `VULKAN_SDK` set (`docs\BUILD.md`), then `tests\smoke.ps1`/`build\gpu_vulkan_service_test.ps1`: `wai-cli devices` shows `Vulkan0`, `wai-cli generate ...` (backend Auto or `--backend vulkan --device vulkan0`) | `docs\TEST_RESULTS.md` §3 Тест 3 / §9 |
+| 2 | CUDA generation | Needs a working CUDA driver/toolkit (`scripts\build_engine.ps1 -Backends cuda`); on this Hyper-V GPU-PV VM `cuInit=2` (0 devices), so real CUDA kernels are NOT TESTED here. Selecting CUDA without a CUDA engine falls back to Vulkan/CPU and records the actual backend (`build\feat4_installed_verify.ps1`) | `docs\TEST_RESULTS.md` §3 Тест 2 / §9.1 / §12 |
+| 3 | Vulkan generation | Build/stage `engines\vulkan` with `VULKAN_SDK` set (`docs\BUILD.md`), then `tests\smoke.ps1`/`build\gpu_vulkan_service_test.ps1`: `wai-cli devices` shows `Vulkan0`, `wai-cli generate ...` (backend Auto or `--backend vulkan --device vulkan0`); 1920×1080 through the installed service: `build\feat4_installed_verify.ps1` | `docs\TEST_RESULTS.md` §3 Тест 3 / §9 / §12 |
 | 4 | GUI crash mid-generation | start job, kill `WallpaperAI.exe`, let job finish, relaunch GUI | `docs\TEST_RESULTS.md` §4 |
 | 5 | Worker crash | kill `WallpaperAIInferenceWorker.exe`, check service, Restart worker | `docs\TEST_RESULTS.md` §5 |
 | 6 | Scheduled generation | create schedule, run now and/or wait for due time | `docs\TEST_RESULTS.md` §6 |
@@ -291,9 +291,11 @@ WallpaperAIService --release` and `cargo test -p wallpaper-gui --bin WallpaperAI
      128×128 Vulkan job on the new worker, and log `Inference worker process
      started in interactive user session 1` after the kill.
 4. GUI screenshots: `build\feat2_gui_shot.ps1 -Out build\<name>.png
-   [-Clicks "x,y;..."] [-Wheel "x,y,delta;..."]` pins the installed window to
-   20,10, optionally clicks/scrolls inside the client area and captures the
-   window (`CopyFromScreen`, falling back to
+   [-Clicks "x,y;..."] [-Wheel "x,y,delta;..."]` moves the installed window to
+   20,10 with `HWND_NOTOPMOST` (it must never pass `HWND_TOPMOST`; the window
+   must not have `WS_EX_TOPMOST` before or after the helper runs, see
+   `docs\TEST_RESULTS.md` §12), optionally clicks/scrolls inside the client
+   area and captures the window (`CopyFromScreen`, falling back to
    `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT)` when the screen BitBlt fails
    with `ERROR_INVALID_HANDLE` in a remote session). Inspect:
    - default 1120×664 client window: Backend monitor collapsed to its 28 px
@@ -322,5 +324,42 @@ WallpaperAIService --release` and `cargo test -p wallpaper-gui --bin WallpaperAI
 Not covered live (see `docs\LIMITATIONS.md` and `docs\TEST_RESULTS.md` §11.5):
 live logoff / RDP disconnect-reconnect / second user session (the 5 s session
 ticker is covered by `worker_restart_follows_interactive_session_liveness`),
-idle-worker kill detection, CUDA, physical lock/unlock, DPI scaling and
-multi-monitor layouts.
+idle-worker kill detection, real CUDA kernels, physical lock/unlock, DPI scaling
+and multi-monitor layouts.
+
+## 9. Installed-service regression checks for 1920×1080 Vulkan, CUDA fallback and non-topmost window (§12)
+
+Prerequisites: release `dist` built with `scripts\build.ps1 -SkipEngine
+-Backends @('cpu','vulkan')`, then elevated `build\feat4_install.ps1` (via
+`build\elev_run.ps1`) to reinstall `dist\WallpaperAI-Setup.exe` the same way as
+`feat3_install.ps1` and compare installed hashes with `dist`
+(`build\feat4_install_result.txt`, `build\feat4_install_setup.log`).
+
+1. `build\feat4_installed_verify.ps1` (non-elevated, user session 1; uses
+   `wai-cli`, `nvidia-smi`, Win32 `GetWindowLongPtr`) must report 0 failed
+   (`build\feat4_installed_verify.txt`):
+   - a 1920×1080 / 20-step `--backend vulkan` job completes through the
+     installed LocalSystem service, produces a 1920×1088 PNG (the engine
+     aligns 1080 to its 64-pixel grid; `jobs.params` keeps 1920×1080) and
+     history `backend = "vulkan"`, with `nvidia-smi` showing real GPU
+     utilization > 0 and peak VRAM > 4000 MB (observed 99 %, 5363 MB); the job
+     error must not contain the old "Not enough free GPU memory" pre-flight
+     refusal;
+   - a job with `--backend cuda` completes with `params.backend = "cuda"`,
+     history `backend = "vulkan"` (actual engine, not the requested label),
+     real GPU load and a 1280×704 PNG (requested 1280×720), and the service log
+     contains
+     `CUDA inference engine is not installed; using the 'vulkan' engine instead`;
+   - the GUI window has `WS_EX_TOPMOST` clear after launch and still clear
+     after the fixed screenshot helper `build\feat2_gui_shot.ps1 -Out
+     build\feat4_gui_notopmost.png` runs.
+2. Direct engine measurement (evidence for the tiling change):
+   `engines\vulkan\sd-cli.exe` at 1920×1080, 20 steps, seed 42 with and without
+   `--vae-tiling` (`build\vulkan_1080p_test.log` / `build\vulkan_1080p_notile.log`);
+   tiling avoids the failed ~4.8 GB full-frame decode allocation.
+3. Unit coverage added in §12: `runner::tests::vram_precheck_allows_1080p_with_resident_model`,
+   `state::tests::backend_candidates_fall_back_from_cuda_only` and
+   `engine::tests::vae_tiling_enabled_for_quiet_and_large_gpu_outputs`.
+
+Not covered: real CUDA kernel execution (no CUDA-capable driver initializes on
+this Hyper-V GPU-PV VM); see `docs\LIMITATIONS.md`.

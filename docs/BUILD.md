@@ -25,8 +25,9 @@ Backend-specific:
 - CUDA: NVIDIA CUDA Toolkit (`nvcc`, `CUDA_PATH` set) for a local engine build.
   On the test machine CUDA 12.9.1 was assembled locally but CUDA does not
   initialize in the Hyper-V GPU-PV guest (`cuInit=2`, 0 devices), so the CUDA
-  engine was not built or shipped; CUDA generation is NOT TESTED (see
-  `docs\LIMITATIONS.md`).
+  engine was not built or shipped; real CUDA kernel execution is NOT TESTED (see
+  `docs\LIMITATIONS.md`). Without `engines\cuda`, selecting CUDA falls back to
+  the installed Vulkan engine (then CPU) and history records the actual backend.
 - Vulkan: Vulkan SDK (`VULKAN_SDK`, `glslc`, headers, `vulkan-1.lib`). The
   Vulkan engine **was** built with Vulkan SDK 1.4.370, MSVC, CMake/Ninja from
   the pinned revision and verified with real RTX 4060 GPU generation
@@ -34,7 +35,10 @@ Backend-specific:
 
 CUDA and Vulkan are optional; a CPU-only build never requires either toolkit.
 The shipped installer contains `engines\cpu` and `engines\vulkan`; it includes
-`engines\cuda` only if that engine has been built and staged.
+`engines\cuda` only if that engine has been built and staged. When it is
+present, an explicit `cuda` selection uses it directly; when it is absent, the
+service falls back to `vulkan` (then `cpu`) and reports the backend that
+actually ran.
 
 ## Engine sources and pinned revision
 
