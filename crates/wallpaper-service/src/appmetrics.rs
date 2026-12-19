@@ -272,6 +272,103 @@ impl Drop for GpuCounter {
     }
 }
 
+// ------------------------- NVML fallback (device-wide) ----------------------
+// Windows `GPU Engine` PDH instances are created for D3D/DXGI processes. In a
+// Hyper-V GPU-PV guest the NVIDIA Vulkan (and CUDA) processes do not get such
+// instances, so PDH reports 0.0% while nvidia-smi shows real utilization. When
+// the selected backend is a GPU engine and PDH has no reading for our PIDs,
+// fall back to NVML (shipped with the NVIDIA driver) which reports device-wide
+// GPU utilization. This is clearly labelled in `gpu_note`.
+
+#[repr(C)]
+struct NvmlUtilization {
+    gpu: u32,
+    memory: u32,
+}
+
+type NvmlInit = unsafe extern "C" fn() -> i32;
+type NvmlShutdown = unsafe extern "C" fn() -> i32;
+type NvmlDeviceGetCount = unsafe extern "C" fn(*mut u32) -> i32;
+type NvmlDeviceGetHandleByIndex = unsafe extern "C" fn(u32, *mut *mut std::ffi::c_void) -> i32;
+type NvmlDeviceGetUtilizationRates =
+    unsafe extern "C" fn(*mut std::ffi::c_void, *mut NvmlUtilization) -> i32;
+
+struct NvmlCounter {
+    _lib: libloading::Library,
+    shutdown: NvmlShutdown,
+    device_count: NvmlDeviceGetCount,
+    handle_by_index: NvmlDeviceGetHandleByIndex,
+    utilization: NvmlDeviceGetUtilizationRates,
+    initialized: bool,
+}
+
+impl NvmlCounter {
+    fn load() -> Option<Self> {
+        // SAFETY: nvml.dll is the NVIDIA driver's management library; symbols
+        // are looked up by their documented C names and only called with
+        // valid pointers below.
+        unsafe {
+            let lib = libloading::Library::new("nvml.dll").ok()?;
+            let init: NvmlInit = *lib.get(b"nvmlInit_v2\0").ok()?;
+            let shutdown: NvmlShutdown = *lib.get(b"nvmlShutdown\0").ok()?;
+            let device_count: NvmlDeviceGetCount = *lib.get(b"nvmlDeviceGetCount_v2\0").ok()?;
+            let handle_by_index: NvmlDeviceGetHandleByIndex =
+                *lib.get(b"nvmlDeviceGetHandleByIndex_v2\0").ok()?;
+            let utilization: NvmlDeviceGetUtilizationRates =
+                *lib.get(b"nvmlDeviceGetUtilizationRates\0").ok()?;
+            if init() != 0 {
+                return None;
+            }
+            Some(Self {
+                _lib: lib,
+                shutdown,
+                device_count,
+                handle_by_index,
+                utilization,
+                initialized: true,
+            })
+        }
+    }
+
+    /// Highest GPU utilization (%) across NVML devices, or `None` on error.
+    fn sample(&self) -> Option<f32> {
+        if !self.initialized {
+            return None;
+        }
+        let mut count: u32 = 0;
+        // SAFETY: valid out-pointer; NVML handles are only used transiently.
+        unsafe {
+            if (self.device_count)(&mut count) != 0 || count == 0 {
+                return None;
+            }
+            let mut best = 0u32;
+            let mut any = false;
+            for i in 0..count.min(16) {
+                let mut dev: *mut std::ffi::c_void = std::ptr::null_mut();
+                if (self.handle_by_index)(i, &mut dev) != 0 || dev.is_null() {
+                    continue;
+                }
+                let mut util = NvmlUtilization { gpu: 0, memory: 0 };
+                if (self.utilization)(dev, &mut util) == 0 {
+                    any = true;
+                    best = best.max(util.gpu);
+                }
+            }
+            any.then_some((best.min(100)) as f32)
+        }
+    }
+}
+
+impl Drop for NvmlCounter {
+    fn drop(&mut self) {
+        if self.initialized {
+            unsafe {
+                (self.shutdown)();
+            }
+        }
+    }
+}
+
 /// GPU Engine instance names look like
 /// `pid_1234_luid_0x00000000_0x0000ABCD_phys_0_eng_0_engtype_3D`.
 fn instance_matches_pid(name: &str, pids: &[u32]) -> bool {
@@ -363,6 +460,7 @@ pub struct AppMetricsSampler {
     /// (last scan time, bytes on disk)
     disk: Option<(Instant, u64)>,
     gpu: Mutex<GpuCounter>,
+    nvml: Option<NvmlCounter>,
 }
 
 impl AppMetricsSampler {
@@ -385,6 +483,7 @@ impl AppMetricsSampler {
             prev_io: HashMap::new(),
             disk: None,
             gpu: Mutex::new(GpuCounter::new()),
+            nvml: None,
         }
     }
 
@@ -460,9 +559,28 @@ impl AppMetricsSampler {
 
         let (gpu_percent, gpu_note) = {
             let mut gpu = self.gpu.lock().unwrap();
-            match gpu.sample(&pids) {
-                Some(v) => (Some(v), gpu.note.clone()),
-                None => (None, gpu.note.clone()),
+            let pdh = gpu.sample(&pids);
+            let pdh_note = gpu.note.clone();
+            drop(gpu);
+            let use_nvml = backend != "cpu"
+                && worker_pid.is_some()
+                && pdh.map(|v| v <= 0.0).unwrap_or(true);
+            let mut nvml_value = None;
+            if use_nvml {
+                if self.nvml.is_none() {
+                    self.nvml = NvmlCounter::load();
+                }
+                if let Some(n) = &self.nvml {
+                    nvml_value = n.sample();
+                }
+            }
+            match nvml_value {
+                Some(v) => (
+                    Some(v),
+                    "NVML device-wide GPU utilization (Windows GPU Engine counters do not track this process)"
+                        .to_string(),
+                ),
+                None => (pdh, pdh_note),
             }
         };
 

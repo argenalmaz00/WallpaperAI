@@ -85,10 +85,17 @@ if (-not (Test-Path $MsvcBat)) {
 
 function Invoke-BuildScript([string]$BatchFile, [string]$WorkDir) {
     Push-Location $WorkDir
+    $prevEap = $ErrorActionPreference
     try {
-        & cmd.exe /c "`"$BatchFile`""
+        # Compilers/CMake print progress notes to stderr; in Windows PowerShell
+        # 5.1 those become NativeCommandError records, which would abort the
+        # script under 'Stop'. Merge stderr into stdout inside cmd and keep
+        # this call non-terminating, then decide by the real exit code.
+        $ErrorActionPreference = 'Continue'
+        & cmd.exe /c "`"$BatchFile`" 2>&1" | ForEach-Object { Write-Host $_ }
         $code = $LASTEXITCODE
     } finally {
+        $ErrorActionPreference = $prevEap
         Pop-Location
     }
     if ($code -ne 0) { throw "Build command failed with exit code $code (see $BatchFile)" }

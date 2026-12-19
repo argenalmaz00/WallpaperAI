@@ -16,6 +16,7 @@ mod runner;
 mod server;
 mod service;
 mod state;
+mod winsession;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

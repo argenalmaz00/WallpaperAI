@@ -23,9 +23,18 @@ Backend-specific:
 
 - CPU: nothing beyond the C++ Build Tools.
 - CUDA: NVIDIA CUDA Toolkit (`nvcc`, `CUDA_PATH` set) for a local engine build.
-- Vulkan: Vulkan SDK (`VULKAN_SDK`, `glslc`, headers, `vulkan-1.lib`).
+  On the test machine CUDA 12.9.1 was assembled locally but CUDA does not
+  initialize in the Hyper-V GPU-PV guest (`cuInit=2`, 0 devices), so the CUDA
+  engine was not built or shipped; CUDA generation is NOT TESTED (see
+  `docs\LIMITATIONS.md`).
+- Vulkan: Vulkan SDK (`VULKAN_SDK`, `glslc`, headers, `vulkan-1.lib`). The
+  Vulkan engine **was** built with Vulkan SDK 1.4.370, MSVC, CMake/Ninja from
+  the pinned revision and verified with real RTX 4060 GPU generation
+  (`engines\vulkan`, see `docs\TEST_RESULTS.md` §9).
 
 CUDA and Vulkan are optional; a CPU-only build never requires either toolkit.
+The shipped installer contains `engines\cpu` and `engines\vulkan`; it includes
+`engines\cuda` only if that engine has been built and staged.
 
 ## Engine sources and pinned revision
 
@@ -54,7 +63,10 @@ next to `stable-diffusion.dll`. The data must ship with every engine.
 ## Engine build
 
 ```powershell
-# CPU only (default)
+# CPU + Vulkan GPU engine (what this delivery ships; Vulkan needs VULKAN_SDK)
+.\scripts\build_engine.ps1 -Backends cpu,vulkan -Jobs 2
+
+# CPU only
 .\scripts\build_engine.ps1 -Backends cpu -Jobs 2
 
 # other backends, if the toolchains are installed
@@ -64,6 +76,16 @@ next to `stable-diffusion.dll`. The data must ship with every engine.
 # force a rebuild
 .\scripts\build_engine.ps1 -Backends cpu -Jobs 2 -Force
 ```
+
+The Vulkan engine is built with `-DSD_VULKAN=ON`, `-G Ninja`, Release shared
+libraries and `SD_BUILD_PCH=ON`; ggml generates SPIR-V shaders with `glslc`
+from the SDK (about 800 shader-generation steps and ~850 ninja targets on a
+clean build, so expect a long compile). The script sets
+`$ErrorActionPreference='Continue'` around the compiler invocation and decides
+success by the real exit code, because Windows PowerShell 5.1 turns compiler
+messages on stderr into terminating errors under `Stop`. `VULKAN_SDK` must point
+at a complete SDK (headers, `Lib\vulkan-1.lib`, `Bin\glslc.exe`, SPIRV-Headers
+CMake config) and its `Bin` directory must be on `PATH`.
 
 Outputs per backend (staged into `engines\<backend>\` and left in
 `inference\stable-diffusion.cpp\build\<backend>\bin\`):
@@ -80,6 +102,8 @@ rebuild on the target machine or turn `GGML_NATIVE` off.
 
 ```powershell
 .\scripts\build.ps1                     # detect tools/backends, stage engine, release build, tests, package, installer
+.\scripts\build.ps1 -Backends cpu,vulkan -SkipEngine   # stage CPU + Vulkan engines, rebuild app, tests, installer
+.\scripts\build.ps1 -Backends cpu,vulkan -SkipEngine -SkipTests -SkipSmoke   # repackage only
 .\scripts\build.ps1 -SkipEngine         # reuse engines\<backend>\ already staged
 .\scripts\build.ps1 -SkipTests          # compile only
 .\scripts\build.ps1 -SkipSmoke          # cargo test only, skip real generation smoke test
@@ -103,9 +127,9 @@ What it does:
 7. If `ISCC.exe` is present, compiles `installer\WallpaperAI.iss` into
    `dist\WallpaperAI-Setup.exe`.
 
-On low-RAM machines (the 8 GB test machine), set `-Jobs 1` for the C++ build
-and `$env:CARGO_BUILD_JOBS = '1'` for Cargo. Parallel `rustc` invocations can
-abort with `STATUS_STACK_BUFFER_OVERRUN` when RAM is exhausted. Also unset any
+On low-RAM machines set `-Jobs 1` for the C++ build and
+`$env:CARGO_BUILD_JOBS = '1'` for Cargo. Parallel `rustc` invocations can abort
+with `STATUS_STACK_BUFFER_OVERRUN` when RAM is exhausted. Also unset any
 `http_proxy`/`https_proxy` variables that break crates.io access in restricted
 environments.
 

@@ -5067,6 +5067,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "libloading",
  "rand 0.8.8",
  "serde",
  "serde_json",

@@ -103,6 +103,29 @@ impl Engine {
         }
         let api = Arc::new(SdApi::load(&dll)?);
 
+        // Never let a GPU-labelled job silently fall back to the CPU backend.
+        // A session-0 service worker on a GPU-PV guest can enumerate only the
+        // CPU device; report that honestly instead of generating on the CPU
+        // while history claims the job used Vulkan/CUDA.
+        if backend != "cpu" {
+            let devices = crate::ffi::list_devices(&api);
+            let names: Vec<String> = devices.iter().map(|(name, ..)| name.clone()).collect();
+            let has_backend = devices.iter().any(|(name, ..)| {
+                name.to_ascii_lowercase()
+                    .starts_with(&backend.to_ascii_lowercase())
+            });
+            if !has_backend {
+                return Err(format!(
+                    "No {backend} device is available in this process session (the {backend} engine exposes: {}). GPU generation requires an interactive desktop session; sign in to Windows and retry, or select the CPU backend.",
+                    if names.is_empty() {
+                        "no devices".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                ));
+            }
+        }
+
         let threads = threads.max(1);
         let opt = Opt::new(api.clone(), unsafe { (api.sd_ctx_opt_create)() }, "context")?;
         let path_str = model_path.to_string_lossy().to_string();

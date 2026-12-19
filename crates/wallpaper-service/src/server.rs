@@ -92,6 +92,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::ProbeModel { model_id } => probe_model(state, &model_id).await,
         Request::GetDevices => {
             let home = state.app_home.clone();
+            let state2 = state.clone();
             match tokio::task::spawn_blocking(move || {
                 let mut devices = Vec::new();
                 for key in ["cpu", "cuda", "vulkan"] {
@@ -99,8 +100,17 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
                     if !dir.join("stable-diffusion.dll").is_file() {
                         continue;
                     }
-                    match wallpaper_inference::probe_devices(&dir, key) {
-                        Ok(list) => devices.extend(list),
+                    match state2.probe_engine(&dir, key) {
+                        Ok(list) => {
+                            for d in list {
+                                // Every GPU engine build also registers the CPU
+                                // backend, so the same CPU device is reported by
+                                // several engines; list it once.
+                                if !devices.iter().any(|e: &wallpaper_core::DeviceInfo| e.id == d.id) {
+                                    devices.push(d);
+                                }
+                            }
+                        }
                         Err(e) => tracing::warn!("Device probe failed for {key}: {e}"),
                     }
                 }

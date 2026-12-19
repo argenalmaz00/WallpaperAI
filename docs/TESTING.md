@@ -57,7 +57,12 @@ pass (see `docs/TEST_RESULTS.md` §8).
 - Backend monitor: bottom "Backend monitor" strip driven by
   `GET_APP_METRICS` (`wai-cli raw build\req_app_metrics.json` with
   `{"cmd":"GET_APP_METRICS"}`) shows the service/worker PIDs, CPU %, RAM
-  (working set/private), disk usage and read/write KB/s, and GPU %.
+  (working set/private), disk usage and read/write KB/s, and GPU %. With a GPU
+  engine (`engines\vulkan`, backend resolves to `vulkan`) the service first uses
+  the PDH GPU Engine counter and, if Windows does not track the worker process
+  there (it returns 0.0%), falls back to NVML device-wide utilization
+  (`gpu_note = "NVML device-wide GPU utilization ..."`). See
+  `docs\TEST_RESULTS.md` §9.
 - Setup scripts: `scripts\install-app.ps1` (copies `dist\WallpaperAI` without
   model files, shortcuts, service, Event Log source, HKLM Run) and
   `scripts\uninstall-app.ps1`.
@@ -139,8 +144,8 @@ and reconnects automatically when the service returns (no GUI restart needed).
 | # | Scenario | How to run | Where recorded |
 | --- | --- | --- | --- |
 | 1 | CPU generation | `tests\smoke.ps1`, `wai-cli generate`, GUI Generate | `docs\TEST_RESULTS.md` §1 |
-| 2 | CUDA generation | needs CUDA engine build + GPU; see `docs\BUILD.md` | `docs\TEST_RESULTS.md` §2 |
-| 3 | Vulkan generation | needs Vulkan engine build + GPU; see `docs\BUILD.md` | `docs\TEST_RESULTS.md` §3 |
+| 2 | CUDA generation | Needs a working CUDA driver/toolkit (`scripts\build_engine.ps1 -Backends cuda`); on this Hyper-V GPU-PV VM `cuInit=2` (0 devices), so NOT TESTED here | `docs\TEST_RESULTS.md` §3 Тест 2 / §9.1 |
+| 3 | Vulkan generation | Build/stage `engines\vulkan` with `VULKAN_SDK` set (`docs\BUILD.md`), then `tests\smoke.ps1`/`build\gpu_vulkan_service_test.ps1`: `wai-cli devices` shows `Vulkan0`, `wai-cli generate ...` (backend Auto or `--backend vulkan --device vulkan0`) | `docs\TEST_RESULTS.md` §3 Тест 3 / §9 |
 | 4 | GUI crash mid-generation | start job, kill `WallpaperAI.exe`, let job finish, relaunch GUI | `docs\TEST_RESULTS.md` §4 |
 | 5 | Worker crash | kill `WallpaperAIInferenceWorker.exe`, check service, Restart worker | `docs\TEST_RESULTS.md` §5 |
 | 6 | Scheduled generation | create schedule, run now and/or wait for due time | `docs\TEST_RESULTS.md` §6 |
@@ -152,3 +157,49 @@ and reconnects automatically when the service returns (no GUI restart needed).
 Rules: a scenario is only marked PASS when actually executed with evidence; if
 the environment lacks required hardware/conditions it is marked NOT TESTED with
 the reason.
+
+## 6. Vulkan GPU generation
+
+Prerequisites: a Vulkan-capable GPU/driver (`vulkaninfo --summary` lists it) and
+`engines\vulkan` staged from a Vulkan SDK build:
+
+```powershell
+$env:VULKAN_SDK = 'D:\opencode\vulkan\sdk_final'
+$env:PATH = "$env:VULKAN_SDK\Bin;$env:PATH"
+.\scripts\build_engine.ps1 -Backends vulkan -Jobs 2
+.\scripts\build.ps1 -Backends cpu,vulkan -SkipEngine -SkipTests   # restage dist + installer
+```
+
+Check the engine directly (bypassing the app):
+
+```powershell
+.\engines\vulkan\sd-cli.exe --list-devices
+.\engines\vulkan\sd-cli.exe -m .\models\stable-diffusion-v1-5-Q4_0.gguf `
+  -p "a red apple on a wooden table, still life photo" -W 512 -H 512 `
+  --steps 8 --seed 42 --backend vulkan0 -o .\build\vulkan_cli_512.png
+```
+
+Through the service: start `WallpaperAIService --console` with an isolated
+`WALLPAPER_AI_HOME`/`WALLPAPER_AI_DATA_DIR` (hard-link the model into
+`<data>\models\`), then `wai-cli devices` should list `vulkan0` (`Vulkan0 —
+NVIDIA GeForce RTX 4060 (… GiB free of … GiB)`), and a job with backend Auto
+(no `--backend`) or `--backend vulkan --device vulkan0` should complete with
+history `backend: "vulkan"`. `build\gpu_vulkan_service_test.ps1` automates the
+service run (Auto 128×128, Auto 512×512/8 steps, quiet 128×128) and samples
+`GET_APP_METRICS` + `nvidia-smi`. On this VM the Windows PDH GPU Engine counter
+does not see Vulkan processes, so the service's `gpu_percent` comes from the
+NVML fallback (device-wide) with a matching `gpu_note`.
+
+Installed service (SCM, LocalSystem session 0): log in to the console desktop
+and run the monitor script `build\installed_gpu_verify.ps1` (creates a
+512×512/8-step job through `wai-cli` and samples `nvidia-smi`, worker CPU and
+`GET_APP_METRICS`). Expect the worker process in session 1 with the service as
+parent, `nvidia-smi` utilization rising and VRAM around 3.5–4.3 GiB, history
+`backend: "vulkan"`, and the service log showing `Inference worker process
+started in interactive user session 1` and real device VRAM
+(`7267/8171 MB free VRAM`, not host RAM). On this GPU-PV VM a worker running in
+session 0 exposes only the CPU device; the runner and `Engine::load` then fail
+a GPU job with a clear error instead of silently using the CPU (verify with a
+SYSTEM scheduled task running
+`WallpaperAIInferenceWorker.exe --probe <model> --engine-dir <install>\engines\vulkan`,
+which should exit 1 with `No vulkan device is available in this process session`).

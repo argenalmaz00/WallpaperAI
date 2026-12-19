@@ -61,6 +61,16 @@ inference, or cloud API is part of the product.
 - **Runner** (`runner.rs`): single active generation at a time (FIFO queue with
   priorities); spawns `WallpaperAIInferenceWorker.exe`, tracks job progress,
   cancellation, retries, interruption on service shutdown, and output files.
+  When the service runs in session 0 (SCM/LocalSystem) and a user is signed in
+  to the active console session, the worker and short-lived device probes are
+  launched in that interactive session (`winsession.rs`: `WTSQueryUserToken` +
+  `DuplicateTokenEx` + `CreateEnvironmentBlock` + `CreateProcessAsUserW` with
+  inherited pipe handles); console-mode services and the fallback path spawn a
+  normal child process. This is required on the test Hyper-V GPU-PV VM, where
+  Vulkan exposes the GPU only inside the interactive session. Before a GPU job
+  the pre-flight VRAM check only considers devices whose `backend` matches the
+  selected GPU backend; if no such device is visible it fails the job with a
+  clear message instead of running on the CPU and labelling it as GPU.
 - **Worker supervisor**: detects worker exit, reports `restarts`, restarts on
   demand (`RestartWorker`) or before the next job; a dead worker never stops
   the service.
@@ -93,7 +103,12 @@ inference, or cloud API is part of the product.
   (`PdhAddEnglishCounterW`). PDH values are filtered by the `pid_<n>_` prefix
   of the instance name and clamped to 0–100; an unavailable counter yields
   `gpu_percent = null` and a diagnostic `gpu_note` instead of failing the
-  request. The sampler lives behind a `Mutex` in `AppState`.
+  request. When the selected backend is a GPU engine, the worker is running
+  and PDH yields 0.0% (Windows on the GPU-PV test VM creates GPU Engine
+  instances only for D3D processes, not the Vulkan worker), the sampler falls
+  back to NVIDIA NVML (`nvml.dll`, loaded with `libloading`) and reports
+  device-wide utilization with a matching `gpu_note`. The sampler lives behind
+  a `Mutex` in `AppState`.
 - **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
   `RestoreWallpaper`) are queued in state and fetched by `AgentPoll`; the agent
   reports online status, wallpaper result and scheduler-pause state.
@@ -119,9 +134,12 @@ inference, or cloud API is part of the product.
   `Pong`, `Bye`.
 - Diagnostics: `--version`, `--probe <model> --engine-dir <dir>`,
   `--probe-devices --engine-dir <dir> [--backend <key>]`.
-- Engine directory selection: `engines/<backend-key>` where the service maps
-  `auto` to the best installed engine (CUDA if built and a CUDA device exists,
-  otherwise Vulkan if built and a Vulkan device exists, otherwise CPU).
+- Engine directory selection: `engines/<backend-key>`; `auto` prefers an
+  installed GPU engine (`cuda`, then `vulkan`) over `cpu`. On GPU backends
+  `Engine::load` enumerates the devices of the loaded engine DLL and refuses to
+  create a context when no device of the requested backend (e.g. `Vulkan0` for
+  `vulkan`) is exposed in the worker's session, so a GPU-labelled job cannot
+  silently fall back to CPU inference.
 - The worker keeps the loaded engine context when consecutive jobs use the same
   engine directory, model path, thread count, quiet flag, device, VAE path and
   quiet VRAM cap; this avoids paying the model load cost twice for

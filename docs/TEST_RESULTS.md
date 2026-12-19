@@ -2,13 +2,13 @@
 
 Дата тестирования: 18–19 декабря 2026 г.
 
-Среда: Windows 11 Pro (сборка 10.0.26300), Intel Xeon E5-2680 v2
-(10 ядер / 20 логических потоков, только AVX), 8 ГБ RAM (около 7,8 ГБ
-доступно ОС), NVIDIA GeForce RTX 4060 8 ГБ, один интерактивный сеанс
-пользователя `user` (session 1). Для установки/удаления службы, правила
-брандмауэра и завершения процессов выполнялись через elevated PowerShell.
-Сеть во время тестов использовалась удалённым стендом, поэтому физическое
-отключение сетевого интерфейса не выполнялось (см. тест 10).
+Среда: Windows 11 Pro (сборка 10.0.26300) в Hyper-V VM с GPU-PV, Intel Xeon
+E5-2680 v2 (10 ядер / 20 логических потоков, только AVX), 16 ГБ RAM (15,6 ГиБ
+доступно ОС), NVIDIA GeForce RTX 4060 8 ГБ (Vulkan 1.4.357, драйвер 621.47),
+один интерактивный сеанс пользователя `user` (session 1). Для установки/удаления
+службы, правила брандмауэра и завершения процессов выполнялись через elevated
+PowerShell. Сеть во время тестов использовалась удалённым стендом, поэтому
+физическое отключение сетевого интерфейса не выполнялось (см. тест 10).
 
 Обозначения: **PASS** — сценарий реально выполнен, есть журнал/идентификаторы
 задач/скриншоты; **FAIL** — выполнен и выявил дефект; **NOT TESTED** — не
@@ -21,20 +21,23 @@
 | № | Сценарий | Результат | Краткое обоснование |
 | --- | --- | --- | --- |
 | 1 | Генерация на CPU | **PASS** | Реальные PNG через CPU-движок, smoke-тест 14/14, установленная служба, задачи `cf5bea94…`, `085e22c2…` |
-| 2 | Генерация CUDA | **NOT TESTED** | CUDA-движок не собран: нет CUDA Toolkit/`nvcc`; RTX 4060 присутствует |
-| 3 | Генерация Vulkan | **NOT TESTED** | Vulkan-движок не собран: нет Vulkan SDK/`glslc`; есть только `vulkan-1.dll` |
+| 2 | Генерация CUDA | **NOT TESTED** | CUDA Toolkit 12.9.1 собран локально, но в госте Hyper-V GPU-PV `cuInit=2`/0 устройств — CUDA не инициализируется; CUDA-движок не собран; GPU-путь реализован через Vulkan (§9.1) |
+| 3 | Генерация Vulkan | **PASS** | Vulkan SDK 1.4.370, движок `engines\vulkan`, RTX 4060 `Vulkan0` (7,1 ГиБ свободно из 8,0); консольная служба: 128×128/2 шага 4,2 с, 512×512/8 шагов 34,0 с (PNG 262 986 Б), quiet 7,6 с; установленная служба (worker в сеансе 1): 512×512/8 шагов 5,95 с, GPU 90%, VRAM 4303 МиБ — §9 |
 | 4 | Падение GUI | **PASS** | GUI убит во время задачи `d4e27938…`, служба завершила задачу, новый GUI показал историю |
-| 5 | Падение worker | **PASS** | Worker убит (smoke и установленная служба), служба жива, `restart-worker`, следующая задача прошла; отдельно проверено падение самой службы |
+| 5 | Падение worker | **PASS** | Worker убит (smoke и установленная служба), служба жива, `restart-worker`, следующая задача прошла; отдельно проверено падение самой службы; после исправления worker установленной службы (pid 5048, сеанс 1) убит, `restart-worker` поднял pid 9980 (сеанс 1), GPU-задача `b430d9c1…` завершилась за 4207 мс — §9.3 |
 | 6 | Плановая генерация | **PASS** | Расписание `79b13bb7…` на 23:54:00 → задача `e983c24f…` в 23:54:04, готова за 9206 мс |
 | 7 | Применение обоев | **PASS** | Агент в сеансе пользователя применил PNG, реестр `HKCU\Control Panel\Desktop\WallPaper`, скриншот рабочего стола |
 | 8 | Автозапуск Windows | **NOT TESTED** | Физическая перезагрузка/вход нового пользователя не выполнялись; проверены служба, SCM, ключи `Run`, скрытый `--autostart` и трей |
-| 9 | Quiet-режим | **PASS** (GPU VRAM и батарея — NOT TESTED) | Аффинность/приоритет/память/политика quiet и boosted, выбор ядер, проверка бюджета RAM, одноядерная quiet-генерация 128×128 (136 с, 1 поток, `affinity=0x1`, `BelowNormal`, пик private 1901 МБ), симуляция смены пользователя, трей и меню |
+| 9 | Quiet-режим | **PASS** (GPU VRAM и quiet cap проверены на Vulkan — §9.1; батарея — NOT TESTED) | Аффинность/приоритет/память/политика quiet и boosted, выбор ядер, проверка бюджета RAM, одноядерная quiet-генерация 128×128 (136 с, 1 поток, `affinity=0x1`, `BelowNormal`, пик private 1901 МБ), симуляция смены пользователя, трей и меню; quiet GPU 128×128/2 шага с `vram_limit=3072 МБ` — 7627 мс на Vulkan |
 | 10 | Работа без сети | **PASS** (метод: брандмауэр; физическое отключение сети — NOT TESTED) | 4 исходящих правила Block для всех exe, задача `085e22c2…` завершена за 6465 мс, правила удалены |
 
 Дополнительные функции (журналирование в файл/консоль/Windows Event Log,
 офлайн-баннер GUI и переподключение без перезапуска, нижняя полоса монитора
 ресурсов самого приложения, скрипты установки/удаления без модели) проверены
-19.12.2026 на финальной сборке — см. §8.
+19.12.2026 на финальной сборке — см. §8. Реальная GPU-генерация через Vulkan,
+исправление работы установленной службы в сеансе 1 (worker через
+`WTSQueryUserToken`/`CreateProcessAsUserW`), защита от тихого CPU-fallback и
+выравнивание точек/иконок GUI проверены в §9.
 
 ## 2. Сборка и артефакты
 
@@ -96,24 +99,35 @@
 - Проверялось существование PNG, сигнатура PNG (smoke), запись в истории с
   длительностью > 0 и метаданными backend `cpu`.
 
-### Тест 2. Генерация CUDA — NOT TESTED
+### Тест 2. Генерация CUDA — NOT TESTED (ограничение среды GPU-PV)
 
-- Видеокарта NVIDIA GeForce RTX 4060 8 ГБ в системе есть, но CUDA Toolkit
-  (`nvcc`, `CUDA_PATH`) не установлен (`build\dist_build2.log`: «CUDA
-  toolchain: not found»), движок `engines\cuda` не собирался и не включён в
-  поставку.
-- Готовые upstream-бинарники CUDA оценивались ранее и оказались практически
-  непригодны в этой среде (≈110 с на шаг), в поставку не входят.
-- Код выбора CUDA, `probe_devices`/`sd_device_memory` и передача устройства
-  компилируются, но реальная GPU-генерация не проверялась. Неподдерживаемый
-  backend без установленного движка возвращает понятную ошибку, а не
-  поддельный результат.
+- Видеокарта NVIDIA GeForce RTX 4060 8 ГБ видна (`nvidia-smi`, Vulkan), но
+  тестовая машина — гостевая ВМ Hyper-V с пробросом GPU (GPU-PV). CUDA Toolkit
+  12.9.1 (`nvcc` 12.9.86, заголовки, `cudart`/`cublas`) был собран локально в
+  `D:\opencode\cuda\12.9.1`, однако пробная CUDA-программа показала
+  `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2 count=0`,
+  `cublasCreate=1` — как без прав администратора, так и elevated. CUDA compute
+  в этом госте не инициализируется, поэтому CUDA-движок не собирался и в
+  поставку не входит.
+- Код выбора CUDA, `probe_devices`/`sd_device_memory`, `engines\cuda` и
+  `scripts\build_engine.ps1 -Backends cuda` существуют для обычной машины с
+  рабочим CUDA-драйвером, но здесь не проверялись. Запрос с бэкендом CUDA без
+  установленного движка возвращает понятную ошибку «engine not installed», а не
+  поддельный результат. Реальная GPU-генерация в этой среде выполнена через
+  Vulkan (см. §9).
 
-### Тест 3. Генерация Vulkan — NOT TESTED
+### Тест 3. Генерация Vulkan — PASS
 
-- В системе есть только runtime `vulkan-1.dll`; Vulkan SDK (`glslc`,
-  заголовки) отсутствует, движок `engines\vulkan` не собирался. Причина та же,
-  что и для CUDA; реальная Vulkan-генерация не выполнялась.
+- Собран Vulkan SDK 1.4.370 (`glslc`, заголовки, `vulkan-1.lib`,
+  SPIRV-Headers), движок `stable-diffusion.dll` (54 495 744 байта) собран из
+  закреплённого коммита `4aaf34b9…` с `-DSD_VULKAN=ON` и выложен в
+  `engines\vulkan` вместе с `vocab_data\`, `sd-cli.exe`, `sd-server.exe`.
+- Реальные генерации на GPU RTX 4060 (`Vulkan0`) через службу и напрямую
+  `sd-cli.exe`, замеры `nvidia-smi`/NVML, тихий GPU-режим и установленная
+  служба — подробно в §9. Кратко: 512×512 / 8 шагов — 33 957 мс, PNG
+  `gpu_vulkan_service_auto512.png` (262 986 байт), история с `backend=vulkan`;
+  GPU utilization до 90%, VRAM до 4303 МиБ; тихая задача с `vram_limit=3072 МБ`
+  завершилась за 7627 мс.
 
 ### Тест 4. Падение GUI — PASS
 
@@ -366,8 +380,9 @@
 **9.7. Не проверено в рамках теста 9.**
 
 - Проверка свободной VRAM GPU перед генерацией и quiet-лимит
-  `quiet_gpu_limit_mb` (3072 МБ, передаётся как `max_vram`) — **NOT TESTED**:
-  CUDA/Vulkan-движки не собраны, реальная GPU-генерация не выполнялась.
+  `quiet_gpu_limit_mb` (3072 МБ, передаётся как `max_vram`) — на момент этого
+  прогона **NOT TESTED** (CUDA/Vulkan-движки тогда не были собраны). Позже
+  проверено на Vulkan: см. §9.
 - Поведение при работе от батареи (`pause_on_battery`) — **NOT TESTED**:
   настольный ПК без батареи.
 - Реальная блокировка экрана Windows и реальный второй пользователь —
@@ -496,9 +511,10 @@
 
 См. также полный список в `docs\LIMITATIONS.md`.
 
-- **CUDA/Vulkan-движки не собраны** (нет CUDA Toolkit и Vulkan SDK); реальная
-  GPU-генерация, проверка свободной VRAM (`sd_device_memory`) и quiet-лимит
-  `max_vram` не проверялись. Интерфейс позволяет выбрать CUDA/Vulkan, но без
+- **CUDA/Vulkan на момент раздела 6 не были собраны**; позже собран и проверен
+  Vulkan-движок, проверка свободной VRAM (`sd_device_memory`) и quiet-лимит
+  `max_vram` выполнены на Vulkan (см. §9). CUDA остаётся **NOT TESTED**
+  (CUDA в GPU-PV госте не инициализируется, движок не собран); без
   установленного движка запрос завершается понятной ошибкой.
 - **Производительность CPU** на стенде невысокая: 64×64 / 1 шаг — 6–11 с в
   full-режиме; 128×128 / 2 шага — 78 с в quiet (2 потока), 15 с в full
@@ -702,7 +718,8 @@
   массивов счётчика иногда возникал кратковременный сбой
   (`gpu_note = "GPU counter read failed 0xC0000BBA"`, `gpu_percent = null`,
   в полосе `GPU n/a`), следующие выборки снова давали 0.0%. Нагрузка GPU при
-  реальной CUDA/Vulkan-генерации **NOT TESTED** (движки не собраны).
+  реальной CUDA/Vulkan-генерации на момент §8.4 была **NOT TESTED** (движки
+  тогда не собраны); после сборки Vulkan проверена с NVML-фолбэком — см. §9.
 - Определение величин: `disk_used` = рекурсивный размер каталога установки и
   каталога данных пользователя (логи `%ProgramData%\WallpaperAI` не входят),
   пересчёт не чаще 1 раза в 10 с; первая выборка после старта службы даёт
@@ -771,3 +788,230 @@
   `build\feat_scripts_cycle_result.txt`, `build\feat_scriptinstall_online_gui.png`,
   `build\feat_final_install.ps1`, `build\feat_final_install_result.txt`,
   `build\feat_final_install_setup.log`.
+
+## 9. Дополнение от 19.12.2026: Vulkan GPU-генерация, исправление установленной службы и выравнивание точек GUI
+
+### 9.1. Сборка Vulkan-движка и GPU-генерация — PASS
+
+- Собран Vulkan SDK 1.4.370 (`D:\opencode\vulkan\sdk_final`: `glslc.exe`,
+  заголовки, `vulkan-1.lib`, SPIRV-Headers) и Vulkan-движок
+  `stable-diffusion.cpp` из закреплённого коммита `4aaf34b9868d73d60405e241e1f448428e38f941`
+  (`-DSD_VULKAN=ON`, MSVC, CMake/Ninja):
+  `engines\vulkan\stable-diffusion.dll` (54 495 744 байта) вместе с
+  `vocab_data\`, `sd-cli.exe`, `sd-server.exe`. Журналы сборки:
+  `build\feat_vulkan_build.log`, `build\feat_vulkan_build2.log`,
+  `build\feat_vulkan_examples.log`; упаковка в `dist`:
+  `build\feat_dist_build_vulkan.log`. CPU-движок `engines\cpu` сохранён и
+  продолжает работать (smoke CPU — ниже).
+- Прямой запуск `engines\vulkan\sd-cli.exe -m models\stable-diffusion-v1-5-Q4_0.gguf
+  -p "a red apple on a wooden table, still life photo" -W 512 -H 512 --steps 8
+  --seed 42 --backend vulkan0 -o build\vulkan_cli_512.png`: холодный первый
+  запуск 86,37 с (компиляция графических конвейеров + генерация), PNG
+  `build\vulkan_cli_512.png` (337 848 байт, валидное изображение просмотрено);
+  журнал `build\vulkan_cli_512_out.log`.
+- Консольная служба в интерактивном сеансе 1 с изолированным каталогом данных
+  `build\gpu_test_data` (`build\gpu_vulkan_service_test.ps1`,
+  `build\gpu_vulkan_service_test_result.txt`,
+  `build\gpu_vulkan_service_metrics.csv`,
+  `build\gpu_vulkan_service_test_console.log`): `wai-cli devices` вернул CPU и
+  `vulkan0` — `Vulkan0 — NVIDIA GeForce RTX 4060 (7,1 GiB free of 8,0 GiB)`
+  (`free_bytes=7621042176`, `total_bytes=8567914496`). Задачи с backend `auto`
+  (разрешился в `vulkan`):
+  - `28a5132c-be2a-4d6e-80d2-d898cc068a6e` (128×128, 2 шага, seed 7) —
+    `completed` за 4207 мс, PNG `build\gpu_vulkan_service_auto128.png`
+    (28 770 байт), история `backend: "vulkan"`; `nvidia-smi` пик 37%,
+    VRAM 3540 МиБ; `GET_APP_METRICS` пик `gpu_percent=37.0` (NVML-фолбэк),
+    CPU приложения не более 10,9%.
+  - `070da2a3-77bb-4ec2-90bb-13e3852e5117` (512×512, 8 шагов, seed 42) —
+    `completed` за 33 957 мс, PNG `build\gpu_vulkan_service_auto512.png`
+    (262 986 байт, изображение просмотрено), история `backend: "vulkan"`;
+    `nvidia-smi` пик 90% / 4303 МиБ; `GET_APP_METRICS` пик `gpu_percent=90.0`,
+    CPU приложения не более 19,6% (генерация не CPU-bound).
+  - `ee7bd60a-682a-4d45-a853-dad40e3afb83` (128×128, 2 шага, seed 11,
+    `quiet=true`) — `completed` за 7627 мс, PNG
+    `build\gpu_vulkan_service_quiet128.png` (29 384 байта); строка политики:
+    `mode=quiet …, threads=1, cores=0x1, vram_limit=Some(3072) MB,
+    low_priority=true`; `nvidia-smi` пик 38% / 3740 МиБ, `gpu_percent=40.0`.
+  - В журнале политики всех задач — `7267/8171 MB free VRAM` (реальный объём
+    VRAM устройства `Vulkan0`, а не оперативная память хоста), проверка
+    свободной VRAM и quiet-лимит `max_vram` работают.
+- **CUDA — NOT TESTED.** Локально собран CUDA Toolkit 12.9.1
+  (`D:\opencode\cuda\12.9.1`), но в госте Hyper-V GPU-PV пробная программа
+  показала `cuInit=2`, `cudaGetDeviceCount=2 count=0`, `cublasCreate=1`
+  (`build\cuda_probe_elevated.txt`), поэтому CUDA-движок не собирался и в
+  поставку не входит; см. тест 2 выше.
+
+### 9.2. Найденный и исправленный дефект установленной службы (Session 0)
+
+- **Дефект.** Установленная служба `WallpaperAIService` работает как
+  LocalSystem в сеансе 0. В этой GPU-PV ВМ драйвер Vulkan перечисляет GPU
+  только в интерактивном сеансе пользователя. До исправления worker,
+  запущенный службой в сеансе 0, видел только CPU-устройство и движок Vulkan
+  молча выполнял генерацию на CPU, а история писала `backend: "vulkan"`.
+  Признаки в журнале службы `C:\ProgramData\WallpaperAI\logs\service.log`:
+  задачи `3a0a140c-f896-426d-a462-a58b400f1839` (128×128/2, 20 804 мс) и
+  `80b352f2-6f2d-43c4-ae4a-19e26b6ef8e8` (512×512/8, висела >250 с) имели в
+  строке политики `12768/15998 MB free VRAM` и `12495/15998 MB free VRAM` —
+  это была оперативная память хоста (16 ГБ), а не 8 ГБ VRAM; worker
+  `80b352f2…` (pid 8864, session 0) нагружал CPU на 92–96% при ~2,1 ГиБ в
+  `nvidia-smi` и не завершался. При этом та же сборка `engines\vulkan` в
+  консольном запуске в сеансе 1 перечисляла `Vulkan0` и считала на GPU
+  (`build\probe_home_result.txt`).
+- **Исправление.** Добавлен модуль `crates\wallpaper-service\src\winsession.rs`
+  и изменены `runner.rs`, `state.rs`, `server.rs`: если служба находится в
+  сеансе 0 и в активном консольном сеансе есть вошедший пользователь, worker
+  и короткоживущие процессы опроса устройств (`--probe-devices`) создаются в
+  этом интерактивном сеансе через `WTSQueryUserToken` + `DuplicateTokenEx` +
+  `CreateEnvironmentBlock` + `CreateProcessAsUserW` с наследуемыми
+  stdin/stdout-каналами; результаты опроса кешируются на 6 с. В консольном
+  режиме (`--console`, сеанс пользователя) worker, как и раньше, запускается
+  обычным дочерним процессом. В журнале: `Inference worker process started in
+  interactive user session 1 (pid …)`, handshake — `session 1`.
+- **Защита от тихого CPU-fallback.** В `runner.rs` предполётная проверка VRAM
+  учитывает только устройства, у которых `backend` совпадает с выбранным
+  GPU-бэкендом, и завершает задачу понятной ошибкой, если такого устройства
+  нет. В `crates\wallpaper-inference\src\engine.rs` `Engine::load` для
+  GPU-бэкенда перечисляет устройства движка и отказывается создавать контекст,
+  если устройство запрошенного бэкенда не найдено. Проверено задачей SYSTEM в
+  сеансе 0 (`build\guard_system_test.ps1` → `build\guard_system_test_result.txt`
+  и `C:\ProgramData\WallpaperAI\guard_result.txt`): `session=0`,
+  `--probe-devices` вернул только CPU, а `--probe` вернул
+  `{"ok":false,"message":"No vulkan device is available in this process session
+  (the vulkan engine exposes: CPU). GPU generation requires an interactive
+  desktop session; sign in to Windows and retry, or select the CPU backend."}`
+  (ветка ошибки в `main.rs` завершает процесс с кодом 1).
+- **Проверка исправления на установленной службе до финальной пересборки**
+  (journal `build\installed_gpu_verify.txt`, задача
+  `6e378727-37d1-4ac9-94c4-08a898a1b2ab`, 512×512/8 шагов, seed 42):
+  worker pid 2896 в **сеансе 1**, родитель — служба pid 11072 (сеанс 0);
+  задача завершена за 5763 мс, PNG 262 986 байт, история `backend: "vulkan"`;
+  пик `nvidia-smi` 90%, VRAM 4300 МиБ; `GET_APP_METRICS` `gpu_percent=16.0→32.0`;
+  в журнале `7267/8171 MB free VRAM`.
+
+### 9.3. Финальная сборка, тесты, установка и проверка после пересборки — PASS
+
+- `scripts\build.ps1 -Backends cpu,vulkan -SkipEngine` (окружение:
+  `VULKAN_SDK=D:\opencode\vulkan\sdk_final`, `CARGO_BUILD_JOBS=2`, без
+  proxy-переменных) — **успешно**, `DIST_BUILD_EXIT=0`
+  (`build\feat_final_build.log`): собраны release-бинарники и `wai-cli`,
+  `cargo test --workspace --lib` — **14/14 PASS** (4 `wallpaper-core`,
+  10 `wallpaper-scheduler`), `tests\smoke.ps1 -Profile release` — **14/14 PASS**
+  (CPU-генерация: задача `77c775f0-9dc3-42f1-acb1-44b56d2ec651`, 64×64/1 шаг,
+  5810 мс, PNG 7741 байт, история `e35cf8a2-…` `backend: "cpu"`; worker pid 6840
+  убит → служба жива → `RestartWorker ok` → вторая CPU-генерация завершена).
+  В smoke добавлены явные `--backend cpu`, чтобы тест оставался CPU-тестом при
+  наличии `engines\vulkan`.
+- Итоговые артефакты (установщик Inno Setup 37 122 763 байта; в
+  `dist\WallpaperAI` 28 файлов, 0 моделей `*.gguf/*.safetensors/*.ckpt`):
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `WallpaperAI.exe` | 20 014 080 | `C9B9A02E1CE8A7132D7BA58A850CBF04B051FDAD515EC5CF84E0E04E406AF61C` |
+| `WallpaperAIService.exe` | 5 070 336 | `352DA2FCDE6862D9EF9FBC78644B173D09D8E9B71289FBBC57E9B8CAE745BEB3` |
+| `WallpaperAIUserAgent.exe` | 2 161 152 | `F4CF37A1D5515D9512D24BA851FB210C6C720FEC0086285217B380F046184212` |
+| `WallpaperAIInferenceWorker.exe` | 1 563 136 | `D5C520D7C9F4B04D0C7B1B1DF6C88EB0E27B9EE2D5857E55ADA42496BBDFCA49` |
+| `dist\WallpaperAI-Setup.exe` | 37 122 763 | `80C5746DDDC0C8ACE7ACD1B82139E9F8F43FD2D122B6DA3DA7A00CA0ECE222C4` |
+
+- Тихая переустановка `build\feat_final_install.ps1` (elevated:
+  `uninstall-app.ps1` + `dist\WallpaperAI-Setup.exe /VERYSILENT
+  /SUPPRESSMSGBOXES /NORESTART /LOG=…`) — **PASS**
+  (`build\feat_final_install_result.txt`, `build\feat_final_install_setup.log`):
+  setup exit 0, служба Running (pid 11256, session 0; после теста
+  остановки/запуска — pid 2344), установлены 4 exe, `engines\cpu`,
+  `engines\vulkan`, `README.md`, `unins000.exe`; моделей в каталоге установки 0;
+  ключ Event Log, записи `HKLM\...\Run` и 5 событий ID 1001 на месте; модель и
+  БД пользователя сохранены. SHA-256 всех 4 установленных exe и обоих
+  `engines\*\stable-diffusion.dll` совпадают с `dist\WallpaperAI`
+  (`engines\vulkan\stable-diffusion.dll` — `9B38A35377F4B21BD5235375EFFCA0BD7A867ACF1419E27B0A8A2210E2B878CB`).
+- **GPU-проверка финальной установленной службы**
+  (`build\installed_gpu_verify_final.ps1`,
+  `build\installed_gpu_verify_final.txt`):
+  - `wai-cli devices`: CPU + `vulkan0` (RTX 4060, 7,1 GiB свободно из 8,0).
+  - Задача `d522a4ad-bbbc-410a-95ec-0e28de613c44` (512×512, 8 шагов, seed 42,
+    `auto` → `vulkan`): worker pid 5048 в **сеансе 1**, родитель — служба pid
+    11256 (сеанс 0); `completed` за **5953 мс**, PNG 262 986 байт
+    (`build\installed_gpu_512_final.png`), история `backend: "vulkan"`;
+    `nvidia-smi` пик **90%**, VRAM пик **3739 МиБ**; `GET_APP_METRICS`
+    `gpu_percent=25.0→40.0` с `gpu_note = NVML device-wide GPU utilization
+    (Windows GPU Engine counters do not track this process)`; worker CPU не
+    более 8,94 с, рабочий набор до 1015 МБ; строка политики —
+    `7267/8171 MB free VRAM`.
+  - Падение/перезапуск worker: worker pid 5048 (сеанс 1) убит, `ping` вернул
+    `pong 1.0.0`, `restart-worker` — `ok`; задача
+    `b430d9c1-2ee1-461d-9d11-c75c0c8618d2` (128×128, 2 шага, seed 7)
+    завершилась за **4207 мс** на новом worker pid 9980 (сеанс 1, родитель
+    служба pid 11256), история `backend: "vulkan"`. Это подтверждает
+    восстановление worker и после перехода на кросс-сессионный запуск.
+  - После остановки/запуска службы (для проверки офлайн-GUI) служба снова
+    Running (pid 2344, session 0); GUI переподключился и показал
+    `svc #2344 (worker idle) … GPU 0.0% [vulkan]` (`build\gui_reconnected_final.png`).
+
+### 9.4. Мониторинг GPU в службе: PDH и NVML-фолбэк — PASS (с оговоркой)
+
+- В `crates\wallpaper-service\src\appmetrics.rs` при выборе GPU-бэкенда,
+  работающем worker и нулевом/недоступном результате PDH
+  `\GPU Engine(*)\Utilization Percentage` служба подгружает `nvml.dll`
+  (NVIDIA-драйвер) через `libloading` и отдаёт device-wide загрузку GPU с
+  пометкой `gpu_note = "NVML device-wide GPU utilization (Windows GPU Engine
+  counters do not track this process)"`. Причина: в этой Windows 11 GPU-PV ВМ
+  Windows создаёт экземпляры GPU Engine только для D3D-процессов и не
+  учитывает Vulkan-worker, поэтому PDH для него всегда 0.0%.
+- Проверено на реальных GPU-задачах: `GET_APP_METRICS` в консольном тесте
+  (`build\gpu_vulkan_service_metrics.csv`) дал `backend="vulkan"`,
+  `gpu_percent` 37.0 / 90.0 / 40.0% при пиках `nvidia-smi` 37 / 90 / 38%; в
+  финальной установленной службе (`build\installed_gpu_verify_final.txt`) —
+  `25.0` и `40.0%` при пике `nvidia-smi` 90%. Для CPU-бэкенда PDH по-прежнему
+  даёт 0.0% (реальное значение, движок GPU не использует).
+- Оговорка: NVML-фолбэк показывает загрузку GPU **устройства целиком**, т.е.
+  включает и другие приложения; это отражено в `gpu_note` и
+  `docs\LIMITATIONS.md`. Сам PDH-путь остаётся основным и используется, когда
+  счётчик доступен.
+
+### 9.5. Выравнивание точек и красного креста в GUI — PASS
+
+- По замечанию «криво стойт точки» исправлено в
+  `crates\wallpaper-gui\ui\appwindow.slint`: точка статуса в боковой панели
+  (`Service: running/unavailable`) и точка в заголовке Schedules помещены в
+  `VerticalLayout { alignment: center; ... }`; 7-пиксельная точка в полосе
+  `Backend monitor` также обёрнута в центрирующий `VerticalLayout`; иконка
+  красного креста в офлайн-карточке `Service unavailable` центрируется в круге.
+- Проверено на свежих скриншотах финальной установки
+  (`build\gui_online_final.png`, `build\gui_offline_final.png`,
+  `build\gui_reconnected_final.png`; увеличенные фрагменты
+  `build\crop_final_monitor.png`, `build\crop_final_side_online.png`,
+  `build\crop_final_side_offline.png`, `build\crop_final_offline_card.png`):
+  зелёная/красная/жёлтая точка статуса в боковой панели вертикально
+  отцентрирована относительно текста; синяя/серая точка в «Backend monitor»
+  выровнена по центру строки; красный крест расположен по центру круга и
+  карточки. GUI, запущенный до остановки службы (pid 11140), остался открыт в
+  офлайн-состоянии с карточкой `Service unavailable` и полосой `backend
+  offline — CPU/RAM/disk/GPU metrics unavailable`, а после запуска службы
+  переподключился без перезапуска.
+
+### 9.6. Файлы доказательств (§9)
+
+- Сборка/тесты: `build\feat_vulkan_build.log`, `build\feat_vulkan_build2.log`,
+  `build\feat_vulkan_examples.log`, `build\feat_dist_build_vulkan.log`,
+  `build\feat_final_build.log`, `build\feat_check_guard.log`,
+  `build\vulkan_cli_512_out.log`, `build\vulkan_cli_512.png`,
+  `build\gpu_vulkan_cli_test.png`.
+- GPU-тесты: `build\gpu_vulkan_service_test.ps1`,
+  `build\gpu_vulkan_service_test_result.txt`,
+  `build\gpu_vulkan_service_metrics.csv`,
+  `build\gpu_vulkan_service_test_console.log`,
+  `build\gpu_vulkan_service_auto128.png`,
+  `build\gpu_vulkan_service_auto512.png`,
+  `build\gpu_vulkan_service_quiet128.png`, `build\installed_gpu_verify.ps1`,
+  `build\installed_gpu_verify.txt`, `build\installed_gpu_verify_final.ps1`,
+  `build\installed_gpu_verify_final.txt`, `build\installed_gpu_512_final.png`,
+  `build\cuda_probe_elevated.txt`, `build\probe_home_result.txt`.
+- Защита от CPU-fallback в сеансе 0: `build\guard_system_test.ps1`,
+  `build\guard_test_inner.ps1`, `build\guard_system_test_result.txt`,
+  `C:\ProgramData\WallpaperAI\guard_result.txt`, `guard_devices_out.txt`,
+  `guard_probe_out.txt`.
+- Финальная установка: `build\feat_final_install.ps1`,
+  `build\feat_final_install_result.txt`, `build\feat_final_install_setup.log`.
+- GUI: `build\gui_online_final.png`, `build\gui_offline_final.png`,
+  `build\gui_reconnected_final.png`, `build\gui_shot_top.ps1`,
+  `build\crop_final_monitor.png`, `build\crop_final_side_online.png`,
+  `build\crop_final_side_offline.png`, `build\crop_final_offline_card.png`.

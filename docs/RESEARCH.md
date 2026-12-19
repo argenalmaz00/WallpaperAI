@@ -39,8 +39,8 @@ This application targets the three requested by the specification:
 | Backend | CMake switch | Toolchain required | Status in this delivery |
 | --- | --- | --- | --- |
 | CPU | `-DSD_CUDA=OFF -DSD_VULKAN=OFF` | MSVC x64 (CMake/Ninja via VS Build Tools) | Built, staged, real generation verified |
-| CUDA | `-DSD_CUDA=ON` | CUDA Toolkit (`nvcc`, CUDA runtime libs) | Not built (toolkit absent); see Limitations |
-| Vulkan | `-DSD_VULKAN=ON` | Vulkan SDK (`glslc`, headers, `vulkan-1.lib`) | Not built (SDK absent); see Limitations |
+| CUDA | `-DSD_CUDA=ON` | CUDA Toolkit (`nvcc`, CUDA runtime libs) | Toolkit 12.9.1 assembled, but CUDA init fails in this Hyper-V GPU-PV VM (`cuInit=2`, 0 devices); engine not built/shipped, CUDA generation NOT TESTED |
+| Vulkan | `-DSD_VULKAN=ON` | Vulkan SDK (`glslc`, headers, `vulkan-1.lib`), NVIDIA driver | Built (SDK 1.4.370), staged, real GPU generation verified on RTX 4060 (`Vulkan0`) |
 
 CMake options are declared in the upstream `CMakeLists.txt` (`option(SD_CUDA ...)`,
 `option(SD_VULKAN ...)`, `option(SD_BUILD_SHARED_LIBS ...)`).
@@ -48,16 +48,31 @@ CMake options are declared in the upstream `CMakeLists.txt` (`option(SD_CUDA ...
 Hardware in the test machine:
 
 - CPU: Intel Xeon E5-2680 v2, 10 cores / 20 threads, AVX (no AVX2/FMA).
-- RAM: 8 GB (7.8 GB usable).
-- GPU: NVIDIA RTX 4060 8 GB (driver 621.47); `vulkan-1.dll` present in System32.
-- CUDA Toolkit: not installed (`nvcc` missing, no `CUDA_PATH`).
-- Vulkan SDK: not installed (`glslc` missing, `VULKAN_SDK` unset).
+- RAM: 16 GB (15.6 GiB usable by the OS).
+- GPU: NVIDIA GeForce RTX 4060 8 GB (driver 621.47, `vulkan-1.dll` in System32)
+  exposed to this Hyper-V VM through GPU paravirtualization (GPU-PV).
+- CUDA Toolkit: not preinstalled; CUDA 12.9.1 components were downloaded locally
+  to `D:\opencode\cuda\12.9.1` (nvcc 12.9.86, headers, libs, runtime DLLs).
+  A CUDA runtime probe (`build\cuda_probe.cu`) in this GPU-PV guest returns
+  `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2` with count 0 and
+  `cublasCreate=1`, both normal and elevated, although nvidia-smi sees the GPU.
+  CUDA compute therefore does not initialize in this VM; the CUDA engine was
+  not built or shipped. On a bare-metal NVIDIA machine with a working CUDA
+  driver `scripts\build_engine.ps1 -Backends cuda` is the intended path
+  (unverified here).
+- Vulkan SDK: 1.4.370 installed locally at `D:\opencode\vulkan\sdk_final`
+  (`glslc` 2026.5, headers, `vulkan-1.lib`, SPIRV-Headers); `vulkaninfo` reports
+  `GPU0: NVIDIA GeForce RTX 4060`, discrete GPU, Vulkan 1.4.357.
 
 CUDA note: prebuilt upstream CUDA binaries were evaluated but were far slower
 than expected on this VM/GPU configuration (~110 s per step), making them
 unusable as a substitute for a locally built engine. They are not shipped.
-Vulkan note: a Vulkan runtime DLL is not the same as the Vulkan SDK; compiling
-shaders/engine requires the SDK, which is absent.
+Vulkan note: a Vulkan runtime DLL is not the same as the Vulkan SDK; the SDK
+(built with the MSVC toolchain from the pinned revision) is needed to compile
+the engine and its SPIR-V shaders. The built Vulkan engine was verified with
+real generations at 128×128 and 512×512 (8 steps: sampling 55.9 s, VAE decode
+17.9 s, PNG 337,848 bytes) and by `nvidia-smi` showing up to 83% GPU utilization
+and ~3.4 GiB VRAM during a job.
 
 ## 2. Public C API
 
@@ -83,7 +98,10 @@ Devices are discovered by asking each staged engine for its devices
 (`WallpaperAIInferenceWorker.exe --probe-devices --engine-dir <dir>`), not by
 hardcoding GPU names. The raw ggml device names are exposed (for example
 `CPU`, `CUDA0`, `Vulkan0`) and passed to the engine's `backend` option. In the
-CPU-only staging of this delivery, only `CPU` is reported.
+current staging (`engines\cpu` + `engines\vulkan`) the service reports `CPU`
+(once) and `Vulkan0` (NVIDIA GeForce RTX 4060, VRAM queried through
+`sd_device_memory`). On this GPU-PV VM the CUDA engine is not built, so no
+`CUDA0` device appears.
 
 ### API key findings that shaped the design
 

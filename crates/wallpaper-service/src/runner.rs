@@ -3,7 +3,7 @@
 
 use crate::state::{new_id, short_id, AppState};
 use serde_json::json;
-use std::os::windows::process::CommandExt;
+use std::io::BufRead as _;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -32,12 +32,64 @@ pub enum JobCommand {
     },
 }
 
+enum WorkerChild {
+    /// Normal child started with `tokio::process::Command` (console mode, or
+    /// when no separate interactive session exists).
+    Tokio(Child),
+    /// Worker started in the logged-in user session from a session-0 service.
+    Session(crate::winsession::SessionChild),
+}
+
+impl WorkerChild {
+    async fn kill(&mut self) {
+        match self {
+            WorkerChild::Tokio(child) => {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            }
+            WorkerChild::Session(child) => child.kill(),
+        }
+    }
+
+    async fn exited(&mut self) -> bool {
+        match self {
+            WorkerChild::Tokio(child) => match child.try_wait() {
+                Ok(Some(_)) => true,
+                Ok(None) => false,
+                Err(_) => true,
+            },
+            WorkerChild::Session(child) => child.has_exited(),
+        }
+    }
+}
+
+enum WorkerStdin {
+    Tokio(ChildStdin),
+    Session(tokio::fs::File),
+}
+
 struct WorkerProc {
-    child: Child,
-    stdin: ChildStdin,
+    child: WorkerChild,
+    stdin: WorkerStdin,
     events: mpsc::UnboundedReceiver<WorkerEvent>,
     pid: u32,
     alive: bool,
+}
+
+fn dispatch_worker_line(line: &str, tx: &mpsc::UnboundedSender<WorkerEvent>) {
+    let t = line.trim();
+    if t.is_empty() {
+        return;
+    }
+    match serde_json::from_str::<WorkerEvent>(t) {
+        Ok(ev) => {
+            let _ = tx.send(ev);
+        }
+        Err(_) => {
+            let preview: String = t.chars().take(200).collect();
+            tracing::debug!("worker stdout: {preview}");
+        }
+    }
 }
 
 impl WorkerProc {
@@ -56,54 +108,78 @@ impl WorkerProc {
                 exe.display()
             ));
         };
-        let mut cmd = Command::new(&exe);
-        cmd.arg("--stdio")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .kill_on_drop(true);
-        cmd.env("WALLPAPER_AI_LOG", "info");
-        let mut child = cmd.spawn().map_err(|e| format!("spawn worker: {e}"))?;
-        let stdin = child.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
-        let stdout = child.stdout.take().ok_or_else(|| "worker stdout unavailable".to_string())?;
-        let pid = child.id().unwrap_or(0);
-        let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
-                        let t = line.trim();
-                        if t.is_empty() {
-                            continue;
-                        }
-                        match serde_json::from_str::<WorkerEvent>(t) {
-                            Ok(ev) => {
-                                if tx.send(ev).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => {
-                                let preview: String = t.chars().take(200).collect();
-                                tracing::debug!("worker stdout: {preview}");
-                            }
-                        }
+        // A Windows service runs in session 0. GPU drivers on this machine
+        // (Hyper-V GPU-PV) only expose the GPU to the interactive user
+        // session, so launch the worker with the logged-in user's token.
+        let cross_session =
+            crate::winsession::current_session_id() == 0
+                && crate::winsession::user_session_for_service().is_some();
+        let (mut me, launched_in) = if cross_session {
+            let mut proc = crate::winsession::spawn_in_active_user_session(
+                &exe,
+                &[std::ffi::OsString::from("--stdio")],
+            )
+            .map_err(|e| format!("spawn worker in interactive user session: {e}"))?;
+            let stdin_file = proc.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
+            let stdout_file = proc.stdout.take().ok_or_else(|| "worker stdout unavailable".to_string())?;
+            let pid = proc.child.pid;
+            let session = proc.child.session;
+            let (tx, rx) = mpsc::unbounded_channel();
+            std::thread::spawn(move || {
+                let reader = std::io::BufReader::new(stdout_file);
+                for line in reader.lines() {
+                    match line {
+                        Ok(l) => dispatch_worker_line(&l, &tx),
+                        Err(_) => break,
                     }
-                    _ => break,
                 }
-            }
-        });
-        let mut me = Self {
-            child,
-            stdin,
-            events: rx,
-            pid,
-            alive: true,
+            });
+            tracing::info!(
+                "Inference worker process started in interactive user session {session} (pid {pid})"
+            );
+            let me = Self {
+                child: WorkerChild::Session(proc.child),
+                stdin: WorkerStdin::Session(tokio::fs::File::from_std(stdin_file)),
+                events: rx,
+                pid,
+                alive: true,
+            };
+            (me, format!("session {session}"))
+        } else {
+            let mut cmd = Command::new(&exe);
+            cmd.arg("--stdio")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .kill_on_drop(true);
+            cmd.env("WALLPAPER_AI_LOG", "info");
+            let mut child = cmd.spawn().map_err(|e| format!("spawn worker: {e}"))?;
+            let stdin = child.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
+            let stdout = child.stdout.take().ok_or_else(|| "worker stdout unavailable".to_string())?;
+            let pid = child.id().unwrap_or(0);
+            let (tx, rx) = mpsc::unbounded_channel();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stdout).lines();
+                loop {
+                    match lines.next_line().await {
+                        Ok(Some(line)) => dispatch_worker_line(&line, &tx),
+                        _ => break,
+                    }
+                }
+            });
+            let me = Self {
+                child: WorkerChild::Tokio(child),
+                stdin: WorkerStdin::Tokio(stdin),
+                events: rx,
+                pid,
+                alive: true,
+            };
+            (me, "service session".to_string())
         };
         match tokio::time::timeout(Duration::from_secs(20), me.events.recv()).await {
             Ok(Some(WorkerEvent::Ready { version, .. })) => {
-                tracing::info!("Inference worker started (pid {pid}, version {version})");
+                tracing::info!("Inference worker started (pid {}, version {version}, {launched_in})", me.pid);
                 Ok(me)
             }
             Ok(Some(_)) => Ok(me),
@@ -115,14 +191,18 @@ impl WorkerProc {
     async fn send(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let mut line = serde_json::to_string(value).map_err(|e| e.to_string())?;
         line.push('\n');
-        match self.stdin.write_all(line.as_bytes()).await {
-            Ok(()) => match self.stdin.flush().await {
-                Ok(()) => Ok(()),
-                Err(e) => {
-                    self.alive = false;
-                    Err(format!("worker stdin flush failed: {e}"))
-                }
+        let written = match &mut self.stdin {
+            WorkerStdin::Tokio(stdin) => match stdin.write_all(line.as_bytes()).await {
+                Ok(()) => stdin.flush().await,
+                Err(e) => Err(e),
             },
+            WorkerStdin::Session(file) => match file.write_all(line.as_bytes()).await {
+                Ok(()) => file.flush().await,
+                Err(e) => Err(e),
+            },
+        };
+        match written {
+            Ok(()) => Ok(()),
             Err(e) => {
                 self.alive = false;
                 Err(format!("worker stdin write failed: {e}"))
@@ -131,17 +211,12 @@ impl WorkerProc {
     }
 
     async fn kill(&mut self) {
-        let _ = self.child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await;
+        self.child.kill().await;
         self.alive = false;
     }
 
     async fn exited(&mut self) -> bool {
-        match self.child.try_wait() {
-            Ok(Some(_)) => true,
-            Ok(None) => false,
-            Err(_) => true,
-        }
+        self.child.exited().await
     }
 }
 
@@ -443,11 +518,48 @@ async fn run_job(
     let mut vram_limit_mb: Option<u32> = None;
     let mut vram_note = String::new();
     if on_gpu {
-        let devices = wallpaper_inference::probe_devices(&engine_dir, &backend_key).unwrap_or_default();
+        let devices = match state.probe_engine_fresh(&engine_dir, &backend_key) {
+            Ok(v) => v,
+            Err(e) => {
+                fail_job(
+                    state,
+                    job,
+                    format!("Cannot query {backend_key} GPU devices: {e}"),
+                );
+                return false;
+            }
+        };
+        // Ignore the CPU entry a GPU engine build also lists: a device whose
+        // `backend` is not the selected GPU backend must never pass the VRAM
+        // check (in session 0 it reported host RAM as "free VRAM").
+        let gpu_devices: Vec<_> = devices
+            .iter()
+            .filter(|d| d.backend.eq_ignore_ascii_case(&backend_key))
+            .cloned()
+            .collect();
+        if gpu_devices.is_empty() {
+            let seen = if devices.is_empty() {
+                "no devices".to_string()
+            } else {
+                devices
+                    .iter()
+                    .map(|d| format!("{} [{}]", d.name, d.backend))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            fail_job(
+                state,
+                job,
+                format!(
+                    "No {backend_key} GPU device is available in the session where the worker runs (engine exposes: {seen}). GPU generation requires an interactive desktop session; sign in to Windows and retry, or select the CPU backend in Settings."
+                ),
+            );
+            return false;
+        }
         let dev = if device.is_empty() {
-            devices.iter().find(|d| d.total_bytes > 0).cloned()
+            gpu_devices.iter().find(|d| d.total_bytes > 0).cloned()
         } else {
-            devices
+            gpu_devices
                 .iter()
                 .find(|d| d.name.eq_ignore_ascii_case(&device) || d.id.eq_ignore_ascii_case(&device))
                 .cloned()

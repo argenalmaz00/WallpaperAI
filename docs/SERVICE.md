@@ -83,6 +83,22 @@ on demand by the runner; it is re-spawned after a crash before the next job or
 via "Restart worker" in the GUI / `wai-cli restart-worker`. Worker crashes
 increment `worker.restarts` and never terminate the service.
 
+When the SCM service (LocalSystem, session 0) starts the worker while a user is
+signed in to the active console session, the worker and short-lived device
+probes are created in that interactive user session using
+`WTSQueryUserToken`/`DuplicateTokenEx`/`CreateProcessAsUserW`
+(`crates\wallpaper-service\src\winsession.rs`), with stdin/stdout pipes back to
+the service. This is needed on the Hyper-V GPU-PV test VM, where the Vulkan
+driver exposes the GPU only inside the interactive session; the worker then
+really uses `Vulkan0` instead of silently falling back to CPU. Console-mode
+(`--console`) services run in the user's own session and spawn the worker as a
+normal child process. If no interactive user session exists, the worker starts
+in session 0 and GPU jobs fail in pre-flight / `Engine::load` with a clear
+"No … GPU device is available in this process session" error (they are not run
+on the CPU under a GPU backend label). The service log records
+`Inference worker process started in interactive user session 1 (pid …)` and
+the worker handshake includes `session 1`.
+
 If the **service process itself** is terminated (e.g. crash), the operating
 system closes the worker's stdin pipe. The worker cancels any active
 generation, waits for the generation thread to stop and exits, so no orphaned

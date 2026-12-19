@@ -18,6 +18,7 @@ pub struct AppState {
     pub user_data: PathBuf,
     pub sys: Mutex<sysinfo::SystemSampler>,
     pub app_metrics: Mutex<crate::appmetrics::AppMetricsSampler>,
+    pub probe_cache: crate::winsession::ProbeCache,
 }
 
 #[derive(Default)]
@@ -136,6 +137,7 @@ impl AppState {
             user_data: user_data.clone(),
             sys: Mutex::new(sysinfo::SystemSampler::new()),
             app_metrics: Mutex::new(app_metrics),
+            probe_cache: Mutex::new(std::collections::HashMap::new()),
         });
         // Register model files that are present on disk but not in the DB yet.
         state.scan_models_dir(&user_data.join("models"));
@@ -225,15 +227,54 @@ impl AppState {
             None => "No model imported".into(),
         };
         let (backend, _dir) = self.resolve_backend(&settings, None);
+        let device_count = self.available_devices().len();
         inner.device_summary = format!(
             "{} ({} device{})",
             backend,
-            {
-                let d = self.available_devices().len();
-                d
-            },
-            if self.available_devices().len() == 1 { "" } else { "s" }
+            device_count,
+            if device_count == 1 { "" } else { "s" }
         );
+    }
+
+    /// Enumerate the devices of one engine build.
+    ///
+    /// GPU engines are probed by a short-lived worker process in the active
+    /// interactive user session when the service runs in session 0 (GPU-PV
+    /// drivers only expose the GPU there); CPU and console-mode runs probe
+    /// in-process. Results are cached briefly to keep UI queries cheap.
+    pub fn probe_engine(&self, engine_dir: &Path, backend_key: &str) -> Result<Vec<DeviceInfo>, String> {
+        let cross_session = backend_key != "cpu"
+            && crate::winsession::current_session_id() == 0
+            && crate::winsession::user_session_for_service().is_some();
+        if !cross_session {
+            return wallpaper_inference::probe_devices(engine_dir, backend_key);
+        }
+        crate::winsession::cached_probe(
+            &self.probe_cache,
+            &self.app_home,
+            engine_dir,
+            backend_key,
+            std::time::Duration::from_secs(6),
+        )
+    }
+
+    /// Like [`Self::probe_engine`] but always refreshes a cross-session probe
+    /// (used for the pre-flight VRAM check right before a job starts).
+    pub fn probe_engine_fresh(&self, engine_dir: &Path, backend_key: &str) -> Result<Vec<DeviceInfo>, String> {
+        let cross_session = backend_key != "cpu"
+            && crate::winsession::current_session_id() == 0
+            && crate::winsession::user_session_for_service().is_some();
+        if !cross_session {
+            return wallpaper_inference::probe_devices(engine_dir, backend_key);
+        }
+        let res = crate::winsession::probe_engine_in_user_session(&self.app_home, engine_dir, backend_key);
+        if let Ok(v) = &res {
+            self.probe_cache.lock().unwrap().insert(
+                engine_dir.to_string_lossy().to_string(),
+                (Instant::now(), v.clone()),
+            );
+        }
+        res
     }
 
     pub fn available_devices(&self) -> Vec<DeviceInfo> {
@@ -241,7 +282,7 @@ impl AppState {
         for key in ["vulkan", "cuda", "cpu"] {
             let dir = self.app_home.join("engines").join(key);
             if dir.join("stable-diffusion.dll").is_file() {
-                let mut devs = wallpaper_inference::probe_devices(&dir, key).unwrap_or_default();
+                let mut devs = self.probe_engine(&dir, key).unwrap_or_default();
                 for d in &mut devs {
                     d.available = true;
                 }
@@ -528,7 +569,7 @@ impl AppState {
         if !dir.join("stable-diffusion.dll").is_file() {
             return Ok(String::new());
         }
-        let devices = wallpaper_inference::probe_devices(&dir, backend_key)?;
+        let devices = self.probe_engine(&dir, backend_key)?;
         if let Some(d) = devices
             .iter()
             .find(|d| d.id.eq_ignore_ascii_case(&want) || d.name.eq_ignore_ascii_case(&want))

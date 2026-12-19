@@ -91,7 +91,7 @@ try {
     Check 'Service reports a default model' ($status.status.model_summary -notmatch '^none') $status.status.model_summary
 
     # 2. Real generation (CPU backend, tiny resolution)
-    $gen = (Invoke-Cli generate 'a red apple on a wooden table' --width 64 --height 64 --steps 1 --seed 7 --cfg 7.0) | ConvertFrom-Json
+    $gen = (Invoke-Cli generate 'a red apple on a wooden table' --width 64 --height 64 --steps 1 --seed 7 --cfg 7.0 --backend cpu) | ConvertFrom-Json
     $jobId = $gen.job.id
     Check 'GenerateImage queues a job' ([bool]$jobId) "job $jobId"
 
@@ -133,7 +133,7 @@ try {
     $rw = Invoke-Cli restart-worker
     Check 'RestartWorker request is accepted' ($rw -match 'ok') $rw
 
-    $gen2 = (Invoke-Cli generate 'a blue ceramic cup' --width 64 --height 64 --steps 1 --seed 11 --cfg 7.0) | ConvertFrom-Json
+    $gen2 = (Invoke-Cli generate 'a blue ceramic cup' --width 64 --height 64 --steps 1 --seed 11 --cfg 7.0 --backend cpu) | ConvertFrom-Json
     $jobId2 = $gen2.job.id
     $final2 = $null
     $deadline = (Get-Date).AddSeconds(360)

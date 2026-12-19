@@ -61,6 +61,21 @@ function Write-Step([string]$Text) { Write-Host "`n==> $Text" -ForegroundColor C
 function Write-Ok([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
 function Write-Warn2([string]$Text) { Write-Host "    [warn] $Text" -ForegroundColor Yellow }
 
+# Windows PowerShell 5.1 turns native stderr lines (cargo warnings, compiler
+# notes) into terminating errors when $ErrorActionPreference is 'Stop'. Run
+# external tools with stderr merged into host output and decide by exit code.
+function Invoke-External {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @())
+    $prev = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $FilePath @Arguments 2>&1 | ForEach-Object { Write-Host $_ }
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 function Find-Iscc {
     $candidates = @(
         (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
@@ -158,12 +173,10 @@ Write-Step 'Building the Rust workspace'
 $profile = if ($DebugBuild) { 'debug' } else { 'release' }
 $cargoArgs = @('build', '--workspace')
 if (-not $DebugBuild) { $cargoArgs += '--release' }
-& cargo @cargoArgs
-if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+if ((Invoke-External 'cargo' $cargoArgs) -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
 $cliArgs = @('build', '-p', 'wallpaper-ipc', '--example', 'wai-cli')
 if (-not $DebugBuild) { $cliArgs += '--release' }
-& cargo @cliArgs
-if ($LASTEXITCODE -ne 0) { throw "cargo build (wai-cli) failed with exit code $LASTEXITCODE" }
+if ((Invoke-External 'cargo' $cliArgs) -ne 0) { throw "cargo build (wai-cli) failed with exit code $LASTEXITCODE" }
 Write-Ok "Rust binaries built in target\$profile"
 
 # ---------------------------------------------------------------------------
@@ -171,15 +184,17 @@ Write-Ok "Rust binaries built in target\$profile"
 # ---------------------------------------------------------------------------
 if (-not $SkipTests) {
     Write-Step 'Running Rust unit tests'
-    & cargo test --workspace --lib
-    if ($LASTEXITCODE -ne 0) { $script:Failures.Add('cargo test --workspace --lib failed') }
+    if ((Invoke-External 'cargo' @('test', '--workspace', '--lib')) -ne 0) {
+        $script:Failures.Add('cargo test --workspace --lib failed')
+    }
 
     if (-not $SkipSmoke) {
         Write-Step 'Running integration smoke test (real CPU generation via service + CLI)'
         $smoke = Join-Path $Root 'tests\smoke.ps1'
         if (Test-Path $smoke) {
-            & powershell -NoProfile -ExecutionPolicy Bypass -File $smoke -Profile $profile
-            if ($LASTEXITCODE -ne 0) { $script:Failures.Add("tests\\smoke.ps1 failed with exit code $LASTEXITCODE") }
+            if ((Invoke-External 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $smoke, '-Profile', $profile)) -ne 0) {
+                $script:Failures.Add("tests\\smoke.ps1 failed with exit code $LASTEXITCODE")
+            }
         } else {
             Write-Warn2 'tests\smoke.ps1 not found; skipping'
         }
@@ -222,8 +237,9 @@ Write-Ok "dist\WallpaperAI staged ($((Get-ChildItem $dist -Recurse -File | Measu
 if (-not $SkipInstaller) {
     if ($iscc) {
         Write-Step 'Compiling Windows installer (Inno Setup)'
-        & $iscc (Join-Path $Root 'installer\WallpaperAI.iss')
-        if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+        if ((Invoke-External $iscc @((Join-Path $Root 'installer\WallpaperAI.iss'))) -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+        }
         Write-Ok ("Installer: " + (Join-Path $Root 'dist\WallpaperAI-Setup.exe'))
     } else {
         Write-Warn2 'Inno Setup not installed; skipping WallpaperAI-Setup.exe. Install with: choco install innosetup -y'

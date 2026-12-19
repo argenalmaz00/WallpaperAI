@@ -6,21 +6,56 @@ claims of failure or success.
 
 ## Inference backends
 
-- **CPU is the only staged and verified engine.** It was built from the pinned
-  `stable-diffusion.cpp` revision with MSVC, loaded through the FFI worker and
-  used for real generations (see `docs/TEST_RESULTS.md`).
-- **CUDA was not built or tested.** The CUDA Toolkit (`nvcc`, `CUDA_PATH`) is
-  not installed in the build environment. `scripts/build_engine.ps1 -Backends cuda`
-  and the Rust service/worker code paths exist (backend selection, device
-  probing, `engines\cuda` staging), but the CUDA engine build and GPU generation
-  were not executed. Prebuilt upstream CUDA binaries were evaluated and found
-  impractically slow in this VM/GPU setup (~110 s per step); they are not
-  shipped. The UI shows CUDA as a selectable backend; with no CUDA engine
-  installed, requests for it fail with a clear "engine not installed" error
-  instead of faking results.
-- **Vulkan was not built or tested.** The Vulkan SDK (`glslc`, headers) is not
-  installed; `vulkan-1.dll` existing in System32 is only a runtime. The same
-  caveat as CUDA applies.
+- **CPU and Vulkan are the staged and verified engines.** Both are built from
+  the pinned `stable-diffusion.cpp` revision (`4aaf34b9…`) with MSVC, loaded
+  through the FFI worker and used for real generations (see
+  `docs/TEST_RESULTS.md`). The shipped engines are `engines\cpu` and
+  `engines\vulkan`; `auto` resolves to Vulkan when `engines\vulkan` is present
+  and selects its default GPU device (`Vulkan0`, NVIDIA GeForce RTX 4060 on the
+  test machine).
+- **CUDA generation was NOT TESTED on this machine; no CUDA engine is
+  shipped.** CUDA Toolkit 12.9.1 components (`nvcc` 12.9.86, headers,
+  `cudart`/`cublas` libs and DLLs) were assembled locally, but the machine is a
+  Hyper-V VM with GPU paravirtualization (GPU-PV): a compiled CUDA runtime probe
+  returns `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2` with
+  count 0 and `cublasCreate=1`, both normal and elevated, even though
+  `nvidia-smi` and Vulkan see the RTX 4060. CUDA compute therefore cannot
+  initialize in this guest, so the CUDA engine was not built or shipped.
+  `scripts/build_engine.ps1 -Backends cuda`, device probing, `engines\cuda`
+  staging and installer/script copy rules exist for a machine with a working
+  CUDA driver, but that path was not verified here. Selecting CUDA in the UI
+  without an installed CUDA engine fails with a clear "engine not installed"
+  error instead of faking results. Prebuilt upstream CUDA binaries were
+  evaluated earlier and found impractically slow in this VM (~110 s per step);
+  they are not shipped.
+- **Vulkan requires a Vulkan-capable GPU driver.** The engine links the system
+  Vulkan loader (`vulkan-1.dll`, part of current NVIDIA/AMD/Intel graphics
+  drivers); on this machine `vulkaninfo` reports Vulkan 1.4.357 and the RTX
+  4060. The engine DLL is large (about 52 MB) because it embeds the compiled
+  SPIR-V compute shaders. The first inference in a fresh worker compiles
+  pipelines and loads the model, which adds one-off latency (a direct `sd-cli`
+  512×512/8-step run took 86.4 s cold; through the console service the same
+  job took 34.0 s, and through the installed service after earlier runs 5.8 s).
+  The Vulkan engine build is reproducible with Vulkan SDK 1.4.370 (see
+  `docs\BUILD.md`); the SDK itself is a build-time tool and is not shipped.
+- **Vulkan inside the Windows service (GPU-PV session-0 limitation and
+  workaround).** On this Hyper-V GPU-PV guest the NVIDIA Vulkan driver only
+  enumerates the GPU in the active interactive user session (session 1). A
+  worker started by the LocalSystem service in session 0 saw only the CPU device
+  and the Vulkan engine silently generated on the CPU while history recorded
+  `backend = "vulkan"`. The service now launches `WallpaperAIInferenceWorker.exe`
+  (and short-lived device probes) in the active console user session through
+  `WTSQueryUserToken` + `DuplicateTokenEx` + `CreateProcessAsUserW`
+  (`crates\wallpaper-service\src\winsession.rs`); the worker then genuinely uses
+  `Vulkan0` and `nvidia-smi` shows RTX 4060 load during the job. Both the runner
+  pre-flight and `Engine::load` reject a GPU backend when no device of that
+  backend is exposed, so without a logged-in interactive user (or on a machine
+  where the driver still hides the GPU) a GPU job fails with a clear message
+  instead of silently running on CPU. The worker launched in the user session
+  runs as that interactive user and therefore needs access to the model/image
+  paths the service passes (normal per-user `%LocalAppData%\WallpaperAI` layout).
+  Console-mode (`--console`) services running in the user session spawn the
+  worker normally.
 
 ## Performance and memory
 
@@ -52,11 +87,18 @@ claims of failure or success.
   1901 MB (budget 2048 MB); quiet mode does not unload the ≈1.5 GiB model from
   RAM. Its CPU-side savings are one thread/core affinity (`0x1`), BelowNormal
   priority, `auto_fit` and VAE tiling (see `docs/TEST_RESULTS.md` §9.8).
-- **VRAM pre-check and `Quiet GPU cap (MB)` are NOT TESTED on a real GPU.**
-  The code queries free VRAM via `sd_device_memory` (`probe_devices`) before a
-  GPU job and passes `max_vram` to the engine for quiet GPU jobs, but only the
-  CPU engine is built here; the CUDA/Vulkan paths could only be compile-checked.
-  The CPU backend is not subject to the VRAM check.
+- **VRAM pre-check and `Quiet GPU cap (MB)` are verified on the Vulkan engine
+  only.** Before a job the service queries free VRAM through `sd_device_memory`
+  (`probe_devices`) in the session where the worker runs: on the RTX 4060 it
+  reported `7267/8171 MB free VRAM` in the installed-service test and `7.1 GiB
+  free of 8.0 GiB` (`Vulkan0`) in the console-service test, and the runner
+  admitted the jobs. During service jobs `nvidia-smi` peaked at 3540 MiB
+  (128×128), 4303 MiB (512×512/8 steps) and 3740 MiB (quiet 128×128); the
+  installed service's 512×512/8-step job peaked at 4300 MiB. A quiet Vulkan job
+  ran with `vram_limit=Some(3072) MB` (passed to the engine as `max_vram` with
+  `auto_fit`), one quiet thread (`cores=0x1`, BelowNormal) and completed in
+  7627 ms. The CPU backend is not subject to the VRAM check; the CUDA path
+  could not be exercised here (see the CUDA note above).
 - **GPU working-memory need is a conservative estimate** (weights + scaled
   activation buffers + 1.2 GiB runtime + 256 MiB reserve) and may reject a
   tiny-resolution job that the engine could still fit by offloading; the error
@@ -155,13 +197,23 @@ claims of failure or success.
   service start returns 0 for CPU and I/O rates.
 - **GPU monitoring** uses the PDH counter `\GPU Engine(*)\Utilization
   Percentage`, filtered by instance names `pid_<service or worker pid>_...`
-  and summed/clamped to 0–100. On the CPU-only test machine it returned 0.0%
-  (CPU engine does no GPU work) and occasionally failed to read an instance
-  (`0xC0000BBA`, counter instance disappeared between collection and read),
-  in which case `gpu_percent` is `null` (`n/a` in the strip). GPU utilization
-  during a real CUDA/Vulkan inference job was NOT TESTED because those engines
-  are not built; the Windows counter names are English-only by design
-  (`PdhAddEnglishCounterW`).
+  and summed/clamped to 0–100. On this Windows 11 GPU-PV VM Windows creates GPU
+  Engine instances only for D3D/DXGI processes (`pid_4`/System and DWM); the
+  Vulkan worker process has no PDH GPU Engine instance, so PDH returns 0.0%
+  even while the job really runs on the GPU (`nvidia-smi` showed 60–90% during
+  the same jobs). Therefore, when the selected backend is a GPU backend, the
+  worker is running and PDH yields 0.0% or fails, the service falls back to
+  **NVML** (`nvml.dll` from the NVIDIA driver, loaded with `libloading`) and
+  reports device-wide GPU utilization; `gpu_note` then reads
+  `NVML device-wide GPU utilization (Windows GPU Engine counters do not track
+  this process)`. This fallback was verified on Vulkan: service `gpu_percent`
+  peaked at 37.0% / 90.0% / 40.0% for the three test jobs while `nvidia-smi`
+  showed 37% / 90% / 38% peak. Because NVML is device-wide, GPU load from other
+  concurrently running applications is included while the fallback is active;
+  on a machine without `nvml.dll` the PDH result (0.0% or `n/a`) is returned.
+  The CPU engine keeps reporting the PDH `0.0%` (it does no GPU work) and
+  occasional PDH read failures (`0xC0000BBA`) still yield `gpu_percent = null`
+  (`n/a`). Counter names are English-only by design (`PdhAddEnglishCounterW`).
 - The strip is a 30 px bar above the toast line; long values are elided on
   narrow windows. Disk I/O rates are process transfer counters and include
   pagefile-backed/file I/O attributed to the service/worker (e.g. model load
@@ -214,9 +266,10 @@ claims of failure or success.
 - The first-run setup wizard on a completely fresh user profile was not tested
   end-to-end in the final installed build (the test user's data directory
   already contained an imported model and `first_run_done=true`).
-- The installer does not install CUDA/Vulkan engines because they are not built
-  here; `engines\cuda` / `engines\vulkan` are included automatically only if
-  staged in `dist\WallpaperAI` before compiling the installer.
+- The installer ships `engines\cpu` and `engines\vulkan`; `engines\cuda` is
+  included automatically only if that engine has been built and staged in
+  `dist\WallpaperAI` before compiling the installer (it was not built here,
+  see the CUDA note above).
 - A `LICENSE.txt` for the application itself is not provided; third-party
   licenses (stable-diffusion.cpp, ggml, Rust crates, Slint, Inno Setup) apply to
   their respective components.
