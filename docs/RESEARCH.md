@@ -39,7 +39,7 @@ This application targets the three requested by the specification:
 | Backend | CMake switch | Toolchain required | Status in this delivery |
 | --- | --- | --- | --- |
 | CPU | `-DSD_CUDA=OFF -DSD_VULKAN=OFF` | MSVC x64 (CMake/Ninja via VS Build Tools) | Built, staged, real generation verified |
-| CUDA | `-DSD_CUDA=ON` | CUDA Toolkit (`nvcc`, CUDA runtime libs) | Toolkit 12.9.1 assembled, but CUDA init fails in this Hyper-V GPU-PV VM (`cuInit=2`, 0 devices); engine not built/shipped, CUDA generation NOT TESTED |
+| CUDA | `-DSD_CUDA=ON` (+ `GGML_CUDA_FA=ON`, arch `89-real;89-virtual`, `CMAKE_CUDA_RUNTIME_LIBRARY=Shared`; `SD_CUDA_CUTLASS_PATH=` empty with `WAI_CUDA_CUTLASS=0`) | CUDA Toolkit 12.9.1 (`nvcc` 12.9.86, `cudart`/`cublas`/`cublasLt`), NVIDIA driver | Built with the installed Toolkit 12.9.1, staged and shipped as `engines\cuda` (with `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`); CUTLASS/CuTe kernels are disabled because `cute_attention.cu` ran `cicc` out of memory on this 8 GB VM; the staged engine reports no CUDA device in this Hyper-V GPU-PV VM (`cuInit=2`), so real CUDA kernel execution is NOT TESTED and runtime falls back to Vulkan (§13 of `TEST_RESULTS.md`) |
 | Vulkan | `-DSD_VULKAN=ON` | Vulkan SDK (`glslc`, headers, `vulkan-1.lib`), NVIDIA driver | Built (SDK 1.4.370), staged, real GPU generation verified on RTX 4060 (`Vulkan0`) |
 
 CMake options are declared in the upstream `CMakeLists.txt` (`option(SD_CUDA ...)`,
@@ -48,18 +48,32 @@ CMake options are declared in the upstream `CMakeLists.txt` (`option(SD_CUDA ...
 Hardware in the test machine:
 
 - CPU: Intel Xeon E5-2680 v2, 10 cores / 20 threads, AVX (no AVX2/FMA).
-- RAM: 16 GB (15.6 GiB usable by the OS).
+- RAM: Hyper-V dynamic memory (16 GB / 15.6 GiB usable during the Vulkan
+  tests; 7.8 GiB visible to the OS during the CUDA engine build, pagefile capped
+  at 2 GB).
 - GPU: NVIDIA GeForce RTX 4060 8 GB (driver 621.47, `vulkan-1.dll` in System32)
   exposed to this Hyper-V VM through GPU paravirtualization (GPU-PV).
-- CUDA Toolkit: not preinstalled; CUDA 12.9.1 components were downloaded locally
-  to `D:\opencode\cuda\12.9.1` (nvcc 12.9.86, headers, libs, runtime DLLs).
-  A CUDA runtime probe (`build\cuda_probe.cu`) in this GPU-PV guest returns
+- CUDA Toolkit: CUDA 12.9.1 was first assembled locally; later the official
+  components (`nvcc_12.9`, `cudart_12.9`, `cublas_12.9`, `cublas_dev_12.9`,
+  `thrust_12.9`) were installed system-wide at
+  `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` (`nvcc` 12.9.86),
+  with `CUDA_PATH`/`CUDA_PATH_V12_9` and `%CUDA_PATH%\bin` added to the machine
+  `PATH`. A CUDA runtime probe (`build\cuda_probe.cu`; also direct
+  `LoadLibraryA("nvcuda.dll")` + `cuInit(0)`) in this GPU-PV guest still returns
   `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2` with count 0 and
-  `cublasCreate=1`, both normal and elevated, although nvidia-smi sees the GPU.
-  CUDA compute therefore does not initialize in this VM; the CUDA engine was
-  not built or shipped. On a bare-metal NVIDIA machine with a working CUDA
-  driver `scripts\build_engine.ps1 -Backends cuda` is the intended path
-  (unverified here).
+  `cublasCreate=1`, both normal and elevated, although `nvidia-smi` sees the GPU
+  (driver 621.47, "CUDA UMD 13.5"; the loaded `nvcuda64.dll` is 32.0.16.2147
+  from the HostDriverStore NVIDIA repository, running inside the Hyper-V
+  virtual render driver `vrd.inf`). CUDA compute therefore does not initialize
+  in this VM; the driver/GPU-PV stack is the blocker, not the Toolkit. The CUDA
+  engine was nevertheless built from the pinned source with the installed
+  Toolkit (`scripts\build_engine.ps1 -Backends cuda`, shared CUDA runtime, and
+  `WAI_CUDA_CUTLASS=0` because `cute_attention.cu` exhausted `cicc` on this
+  8 GB VM) and is shipped as `engines\cuda`; real CUDA kernel execution is NOT
+  TESTED here. On a bare-metal
+  NVIDIA machine with a working CUDA driver the service probes the installed
+  CUDA engine and uses it when it reports a `cuda` device; otherwise it falls
+  back to Vulkan (see `docs\LIMITATIONS.md`).
 - Vulkan SDK: 1.4.370 installed locally at `D:\opencode\vulkan\sdk_final`
   (`glslc` 2026.5, headers, `vulkan-1.lib`, SPIRV-Headers); `vulkaninfo` reports
   `GPU0: NVIDIA GeForce RTX 4060`, discrete GPU, Vulkan 1.4.357.
@@ -98,10 +112,14 @@ Devices are discovered by asking each staged engine for its devices
 (`WallpaperAIInferenceWorker.exe --probe-devices --engine-dir <dir>`), not by
 hardcoding GPU names. The raw ggml device names are exposed (for example
 `CPU`, `CUDA0`, `Vulkan0`) and passed to the engine's `backend` option. In the
-current staging (`engines\cpu` + `engines\vulkan`) the service reports `CPU`
-(once) and `Vulkan0` (NVIDIA GeForce RTX 4060, VRAM queried through
-`sd_device_memory`). On this GPU-PV VM the CUDA engine is not built, so no
-`CUDA0` device appears.
+current staging (`engines\cpu` + `engines\cuda` + `engines\vulkan`) the service
+reports `CPU` (once; CPU devices are not listed per engine) and `Vulkan0`
+(NVIDIA GeForce RTX 4060, VRAM queried through `sd_device_memory`). On this
+GPU-PV VM the staged CUDA engine (`engines\cuda`) exposes no CUDA device
+(`cuInit=2`), so the service does not list a fake `CUDA0`/`cuda0` device and
+skips the CUDA engine when choosing the backend for a job (`pick_backend` with
+`cuda_usable=false`). On a machine where the CUDA probe returns a `cuda`
+device, `CUDA0` is listed and chosen by `auto`/`cuda`.
 
 ### API key findings that shaped the design
 
@@ -147,8 +165,13 @@ functional independent of the Rust application.
 
 ## 5. What was not established
 
-- CUDA and Vulkan speed/stability on this machine: toolchains are absent, so
-  neither build was compiled and no GPU inference was executed here.
+- CUDA and Vulkan speed/stability on this machine: at the time of the initial
+  research the toolchains were absent. Later both engines were built with the
+  installed Vulkan SDK 1.4.370 and CUDA Toolkit 12.9.1. Vulkan was verified with
+  real RTX 4060 GPU generations and installed-service runs; the CUDA engine is
+  built and shipped, but the GPU-PV guest still fails `cuInit` (`cuInit=2`), so
+  CUDA speed/stability on real hardware was NOT TESTED (see
+  `docs\TEST_RESULTS.md` §9, §12, §13).
 - Behavior on other models (SDXL, FLUX, SD3, etc.): only the SD 1.5 Q4_0 GGUF
   was downloaded and tested. The UI/engine layers are model-agnostic, but
   compatibility must be validated per file with "Validate"/`ProbeModel`.

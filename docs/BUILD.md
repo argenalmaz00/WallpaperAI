@@ -23,22 +23,30 @@ Backend-specific:
 
 - CPU: nothing beyond the C++ Build Tools.
 - CUDA: NVIDIA CUDA Toolkit (`nvcc`, `CUDA_PATH` set) for a local engine build.
-  On the test machine CUDA 12.9.1 was assembled locally but CUDA does not
-  initialize in the Hyper-V GPU-PV guest (`cuInit=2`, 0 devices), so the CUDA
-  engine was not built or shipped; real CUDA kernel execution is NOT TESTED (see
-  `docs\LIMITATIONS.md`). Without `engines\cuda`, selecting CUDA falls back to
-  the installed Vulkan engine (then CPU) and history records the actual backend.
+  On the test machine CUDA Toolkit 12.9.1 is installed system-wide at
+  `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` (`nvcc` 12.9.86,
+  `CUDA_PATH`/`CUDA_PATH_V12_9` and `%CUDA_PATH%\bin` in the machine `PATH`);
+  `engines\cuda` **was** built with it from the pinned revision
+  (`scripts\build_engine.ps1 -Backends cuda`) and is shipped. The GPU driver in
+  this Hyper-V GPU-PV guest still cannot initialize CUDA (`cuInit=2`, 0
+  devices), so real CUDA kernel execution is NOT TESTED here and the service
+  falls back to Vulkan when the CUDA engine exposes no device (see
+  `docs\LIMITATIONS.md` and `docs\TEST_RESULTS.md` §13).
 - Vulkan: Vulkan SDK (`VULKAN_SDK`, `glslc`, headers, `vulkan-1.lib`). The
   Vulkan engine **was** built with Vulkan SDK 1.4.370, MSVC, CMake/Ninja from
   the pinned revision and verified with real RTX 4060 GPU generation
   (`engines\vulkan`, see `docs\TEST_RESULTS.md` §9).
 
 CUDA and Vulkan are optional; a CPU-only build never requires either toolkit.
-The shipped installer contains `engines\cpu` and `engines\vulkan`; it includes
-`engines\cuda` only if that engine has been built and staged. When it is
-present, an explicit `cuda` selection uses it directly; when it is absent, the
-service falls back to `vulkan` (then `cpu`) and reports the backend that
-actually ran.
+The shipped installer contains `engines\cpu`, `engines\vulkan` and
+`engines\cuda` (with the CUDA runtime DLLs next to `stable-diffusion.dll`).
+`installer\WallpaperAI.iss` still includes `engines\cuda` / `engines\vulkan`
+optionally (`skipifsourcedoesntexist`), so a source build without one of those
+engines installs only what is staged. At runtime `auto` and an explicit `cuda`
+selection use the CUDA engine when its device probe reports a CUDA device;
+when the engine is absent or exposes no usable CUDA device, the service falls
+back to `vulkan` (then `cpu`) and history records the backend that actually
+ran.
 
 ## Engine sources and pinned revision
 
@@ -67,19 +75,59 @@ next to `stable-diffusion.dll`. The data must ship with every engine.
 ## Engine build
 
 ```powershell
-# CPU + Vulkan GPU engine (what this delivery ships; Vulkan needs VULKAN_SDK)
-.\scripts\build_engine.ps1 -Backends cpu,vulkan -Jobs 2
+# CPU + CUDA + Vulkan engines (what this delivery ships; Vulkan needs VULKAN_SDK,
+# CUDA needs the CUDA Toolkit)
+.\scripts\build_engine.ps1 -Backends cpu,cuda,vulkan -Jobs 2
 
-# CPU only
+# individual backends
+.\scripts\build_engine.ps1 -Backends cuda -Jobs 2     # long clean build: 209 .cu files / ~625 ninja targets (167 .cu with WAI_CUDA_CUTLASS=0)
+.\scripts\build_engine.ps1 -Backends vulkan -Jobs 2
 .\scripts\build_engine.ps1 -Backends cpu -Jobs 2
 
-# other backends, if the toolchains are installed
-.\scripts\build_engine.ps1 -Backends cuda -Jobs 1
-.\scripts\build_engine.ps1 -Backends vulkan -Jobs 2
+# low-memory machine (8 GB): disable upstream CUTLASS/CuTe kernels, whose
+# cute_attention.cu makes nvcc/cicc abort with "catastrophic error: out of memory"
+$env:WAI_CUDA_CUTLASS = '0'
+.\scripts\build_engine.ps1 -Backends cuda -Jobs 2
+
+# rebuild the CUDA engine for other GPU architectures (default: Ada RTX 40xx + PTX)
+$env:WAI_CUDA_ARCHITECTURES = '86-real;89-real;89-virtual'
+.\scripts\build_engine.ps1 -Backends cuda -Jobs 2
 
 # force a rebuild
 .\scripts\build_engine.ps1 -Backends cpu -Jobs 2 -Force
 ```
+
+The CUDA engine is configured with `-DSD_CUDA=ON -DGGML_CUDA_FA=ON`,
+`-DCMAKE_CUDA_ARCHITECTURES` taken from `WAI_CUDA_ARCHITECTURES` (default
+`89-real;89-virtual`: SASS for Ada / RTX 40xx plus forward-compatible PTX;
+examples: `86-real;89-real` for RTX 30xx + 40xx, `75-real;80-real;86-real;89-real`)
+and `-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared` (the CMake default is the static
+`cudart_static.lib`, which collides with `cudart.lib` pulled in by the shared
+library's cublas/driver APIs: LNK2005/LNK1169; the shared runtime is the
+`cudart64_12.dll` shipped next to the engine).
+`CUDA_PATH` must point at the Toolkit root and `%CUDA_PATH%\bin` must be on
+`PATH` (otherwise `nvcc`/CUDA runtime DLLs are not found). A clean CUDA build
+compiles 209 `.cu` translation units and about 625 ninja targets (167 `.cu`
+translation units with `WAI_CUDA_CUTLASS=0`) and takes tens of minutes; use
+`-Jobs 2` when at least ~4 GB RAM is free and `-Jobs 1` on smaller machines
+(parallel `nvcc`/`cl` processes are memory-hungry).
+
+`WAI_CUDA_CUTLASS=0` adds upstream's `-DSD_CUDA_CUTLASS_PATH=` switch, which
+disables the CUTLASS/CuTe kernels (`src\core\cuda\cute_attention.cu`,
+`i8_*.cu`, `bf16_gemm.cu`). On the 8 GB test machine, `cute_attention.cu`
+failed in `cicc` with `catastrophic error: out of memory` even when compiled
+alone (the pagefile is capped at 2 GB, commit limit ~9.8 GB); with Cutlass
+disabled the engine uses the ggml CUDA kernels and ggml FlashAttention
+(`GGML_CUDA_FA=ON`) instead. On a machine with more RAM omit
+`WAI_CUDA_CUTLASS` to build the upstream default with CuTe attention/INT8
+kernels. After the link step `scripts\build_engine.ps1` copies
+`cudart64_*.dll`, `cublas64_*.dll` and `cublasLt64_*.dll` from
+`%CUDA_PATH%\bin` next to `stable-diffusion.dll` so the installed application
+does not need the CUDA Toolkit. The worker loads the engine DLL with
+`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, which
+makes the loader find those three DLLs in the engine directory. A relative
+engine path is converted with `std::path::absolute` first, because
+`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` rejects relative DLL paths.
 
 The Vulkan engine is built with `-DSD_VULKAN=ON`, `-G Ninja`, Release shared
 libraries and `SD_BUILD_PCH=ON`; ggml generates SPIR-V shaders with `glslc`
@@ -96,7 +144,11 @@ Outputs per backend (staged into `engines\<backend>\` and left in
 
 - `stable-diffusion.dll` (shared library loaded by the Rust worker),
 - `vocab_data\*.bin` (8 tokenizer data files, ~27.8 MB),
-- `sd-cli.exe`, `sd-server.exe` (diagnostics; not required at runtime).
+- `sd-cli.exe`, `sd-server.exe` (diagnostics; not required at runtime),
+- for CUDA only: the three CUDA runtime DLLs copied from `%CUDA_PATH%\bin`
+  next to `stable-diffusion.dll` — `cudart64_12.dll`, `cublas64_12.dll`,
+  `cublasLt64_12.dll` (the ggml/ggml-cuda code is linked into
+  `stable-diffusion.dll`).
 
 `GGML_NATIVE=ON` is used for the CPU build so the engine targets the local CPU
 features (AVX on the Xeon E5-2680 v2 test machine). On machines with older CPUs,
@@ -106,9 +158,8 @@ rebuild on the target machine or turn `GGML_NATIVE` off.
 
 ```powershell
 .\scripts\build.ps1                     # detect tools/backends, stage engine, release build, tests, package, installer
-.\scripts\build.ps1 -Backends cpu,vulkan -SkipEngine   # stage CPU + Vulkan engines, rebuild app, tests, installer
-.\scripts\build.ps1 -Backends cpu,vulkan -SkipEngine -SkipTests -SkipSmoke   # repackage only
-.\scripts\build.ps1 -SkipEngine         # reuse engines\<backend>\ already staged
+.\scripts\build.ps1 -Backends cpu,cuda,vulkan -SkipEngine   # reuse staged engines\<backend>\ (all three shipped here), rebuild app, tests, installer
+.\scripts\build.ps1 -Backends cpu,cuda,vulkan -SkipEngine -SkipTests -SkipSmoke   # repackage only
 .\scripts\build.ps1 -SkipTests          # compile only
 .\scripts\build.ps1 -SkipSmoke          # cargo test only, skip real generation smoke test
 .\scripts\build.ps1 -SkipInstaller      # do not run ISCC
@@ -127,7 +178,9 @@ What it does:
    which starts the service in console mode with isolated data and performs
    real CPU generation through the worker.
 6. Stages `dist\WallpaperAI\` with the four binaries, `tools\wai-cli.exe`,
-   `engines\<backend>\` for the requested backends and documentation.
+   `engines\<backend>\` for the requested backends (`cpu`, `cuda`, `vulkan` in
+   this delivery, including the CUDA runtime DLLs inside `engines\cuda`) and
+   documentation.
 7. If `ISCC.exe` is present, compiles `installer\WallpaperAI.iss` into
    `dist\WallpaperAI-Setup.exe`.
 

@@ -4,7 +4,8 @@
 
 Среда: Windows 11 Pro (сборка 10.0.26300) в Hyper-V VM с GPU-PV, Intel Xeon
 E5-2680 v2 (10 ядер / 20 логических потоков, только AVX), 16 ГБ RAM (15,6 ГиБ
-доступно ОС), NVIDIA GeForce RTX 4060 8 ГБ (Vulkan 1.4.357, драйвер 621.47),
+доступно ОС; в §13 ОС видела 7,8 ГБ динамической памяти Hyper-V, файл подкачки
+ограничен 1–2 ГБ), NVIDIA GeForce RTX 4060 8 ГБ (Vulkan 1.4.357, драйвер 621.47),
 один интерактивный сеанс пользователя `user` (session 1). Для установки/удаления
 службы, правила брандмауэра и завершения процессов выполнялись через elevated
 PowerShell. Сеть во время тестов использовалась удалённым стендом, поэтому
@@ -21,7 +22,7 @@ PowerShell. Сеть во время тестов использовалась �
 | № | Сценарий | Результат | Краткое обоснование |
 | --- | --- | --- | --- |
 | 1 | Генерация на CPU | **PASS** | Реальные PNG через CPU-движок, smoke-тест 14/14, установленная служба, задачи `cf5bea94…`, `085e22c2…` |
-| 2 | Генерация CUDA | **NOT TESTED** | CUDA Toolkit 12.9.1 собран локально, но в госте Hyper-V GPU-PV `cuInit=2`/0 устройств — CUDA не инициализируется; CUDA-движок не собран; GPU-путь реализован через Vulkan (§9.1) |
+| 2 | Генерация CUDA | **NOT TESTED** (движок собран и поставляется; CUDA-ядра не запускались — GPU-PV `cuInit=2`) | CUDA Toolkit 12.9.1 установлен system-wide, `engines\cuda` собран и входит в поставку; в госте Hyper-V GPU-PV `cuInit=2`/0 устройств, поэтому реальные CUDA-ядра не проверены; служба пробует установленный CUDA-движок в сеансе пользователя и честно откатывается на Vulkan (история `backend=vulkan`, предупреждение в журнале) — §13; GPU-путь реализован через Vulkan (§9.1) |
 | 3 | Генерация Vulkan | **PASS** | Vulkan SDK 1.4.370, движок `engines\vulkan`, RTX 4060 `Vulkan0` (7,1 ГиБ свободно из 8,0); консольная служба: 128×128/2 шага 4,2 с, 512×512/8 шагов 34,0 с (PNG 262 986 Б), quiet 7,6 с; установленная служба (worker в сеансе 1): 512×512/8 шагов 5,95 с, GPU 90%, VRAM 4303 МиБ — §9; в RDP-конфигурации (`rdp-tcp#0` сеанс 1 активен, консоль 2 без пользователя) worker запущен в сеансе 1, GPU 87%, VRAM 4090 МБ — §11 |
 | 4 | Падение GUI | **PASS** | GUI убит во время задачи `d4e27938…`, служба завершила задачу, новый GUI показал историю |
 | 5 | Падение worker | **PASS** | Worker убит (smoke и установленная служба), служба жива, `restart-worker`, следующая задача прошла; отдельно проверено падение самой службы; после исправления worker установленной службы (pid 5048, сеанс 1) убит, `restart-worker` поднял pid 9980 (сеанс 1), GPU-задача `b430d9c1…` завершилась за 4207 мс — §9.3; убийство worker в середине задачи под установленной службой — перезапуск в сеансе 1 через 1966 мс, задача `interrupted`, следующая GPU-задача прошла — §11.3 |
@@ -102,22 +103,42 @@ PowerShell. Сеть во время тестов использовалась �
 - Проверялось существование PNG, сигнатура PNG (smoke), запись в истории с
   длительностью > 0 и метаданными backend `cpu`.
 
-### Тест 2. Генерация CUDA — NOT TESTED (ограничение среды GPU-PV)
+### Тест 2. Генерация CUDA — NOT TESTED (движок собран и поставляется; среда GPU-PV не инициализирует CUDA)
 
-- Видеокарта NVIDIA GeForce RTX 4060 8 ГБ видна (`nvidia-smi`, Vulkan), но
-  тестовая машина — гостевая ВМ Hyper-V с пробросом GPU (GPU-PV). CUDA Toolkit
-  12.9.1 (`nvcc` 12.9.86, заголовки, `cudart`/`cublas`) был собран локально в
-  `D:\opencode\cuda\12.9.1`, однако пробная CUDA-программа показала
-  `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2 count=0`,
-  `cublasCreate=1` — как без прав администратора, так и elevated. CUDA compute
-  в этом госте не инициализируется, поэтому CUDA-движок не собирался и в
-  поставку не входит.
-- Код выбора CUDA, `probe_devices`/`sd_device_memory`, `engines\cuda` и
-  `scripts\build_engine.ps1 -Backends cuda` существуют для обычной машины с
-  рабочим CUDA-драйвером, но здесь не проверялись. Запрос с бэкендом CUDA без
-  установленного движка возвращает понятную ошибку «engine not installed», а не
-  поддельный результат. Реальная GPU-генерация в этой среде выполнена через
-  Vulkan (см. §9).
+- **Движок CUDA собран и входит в поставку.** CUDA Toolkit 12.9.1 (`nvcc`
+  12.9.86, `cudart`/`cublas`/`cublasLt`, `thrust`) установлен system-wide в
+  `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9`.
+  `scripts\build_engine.ps1 -Backends cuda` (архитектуры `89-real;89-virtual`,
+  `-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared`; `WAI_CUDA_CUTLASS=0` — CUTLASS/CuTe-ядра
+  отключены, т.к. в этой ВМ `cute_attention.cu` роняет `cicc` с `out of memory`)
+  собрал `stable-diffusion.dll` (81 856 000 Б) и выложил в `engines\cuda`
+  вместе с `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`,
+  `sd-cli.exe`, `sd-server.exe` и `vocab_data\`; установщик
+  `dist\WallpaperAI-Setup.exe` включает `engines\cuda` (§13.2).
+- **Почему ядра CUDA не запускались.** Тестовая машина — гостевая ВМ Hyper-V
+  с пробросом GPU (GPU-PV): RTX 4060 видна (`nvidia-smi`: драйвер 621.47,
+  CUDA UMD 13.5; Vulkan 1.4.357), но `nvcuda.dll` в гостевом virtual render
+  driver не инициализируется: `cuInit=2` (`CUDA_ERROR_OUT_OF_MEMORY`),
+  `cudaGetDeviceCount=2 count=0`, `cublasCreate=1` — и в пользовательском
+  сеансе, и elevated. Собранный `engines\cuda\stable-diffusion.dll` ведёт себя
+  так же: `sd-cli.exe --list-devices` печатает `ggml_cuda_init: failed to
+  initialize CUDA: out of memory` и перечисляет только CPU, а
+  `--probe-devices` установленного движка возвращает только `cpu` (§13.2–13.3).
+  Файлы GPU-PV/драйвера дисплея не изменялись.
+- **Честный fallback.** Служба перед выбором CUDA-движка запускает его
+  `--probe-devices` в активном пользовательском сеансе (результат кэшируется на
+  30 с) и выбирает CUDA только при наличии устройства `backend="cuda"`. На этой
+  машине запрошенный `cuda` (и `auto`) реально генерирует на Vulkan: история и
+  `Done.backend` показывают `vulkan`, запрошенный `params.backend=cuda`
+  сохраняется, в журнале — предупреждение `CUDA inference engine is installed
+  but exposes no usable CUDA device in the active session; using the 'vulkan'
+  engine instead…`. Это проверено живой установленной службой (§13.4).
+- **NOT TESTED:** реальное выполнение CUDA-ядер (включая прямое использование
+  CUDA-движка на машине с рабочим CUDA-драйвером) на этой GPU-PV ВМ
+  невозможно; путь «CUDA-устройство видно → выбран `cuda`» покрыт только
+  юнит-тестами `pick_backend_*`. CUTLASS/CuTe-ядра (`cute_attention.cu`,
+  `i8_*`, `bf16_gemm.cu`) в эту сборку не входят (`WAI_CUDA_CUTLASS=0`).
+  Реальная GPU-генерация в этой среде выполнена через Vulkan (см. §9).
 
 ### Тест 3. Генерация Vulkan — PASS
 
@@ -1849,3 +1870,338 @@ RTX 4060; установленная служба на время теста о�
   `build\vulkan_1080p_notile.png`, `build\vulkan_1080p_test.log`,
   `build\vulkan_1080p_notile.log`, `build\p1080.txt`, `build\n1080.txt`.
 - Исправленный скрипт съёмки: `build\feat2_gui_shot.ps1` (`HWND_NOTOPMOST`).
+
+## 13. CUDA Toolkit 12.9.1, сборка CUDA-движка и честный fallback (19.12.2026)
+
+Итерация выполнила запрос «сделай сборка проекта чтобы работало cuda»:
+CUDA Toolkit установлен в систему, CUDA-движок `stable-diffusion.cpp` собран из
+закреплённой ревизии и включён в `dist` и установщик, служба проверяет
+установленный CUDA-движок перед выбором. Реальные CUDA-ядра в этой GPU-PV ВМ
+по-прежнему не запускаются (`cuInit=2`), это честно зафиксировано; на машине с
+рабочим CUDA-драйвером движок должен использоваться напрямую (не проверялось).
+Среда этой итерации: ОС видит **7,81 ГБ RAM** (динамическая память Hyper-V),
+файл подкачки ограничен 1–2 ГБ; GPU RTX 4060 (8 ГБ), драйвер 621.47.
+
+### 13.1. Установка CUDA Toolkit и проверка инициализации
+
+- CUDA Toolkit 12.9.1 установлен system-wide с компонентами
+  `nvcc_12.9 cudart_12.9 cublas_12.9 cublas_dev_12.9 thrust_12.9` в
+  `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9` (1 855 файлов,
+  1 115,1 МБ); `nvcc --version` → `Cuda compilation tools, release 12.9,
+  V12.9.86`, `cudart64_12.dll` 583 680 Б. Проверка установки
+  (`build\feat5_cuda_install_result.txt`): **13/14 PASS** — единственный FAIL
+  «machine PATH contains CUDA bin»; после elevated-скрипта
+  `build\feat5_fix_path.ps1` (PATH машины начинается с `...\v12.9\bin`,
+  заданы `CUDA_PATH` и `CUDA_PATH_V12_9`) повторная проверка
+  `build\feat5_cuda_path_result.txt` — **6/6 PASS**. Файлы драйвера
+  GPU-PV/дисплея не изменялись.
+- Пробы после установки Toolkit (с `%CUDA_PATH%\bin` на PATH; без него пробы
+  не находят `cudart64_12.dll`, код выхода `0xC0000135`):
+  `build\cuda_probe_sys129.exe` и `build\cuda_probe_v129.exe` — обе:
+  `driverVer=13050 runtimeVer=12090`, `cuInit=2`, `cuDeviceGetCount=3 n=-1`,
+  `cudaGetDeviceCount=2 name=cudaErrorMemoryAllocation str=out of memory
+  count=0`, `cublasCreate=1`; прямой P/Invoke `LoadLibraryA("nvcuda.dll")` +
+  `cuInit(0)=2`.
+- Загруженный модуль `nvcuda64.dll` — из
+  `C:\Windows\system32\HostDriverStore\filerepository\nv_dispi.inf_amd64_da51e5796702c926\nvcuda64.dll`
+  (32.0.16.2147, «NVIDIA CUDA 13.5.78 driver», 767 экспортов `cu*`);
+  `System32\nvcuda.dll` (4,61 МБ) — копия `nvcuda_loader64.dll`;
+  `nvidia-smi -q`: драйвер 621.47, CUDA UMD 13.5, RTX 4060, WDDM, 8188 MiB.
+  Вывод: Toolkit установлен корректно, инициализацию CUDA блокирует именно
+  гостевой GPU-PV (`vrd.inf`, Microsoft Virtual Render Driver,
+  `PCI\VEN_1414&DEV_008E`) и CUDA UMD 32.0.16.2147, а не отсутствие Toolkit.
+  Файлы `nvcuda64.dll`/HostDriverStore не подменялись.
+
+### 13.2. Сборка и выкладка CUDA-движка
+
+- Изменения `scripts\build_engine.ps1`: для `cuda` добавляются
+  `-DSD_CUDA=ON -DSD_VULKAN=OFF -DGGML_CUDA_FA=ON
+  -DCMAKE_CUDA_ARCHITECTURES=$cudaArch -DCMAKE_CUDA_RUNTIME_LIBRARY=Shared`
+  (`WAI_CUDA_ARCHITECTURES`, по умолчанию `89-real;89-virtual` =
+  SASS `sm_89` для RTX 40xx + PTX `compute_89`); `WAI_CUDA_CUTLASS=0` добавляет
+  upstream-опцию `-DSD_CUDA_CUTLASS_PATH=` (отключает CUTLASS/CuTe-ядра
+  `cute_attention.cu`, `i8_*.cu`, `bf16_gemm.cu`); после линковки из
+  `%CUDA_PATH%\bin` копируются `cudart64_*.dll`, `cublas64_*.dll`,
+  `cublasLt64_*.dll` и вместе с `stable-diffusion.dll`, `sd-cli.exe`,
+  `sd-server.exe`, `vocab_data\*.bin` выкладываются в `engines\cuda`.
+  `CMakeCache.txt` собранного движка: `SD_CUDA=ON`, `SD_VULKAN=OFF`,
+  `GGML_CUDA_FA=ON`, `CMAKE_CUDA_ARCHITECTURES=89-real;89-virtual`,
+  `CMAKE_CUDA_RUNTIME_LIBRARY=Shared`, `SD_CUDA_CUTLASS_PATH=` (пусто);
+  конфигурация: `Using CMAKE_CUDA_ARCHITECTURES=89-real;89-virtual ... No CUDA
+  devices found ... Including CUDA backend`.
+- Ход сборки (все логи в `build\`):
+  - первый запуск `-Jobs 2` (21:00:22) шёл медленно: за ~41 мин 105 из 549
+    целей, загрузка CPU ~10 % (2 ядра из 20), свободно 3,9 ГБ RAM; остановлен,
+    лог `build\feat5_cuda_engine.jobs2.log`;
+  - `-Jobs 4` (21:42): 186 готовых `.obj`, упал на `cute_attention.cu` —
+    `cicc` `catastrophic error: out of memory` (лог
+    `build\feat5_cuda_engine.jobs4.log`, 326 `.obj`); одиночная компиляция
+    `cute_attention.cu` (2 архитектуры и только `sm_89`, pagefile ограничен
+    2 ГБ, commit limit ~9,8 ГБ, свободно ~5,5 ГБ) — тот же `out of memory`
+    (`build\feat5_cuda_one_attention.log`,
+    `build\feat5_cuda_one_attention_sm89.log`) — предел фронтенда `cicc` на
+    CUTLASS/CuTe-шаблонах;
+  - с `WAI_CUDA_CUTLASS=0` в `build.ninja` осталось **167** `.cu`-целей (было
+    209; цели `cute_attention`/`i8_*`/`bf16_gemm` отсутствуют); сборка дошла до
+    линковки и упала `LNK1169`/`LNK2005`: в `stable-diffusion.dll` одновременно
+    линковались `cudart_static.lib` (умолчание CMake для CUDA) и `cudart.lib`
+    (из `cublas`/driver API);
+  - после `-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared` (в линк-строке остались
+    `cudart.lib`/`cublas.lib`/`cublasLt.lib`, без `cudart_static.lib`) сборка
+    `build\feat5_build_cuda_engine.ps1` (`WAI_CUDA_CUTLASS=0`,
+    `WAI_CUDA_BUILD_JOBS=3`) завершилась успешно: `build_engine_exit=0`,
+    `elapsed=128.2s` (последний запуск; всего с 21:00:22 до 22:08:13 ≈ 68 мин);
+    лог `build\feat5_cuda_engine.log`, итог
+    `build\feat5_cuda_engine_result.txt`.
+- Выложенные файлы `engines\cuda` (14 файлов, 844,7 МБ):
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `stable-diffusion.dll` | 81 856 000 | `C7F567637AACDC30CCBC881AFD85EBF8BE74A64E5E292942AC4167CA396825ED` |
+| `cudart64_12.dll` | 583 680 | `760C38928BBE5759F7B31ED6692599EB7EC83CEDD5702E84C2B72028A89837E1` |
+| `cublas64_12.dll` | 102 518 272 | `90052A83EFD1B57A8E3616A6590B335855F81B814A4F16EECB7B5BF6D1B1D4EB` |
+| `cublasLt64_12.dll` | 668 669 952 | `C3A05EA244C937314AFEC09F87B91F814C7E27977681F6C67EB51BB06CED3A4A` |
+| `sd-cli.exe` | 687 616 | `9B36001BD972CB06AFD3761D56E992ACE4B752C38466D5A2272450954313855A` |
+| `sd-server.exe` | 2 208 768 | `1893984C266BB64B660090F469B8A19ED8761F6EF7AFF85C93FF04225CAB2B4D` |
+| `vocab_data\*.bin` | 8 файлов, 29 161 623 | — |
+
+- `dumpbin /dependents` (`build\feat5_cuda_engine_deps.txt`):
+  `stable-diffusion.dll` импортирует `nvcuda.dll`, `cudart64_12.dll`,
+  `cublas64_12.dll`, `cublasLt64_12.dll`, `ADVAPI32.dll`, `KERNEL32.dll` и
+  runtime MSVC (`MSVCP140.dll`, `MSVCP140_CODECVT_IDS.dll`, `VCOMP140.DLL`,
+  `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, UCRT); `cublas64_12.dll` —
+  `cublasLt64_12.dll`, `KERNEL32.dll`; `cublasLt64_12.dll` — только
+  `KERNEL32.dll`. `ggml`/`ggml-cuda` статически влинкованы в
+  `stable-diffusion.dll`.
+- Проверка движка в пользовательском сеансе: `engines\cuda\sd-cli.exe
+  --list-devices` с PATH без каталога CUDA (соседние DLL подхватываются
+  загрузчиком из каталога exe) — код 0, stderr `ggml_cuda_init: failed to
+  initialize CUDA: out of memory`, stdout только
+  `CPU Intel(R) Xeon(R) CPU E5-2680 v2 @ 2.80GHz` (CUDA-устройства нет;
+  `build\feat5_sd_cli_cuda_stdout.txt`, `build\feat5_sd_cli_cuda_stderr.txt`).
+- Найден и исправлен дефект загрузки движка: старый worker
+  (`libloading::Library::new` → `LoadLibraryExW(..., 0)`) без каталога CUDA в
+  PATH не находил соседние runtime-DLL и падал с `Failed to load
+  engines\cuda\stable-diffusion.dll: LoadLibraryExW failed` (с CUDA в PATH
+  загружался и возвращал только `cpu`). В `crates\wallpaper-inference\src\ffi.rs`
+  загрузка переведена на `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+  LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`: зависимости ищутся в каталоге
+  `stable-diffusion.dll` (`engines\cuda`), и установленному приложению не нужен
+  CUDA Toolkit в PATH. Дополнительно путь к DLL приводится к абсолютному
+  (`std::path::absolute`): с относительным путём `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`
+  падал с `LoadLibraryExW failed`. Проверка исправленным release-worker'ом с
+  урезанным PATH (только `System32`, `Windows`, `WindowsPowerShell\v1.0`):
+  `target\release\WallpaperAIInferenceWorker.exe --probe-devices .\engines\cuda`
+  — код 0 за 0,81 с, stderr `ggml_cuda_init: failed to initialize CUDA: out of
+  memory`, stdout — JSON только с устройством `cpu`
+  (`build\feat5_worker_probe_cuda_stdout.txt`,
+  `build\feat5_worker_probe_cuda_stderr.txt`).
+
+### 13.3. Выбор бэкенда и честный fallback
+
+- `crates\wallpaper-service\src\state.rs`: `resolve_backend` использует
+  `pick_backend(&keys, &installed, &cuda_usable)`; `cuda_engine_usable("cuda")`
+  в сеансе 0 без вошедших пользователей возвращает `true`, иначе запускает
+  `probe_engine` (короткоживущий worker `--probe-devices` в активном
+  пользовательском сеансе, как для Vulkan) и требует устройство с
+  `backend == "cuda"`; результат (включая отрицательный) кэшируется на 30 с в
+  `AppState.cuda_probe_cache`.
+- Если `engines\cuda` установлен, но CUDA-устройства нет, `auto` и явный
+  `cuda` переходят на `vulkan`, затем `cpu`, а в журнал пишется
+  `CUDA inference engine is installed but exposes no usable CUDA device in the
+  active session; using the '<k>' engine instead (the job history records the
+  actual backend)`. Если `engines\cuda` отсутствует, для явного `cuda`
+  остаётся прежнее предупреждение `CUDA inference engine is not installed…`.
+  `vulkan` и `cpu` строгие (нет движка/устройства — ошибка задания, без
+  подмены). `params.backend` сохраняет запрошенное значение, история и
+  `Done.backend` — фактический бэкенд.
+- Юнит-тесты `cargo test -p wallpaper-service --bin WallpaperAIService
+  --release` (`build\feat5_tests_service.log`): **9/9 PASS**, включая
+  `state::tests::pick_backend_skips_cuda_without_a_visible_cuda_device`
+  (установленный, но непригодный CUDA пропускается для `auto` и `cuda`; годный
+  CUDA выбирается; строгость `vulkan`/`cpu`).
+
+### 13.4. Финальная сборка, тесты, установка и живая проверка
+
+- После нормализации относительного пути в `ffi.rs` (§13.2) полная сборка
+  `scripts\build.ps1 -Backends cpu,cuda,vulkan -SkipEngine`
+  (`VULKAN_SDK=D:\opencode\vulkan\sdk_final`, `CUDA_PATH=...\CUDA\v12.9`, PATH с Vulkan `Bin`
+  и CUDA `bin`, `CARGO_BUILD_JOBS=2`): `build_exit=0`, **833,3 с**
+  (`build\feat5_build_result.txt`, `build\feat5_build.log`), в логе
+  `All requested build/test steps completed successfully`; `dist\WallpaperAI`
+  — **42 файла** (`engines\cpu` 11 файлов / 41,5 МБ, `engines\vulkan` 11 /
+  82,5 МБ, `engines\cuda` 14 / 844,7 МБ).
+- Тесты после этой сборки: `cargo test --workspace --lib` — **30/30 PASS**
+  (`wallpaper-core` 11, `wallpaper-inference` 5, `wallpaper-ipc` 0,
+  `wallpaper-scheduler` 14; `build\feat5_build.log`); `cargo test -p
+  wallpaper-service --bin WallpaperAIService --release` — **9/9 PASS**
+  (`build\feat5_tests_service.log`); `cargo test -p wallpaper-gui --bin
+  WallpaperAI --release` — **5/5 PASS** (`build\feat5_tests_gui.log`); итого
+  **44/44**. Единственное предупреждение — `dead_code` у `FileTime` в
+  `wallpaper-core\src\paths.rs` (не связано с изменениями).
+- Изолированный smoke `tests\smoke.ps1 -Profile release` (установленная служба
+  остановлена через `build\feat5_stop_service.ps1`): **14/14 PASS**
+  (`build\feat5_smoke.log`, 68,6 с): консольная служба pid 8384 в
+  `build\smoke_data`, реальная CPU-генерация — задача
+  `2b3bdf32-fd44-4547-ae71-1297356c1fee` за **40 030 мс**, PNG 7741 Б, история
+  `7c335f6c-984a-4d2e-b17b-6e989bade351` (`backend=cpu`), worker pid 8852;
+  убийство worker и восстановление (`RestartWorker ok`, повторная генерация
+  `completed`), статус — `KOMPUTER (pid 8384), uptime 65s`.
+  Примечание: smoke внутри `build.ps1` (`build\feat5_build.log`) также показал
+  14/14, но выполнялся при ещё запущенной установленной службе прошлой
+  итерации: консольная служба не смогла создать pipe (`Failed to create
+  control pipe: Access is denied (os error 5)`), и CLI обращался к
+  установленной службе. Поэтому засчитан только изолированный прогон выше
+  (он выполнен на тех же release-бинарниках новой сборки).
+- Inno Setup (`Compression=lzma2/max`, `SolidCompression=yes`):
+  `Successful compile (299,125 sec)`, `dist\WallpaperAI-Setup.exe` —
+  **543 197 542 Б** (≈518,0 МиБ; основной вклад — `cublasLt64_12.dll`
+  668,7 МБ в `engines\cuda`), SHA-256
+  `0D11ED50DD3D9FDEF4FCC9C246C5532F4DD92A585978CC18DF9E0E14694A12BE`;
+  предупреждение `UsedUserAreasWarning` ожидаемое.
+  `dist\WallpaperAI\README.md` совпадает с `docs\README.md` (38 849 Б,
+  SHA-256 `538A6AB1AF7B7F0F2212313CAD09FB6FDF089B2A8D1991017976DF00BF91D3DC`;
+  добавлено примечание о загрузчике и абсолютном пути).
+- Переустановка `build\feat5_install.ps1` через `build\elev_run.ps1` (68,3 с):
+  снятие старой установки, тихая установка `dist\WallpaperAI-Setup.exe
+  /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  /LOG=build\feat5_install_setup.log` — **23/23 PASS**
+  (`build\feat5_install_result.txt`): setup exit 0; служба
+  `WallpaperAIService` — `Running`, pid **2088**, **сеанс 0**; SHA-256
+  установленных `WallpaperAI.exe`, `WallpaperAIService.exe`,
+  `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe`,
+  `engines\cpu\stable-diffusion.dll`, `engines\vulkan\stable-diffusion.dll`,
+  `engines\cuda\stable-diffusion.dll`, `engines\cuda\cudart64_12.dll`,
+  `engines\cuda\cublas64_12.dll`, `engines\cuda\cublasLt64_12.dll` совпадают
+  с `dist`; в каталоге установки `engines\cuda` — 6 файлов + 8
+  `vocab_data` (14 файлов, 844,7 МБ), README и `unins000.exe` на месте,
+  0 моделей/LoRA; модель и `wallpaper.db` пользователя сохранены; в Event Log
+  5 событий новой службы (включая `WARN ... CUDA inference engine is installed
+  but exposes no usable CUDA device ...` в 19:51:08.028443Z).
+- `build\feat5_installed_verify.ps1` (не elevated, сеанс 1, `wai-cli`,
+  `nvidia-smi`, Win32 `GetWindowLongPtr`): **38/38 PASS**, exit 0, 93,1 с
+  (`build\feat5_installed_verify.txt`, `build\feat5_verify_run.txt`).
+  - **Сеансы и устройства:** служба pid 2088 (сеанс 0); `status` →
+    `active_session=1`, `active_user=user`; worker pid **8688**, сеанс 1,
+    родитель — служба pid 2088, `restarts=0`; `devices` — `CPU` (Intel Xeon
+    E5-2680 v2, 4,8 ГиБ свободно из 7,8 ГиБ) и `Vulkan0 — NVIDIA GeForce RTX
+    4060 (7,0 ГиБ свободно из 8,0 ГиБ)`; устройства `cuda0` нет. В момент
+    самого первого `status` (до старта worker) `worker_alive=false` —
+    worker поднят службой при первом обращении к движку.
+  - **RAM-проверка 1920×1080:** задача
+    `5705817f-beb0-4346-baf2-1f6fead187f3` (`--backend vulkan`, 1920×1080,
+    20 шагов) отклонена за 422 мс: `status=failed`, `Not enough free memory to
+    start: 4900 MB RAM available, but about 7531 MB is required for 1920x1080
+    on the vulkan backend (includes a 256 MB reserve). Close memory-heavy
+    applications or lower the resolution.`, `elapsed_ms=0`, изображения нет —
+    движок не запускался. Это ожидаемое консервативное поведение на ВМ с
+    7,8 ГБ RAM (`docs\LIMITATIONS.md`); 1920×1080 на Vulkan через установленную
+    службу подтверждён в §12.3 на конфигурации с 16 ГБ RAM.
+  - **Vulkan 1280×720** (8 шагов, seed 5, `--backend vulkan`): задача
+    `2a5bfd77-286c-4c7e-8c21-965487f04c6b` — `completed` за **26 795 мс**
+    (наблюдение 28 373 мс, 33 замера), пик GPU **97 %**, VRAM до **7502 МБ**;
+    PNG `build\feat5_vulkan_720p.png` — **1280×704** (992 446 Б), совпадает с
+    историей (`backend="vulkan"`, `duration_ms=26795`); `params` — 1280×720;
+    worker pid 8688, сеанс 1, родитель pid 2088.
+  - **Явный `--backend cuda`** (1280×720, 8 шагов, seed 7): задача
+    `7c9aa0f0-b289-4dc6-b43b-53182fc24bbd` — `completed` за **17 443 мс**
+    (наблюдение 18 376 мс, 21 замер), пик GPU **98 %**, VRAM до **7553 МБ**;
+    `params.backend="cuda"`, история **`backend="vulkan"`** (фактический
+    движок); PNG `build\feat5_cuda_selected_720p.png` — 1280×704 (994 739 Б).
+  - **`--backend auto`** (1280×720, 8 шагов): задача
+    `eb75e0dc-1d78-435e-ad8d-c5c6d31df561` — `completed` за **21 205 мс**
+    (наблюдение 22 951 мс, 24 замера), пик GPU **97 %**, VRAM до **7503 МБ**;
+    `params.backend="auto"`, история **`backend="vulkan"`**; PNG
+    `build\feat5_auto_720p.png` — 1280×704 (979 199 Б).
+  - В `C:\ProgramData\WallpaperAI\logs\service.log` — предупреждения
+    `WARN WallpaperAIService::state: CUDA inference engine is installed but
+    exposes no usable CUDA device in the active session; using the 'vulkan'
+    engine instead (the job history records the actual backend)` (в хвосте из
+    500 строк — 480 совпадений, например 19:52:35.060019Z и
+    19:52:58.269544Z; предупреждений об ошибке CUDA-зонда в хвосте — 0).
+    Предупреждение пишется при каждом разрешении бэкенда, пока установленный
+    CUDA-движок не показывает устройство (отрицательный результат зонда
+    кэшируется на 30 с), поэтому в журнале оно частое; на результат заданий это
+    не влияет.
+  - **GUI:** установленный `WallpaperAI.exe` pid 7280, hwnd 3342940,
+    `GWL_EXSTYLE = 0x40110` (бит `WS_EX_TOPMOST` 0x8 отсутствует) — после
+    запуска и после `build\feat2_gui_shot.ps1`; снимок
+    `build\feat5_gui_notopmost.png` 1136×703 в (20,10) через
+    `PrintWindow(ok=True)`.
+
+### 13.5. Итоговые артефакты `dist` (19.12.2026, после финальной сборки)
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `dist\WallpaperAI\WallpaperAI.exe` | 21 075 968 | `1A69B5D4E6D8D50BFA8702E1A9134D5FFC96520FE1C20FF7904C2ECF2874FC56` |
+| `dist\WallpaperAI\WallpaperAIService.exe` | 5 413 376 | `C5C790ACB2D4C04B7D6C844E10C28AA02F00DE59150D98AF3F40099E9AECF24C` |
+| `dist\WallpaperAI\WallpaperAIUserAgent.exe` | 2 333 696 | `D3E5C7B998574ADD1FA64C0AF79858B0CA0BF869A1E2126B2A29864C50DB8665` |
+| `dist\WallpaperAI\WallpaperAIInferenceWorker.exe` | 1 738 240 | `BF0BB1BAEEAB7604AE0C644C80903C351D6E715B3F5336AD6A7A8C975ED91B6E` |
+| `dist\WallpaperAI\tools\wai-cli.exe` | 1 709 056 | `6D1C43FC07C54FC0F4D1113A4CA52FF75BF36E2B5651F2E9CFA86BC50488F59D` |
+| `dist\WallpaperAI\engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7950625FCE5ED610E8409511366B508C1885147989B1F1E09` |
+| `dist\WallpaperAI\engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21BD5235375EFFCA0BD7A867ACF1419E27B0A8A2210E2B878CB` |
+| `dist\WallpaperAI\engines\cuda\stable-diffusion.dll` | 81 856 000 | `C7F567637AACDC30CCBC881AFD85EBF8BE74A64E5E292942AC4167CA396825ED` |
+| `dist\WallpaperAI\engines\cuda\cudart64_12.dll` | 583 680 | `760C38928BBE5759F7B31ED6692599EB7EC83CEDD5702E84C2B72028A89837E1` |
+| `dist\WallpaperAI\engines\cuda\cublas64_12.dll` | 102 518 272 | `90052A83EFD1B57A8E3616A6590B335855F81B814A4F16EECB7B5BF6D1B1D4EB` |
+| `dist\WallpaperAI\engines\cuda\cublasLt64_12.dll` | 668 669 952 | `C3A05EA244C937314AFEC09F87B91F814C7E27977681F6C67EB51BB06CED3A4A` |
+| `dist\WallpaperAI\engines\cuda\sd-cli.exe` | 687 616 | `9B36001BD972CB06AFD3761D56E992ACE4B752C38466D5A2272450954313855A` |
+| `dist\WallpaperAI\engines\cuda\sd-server.exe` | 2 208 768 | `1893984C266BB64B660090F469B8A19ED8761F6EF7AFF85C93FF04225CAB2B4D` |
+| `dist\WallpaperAI\README.md` | 38 849 | `538A6AB1AF7B7F0F2212313CAD09FB6FDF089B2A8D1991017976DF00BF91D3DC` |
+| `dist\WallpaperAI-Setup.exe` | 543 197 542 | `0D11ED50DD3D9FDEF4FCC9C246C5532F4DD92A585978CC18DF9E0E14694A12BE` |
+
+`engines\cuda` также содержит 8 файлов `vocab_data\*.bin` (29 161 623 Б);
+`docs\README.md` совпадает с `dist\WallpaperAI\README.md`.
+
+### 13.6. Что НЕ ТЕСТИРОВАЛОСЬ в этой итерации (честные ограничения)
+
+- **Реальное выполнение CUDA-ядер** — NOT TESTED: в госте Hyper-V GPU-PV
+  `cuInit=2`, 0 устройств, и установленный CUDA-движок показывает только
+  `cpu`. Проверены сборка/выкладка движка, его загрузка worker'ом без CUDA в
+  PATH, зонд устройств и честный fallback `cuda → vulkan` с записью
+  фактического бэкенда. Ветка «CUDA-устройство видно → выбран `cuda`» покрыта
+  только юнит-тестами `pick_backend_*`; на машине с рабочим CUDA-драйвером
+  сборка и генерация не запускались. CUTLASS/CuTe-ядра в эту сборку не входят
+  (`WAI_CUDA_CUTLASS=0`).
+- **1920×1080 через установленную службу** в этой итерации не повторялся: на
+  ВМ с 7,8 ГБ RAM задание отклоняется RAM-проверкой до старта движка; живая
+  GPU-генерация подтверждена на 1280×720 Vulkan (1280×704 PNG), а 1920×1080
+  через установленную службу проверялся в §12.3 на конфигурации с 16 ГБ RAM.
+- **Всплывающее уведомление GUI** «Wallpaper generated (vulkan)» и
+  интерактивное нажатие Generate в GUI не проверялись (как и в §12.4);
+  установленный GUI запущен, окно не topmost.
+- **Размер установщика** — 543 197 542 Б (≈518 МиБ), компиляция Inno Setup
+  ≈5 мин (299,1 с) из-за `cublasLt64_12.dll` 668,7 МБ в `engines\cuda`; это
+  ожидаемое следствие поставки CUDA runtime.
+- Как и ранее NOT TESTED: живой logoff/RDP-переподключение/второй
+  пользователь, убийство idle-worker тикером, физическая блокировка экрана,
+  несколько мониторов разного разрешения, батарея/NIC, перезагрузка, новый
+  профиль, DPI/доступность.
+
+### 13.7. Файлы доказательств (§13)
+
+- Сборка/тесты: `build\feat5_build.log`, `build\feat5_build_result.txt`,
+  `build\feat5_smoke.log`, `build\feat5_stop_service.ps1`,
+  `build\feat5_tests_service.log`, `build\feat5_tests_gui.log`.
+- CUDA Toolkit/пробы: `build\feat5_cuda_install.ps1`,
+  `build\feat5_cuda_install_result.txt`, `build\feat5_fix_path.ps1`,
+  `build\feat5_cuda_path_result.txt`, `build\cuda_probe_sys129.exe`,
+  `build\cuda_probe_v129.exe`.
+- Сборка движка: `build\feat5_build_cuda_engine.ps1`,
+  `build\feat5_cuda_engine.log`, `build\feat5_cuda_engine_result.txt`,
+  `build\feat5_cuda_engine.jobs2.log`, `build\feat5_cuda_engine.jobs4.log`,
+  `build\feat5_cuda_one_attention.log`,
+  `build\feat5_cuda_one_attention_sm89.log`, `build\cuda_reconf_test.bat`,
+  `build\cuda_reconf_test.log`, `build\cuda_reconf_dryrun.log`,
+  `build\feat5_cuda_engine_deps.txt`, `build\feat5_sd_cli_cuda_stdout.txt`,
+  `build\feat5_sd_cli_cuda_stderr.txt`,
+  `build\feat5_worker_probe_cuda_stdout.txt`,
+  `build\feat5_worker_probe_cuda_stderr.txt`.
+- Установка/проверка: `build\feat5_install.ps1`,
+  `build\feat5_install_result.txt`, `build\feat5_install_setup.log`,
+  `build\feat5_installed_verify.ps1`, `build\feat5_installed_verify.txt`,
+  `build\feat5_verify_run.txt`.
+- Изображения: `build\feat5_vulkan_720p.png` (1280×704),
+  `build\feat5_cuda_selected_720p.png` (1280×704),
+  `build\feat5_auto_720p.png` (1280×704), `build\feat5_gui_notopmost.png`
+  (1136×703, exstyle `0x40110`).
+- Журнал службы: `C:\ProgramData\WallpaperAI\logs\service.log`.

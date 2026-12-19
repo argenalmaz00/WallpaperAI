@@ -28,6 +28,19 @@
     Parallel compile jobs passed to ninja. Keep at 1-2 on low-memory machines
     (the full CUDA build may need more RAM per translation unit).
 
+.ENVIRONMENT
+    WAI_CUDA_ARCHITECTURES  CUDA GPU architectures for the cuda engine (default
+                            "89-real;89-virtual" = RTX 40xx Ada + PTX). Examples:
+                            "86-real;89-real" (RTX 30xx + 40xx),
+                            "75-real;80-real;86-real;89-real".
+    WAI_CUDA_CUTLASS        Set to 0/OFF to pass -DSD_CUDA_CUTLASS_PATH= (the
+                            upstream switch that disables the CUTLASS/CuTe
+                            kernels: cute_attention.cu, i8_*.cu, bf16_gemm.cu).
+                            Needed on machines where nvcc/cicc runs out of
+                            memory compiling cute_attention.cu (e.g. 8 GB RAM
+                            with CUDA 12.9); the engine then uses the ggml
+                            CUDA kernels and ggml FlashAttention instead.
+
 .PARAMETER Force
     Rebuild even if build\<backend>\bin\stable-diffusion.dll already exists.
 
@@ -159,7 +172,27 @@ foreach ($b in $Backends) {
             if (-not $env:CUDA_PATH -and -not (Get-Command nvcc -ErrorAction SilentlyContinue)) {
                 Write-Warning "CUDA Toolkit not detected (CUDA_PATH / nvcc missing). CMake will fail; install CUDA Toolkit first."
             }
-            $cfgArgs += @('-DSD_CUDA=ON', '-DSD_VULKAN=OFF', '-DGGML_CUDA_FA=ON')
+            # ggml's own default is `native` (needs a CUDA device at configure
+            # time) or a ~10-architecture list (including Blackwell) that takes
+            # hours to compile. Build for Ada (RTX 40xx: 89-real) plus PTX
+            # (89-virtual, forward compatible) unless overridden, e.g.
+            # WAI_CUDA_ARCHITECTURES="86-real;89-real".
+            $cudaArch = if ($env:WAI_CUDA_ARCHITECTURES) { $env:WAI_CUDA_ARCHITECTURES } else { '89-real;89-virtual' }
+            $cfgArgs += @('-DSD_CUDA=ON', '-DSD_VULKAN=OFF', '-DGGML_CUDA_FA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$cudaArch")
+            # CMake defaults CUDA to the static runtime (cudart_static.lib). The
+            # shared library also links the CUDA driver API and cublas, which
+            # bring in cudart.lib; mixing both produces LNK2005 duplicate
+            # symbols. Use the dynamic runtime (cudart64_12.dll), which is
+            # copied next to the engine below and shipped with it.
+            $cfgArgs += '-DCMAKE_CUDA_RUNTIME_LIBRARY=Shared'
+            # Upstream's CUTLASS/CuTe sources (cute_attention.cu etc.) are huge
+            # template units that can exhaust nvcc's front end (catastrophic
+            # error: out of memory) on an 8 GB build machine. The upstream
+            # option accepts an empty path to disable them; ggml CUDA kernels
+            # and ggml FlashAttention remain.
+            if ($env:WAI_CUDA_CUTLASS -match '^(0|off|false|no)$') {
+                $cfgArgs += '-DSD_CUDA_CUTLASS_PATH='
+            }
         }
         'vulkan' {
             if (-not $env:VULKAN_SDK) {
@@ -168,7 +201,7 @@ foreach ($b in $Backends) {
             $cfgArgs += @('-DSD_VULKAN=ON', '-DSD_CUDA=OFF')
         }
     }
-    $quoted = ($cfgArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $quoted = ($cfgArgs | ForEach-Object { if ($_ -match '[\s;]') { '"' + $_ + '"' } else { $_ } }) -join ' '
     $configureBat = Join-Path $buildDir '_configure.bat'
     $buildBat = Join-Path $buildDir '_build.bat'
     @(

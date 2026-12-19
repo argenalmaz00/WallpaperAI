@@ -6,34 +6,61 @@ claims of failure or success.
 
 ## Inference backends
 
-- **CPU and Vulkan are the staged and verified engines.** Both are built from
-  the pinned `stable-diffusion.cpp` revision (`4aaf34b9…`) with MSVC, loaded
-  through the FFI worker and used for real generations (see
-  `docs/TEST_RESULTS.md`). The shipped engines are `engines\cpu` and
-  `engines\vulkan`; `auto` resolves to Vulkan when `engines\vulkan` is present
-  and selects its default GPU device (`Vulkan0`, NVIDIA GeForce RTX 4060 on the
-  test machine).
-- **CUDA generation was NOT TESTED on this machine; no CUDA engine is
-  shipped.** CUDA Toolkit 12.9.1 components (`nvcc` 12.9.86, headers,
-  `cudart`/`cublas` libs and DLLs) were assembled locally, but the machine is a
-  Hyper-V VM with GPU paravirtualization (GPU-PV): a compiled CUDA runtime probe
+- **CPU, Vulkan and CUDA are the staged engines; CPU and Vulkan are verified
+  with real generations.** All three are built from the pinned
+  `stable-diffusion.cpp` revision (`4aaf34b9…`) with MSVC and loaded through
+  the FFI worker (see `docs/TEST_RESULTS.md`). The shipped engines are
+  `engines\cpu`, `engines\vulkan` and `engines\cuda`; `auto` resolves to CUDA
+  when `engines\cuda` is installed *and* its device probe in the active user
+  session reports a CUDA device, otherwise to Vulkan (default GPU device
+  `Vulkan0`, NVIDIA GeForce RTX 4060 on the test machine), then CPU.
+- **The CUDA engine is built and shipped, but real CUDA kernel execution (Test
+  2) is NOT TESTED on this machine.** CUDA Toolkit 12.9.1 (`nvcc` 12.9.86,
+  headers, `cudart`, `cublas`, `cublasLt`, `thrust`) is installed system-wide
+  and `engines\cuda` was built from the pinned revision with
+  `scripts\build_engine.ps1 -Backends cuda` (`WAI_CUDA_ARCHITECTURES` default
+  `89-real;89-virtual` = RTX 40xx Ada SASS + PTX for newer cards). The engine
+  directory contains `stable-diffusion.dll` (with ggml/ggml-cuda linked in),
+  the runtime DLLs `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`,
+  `sd-cli.exe`, `sd-server.exe` and `vocab_data\`. The engine is built with
+  upstream's `-DSD_CUDA_CUTLASS_PATH=` switch (`WAI_CUDA_CUTLASS=0`, CUTLASS/CuTe
+  kernels disabled): on this 8 GB VM (2 GB pagefile) `cute_attention.cu` makes
+  `cicc` abort with `catastrophic error: out of memory` even when compiled
+  alone; the ggml CUDA kernels and ggml FlashAttention (`GGML_CUDA_FA=ON`)
+  remain, but the CuTe attention and CUTLASS INT8/bf16 GEMM kernels are not in
+  this build (rebuild without `WAI_CUDA_CUTLASS=0` on a machine with more RAM
+  to include them). The machine is a Hyper-V VM with GPU
+  paravirtualization (GPU-PV), where the CUDA driver (`nvcuda.dll` →
+  `nvcuda64.dll` 32.0.16.2147, "CUDA UMD 13.5" per `nvidia-smi`) fails to
+  initialize inside the virtual render driver: a compiled CUDA runtime probe
   returns `cuInit=2` (CUDA_ERROR_OUT_OF_MEMORY), `cudaGetDeviceCount=2` with
   count 0 and `cublasCreate=1`, both normal and elevated, even though
-  `nvidia-smi` and Vulkan see the RTX 4060. CUDA compute therefore cannot
-  initialize in this guest, so the CUDA engine was not built or shipped.
-  `scripts/build_engine.ps1 -Backends cuda`, device probing, `engines\cuda`
-  staging and installer/script copy rules exist for a machine with a working
-  CUDA driver, but that path was not verified here. Selecting CUDA (in the GUI,
-  schedules, `wai-cli --backend cuda` or the global setting) without an
-  installed CUDA engine no longer fails: the service falls back to the next
-  installed engine (Vulkan, then CPU), the worker performs a real generation on
-  that engine, the service log records `CUDA inference engine is not installed;
-  using the 'vulkan' engine instead`, and job history plus the GUI completion
-  toast report the backend that actually ran (`vulkan`), never `cuda`. If
-  `engines\cuda` is installed on a CUDA-capable machine it is used directly;
-  real CUDA kernel execution itself remains NOT TESTED here. Prebuilt upstream
-  CUDA binaries were evaluated earlier and found impractically slow in this VM
-  (~110 s per step); they are not shipped.
+  `nvidia-smi` and Vulkan see the RTX 4060 (driver 621.47, 8 GiB). The probe
+  of the staged engine shows the same: `sd-cli.exe --list-devices` lists no
+  CUDA device. So on this machine the CUDA engine cannot execute kernels; that
+  path is NOT TESTED, not claimed to work here, and no GPU-PV/display driver
+  files were modified to try to force it. Because of this the service checks
+  the installed CUDA engine before selecting it: in session 0 it runs a
+  short-lived `--probe-devices` worker in the active user session (as for the
+  Vulkan probe) and requires a device with `backend == "cuda"`; the result
+  (including a negative one) is cached for 30 s. When the CUDA engine is
+  installed but exposes no CUDA device, `auto` and an explicit `cuda` selection
+  (GUI, schedules, `wai-cli --backend cuda`, global settings) fall back to the
+  next installed engine (Vulkan, then CPU), the worker performs a real
+  generation on that engine, the service log records `CUDA inference engine is
+  installed but exposes no usable CUDA device in the active session; using
+  the 'vulkan' engine instead (the job history records the actual backend)`,
+  and job history plus the GUI completion toast report the backend that
+  actually ran (`vulkan`), never `cuda`. When `engines\cuda` is absent
+  entirely, the older `CUDA inference engine is not installed; using the
+  'vulkan' engine instead` warning is logged instead. On a machine with a
+  normal NVIDIA driver where the CUDA probe reports a `cuda` device, the same
+  engine is selected and used directly; that execution path is covered by unit
+  tests (`pick_backend_*`) but was not executed here. Explicitly requesting
+  `vulkan` or `cpu` is strict: a missing engine or GPU device fails the job
+  instead of falling back. Prebuilt upstream CUDA binaries were evaluated
+  earlier and found impractically slow in this VM (~110 s per step); the
+  shipped CUDA engine is our own build from the pinned source.
 - **Vulkan requires a Vulkan-capable GPU driver.** The engine links the system
   Vulkan loader (`vulkan-1.dll`, part of current NVIDIA/AMD/Intel graphics
   drivers); on this machine `vulkaninfo` reports Vulkan 1.4.357 and the RTX
@@ -223,10 +250,13 @@ claims of failure or success.
 - **Per-schedule backend/model/LoRA/conditions** are stored in each
   `Schedule.params` with defaults for older schedules (no override → global
   settings). A per-schedule `backend` of `auto` prefers CUDA → Vulkan → CPU
-  among installed engines; an explicit `cuda` falls back to installed
-  Vulkan/CPU when no CUDA engine is present (history records the actual
-  backend), while an explicitly selected `vulkan` or `cpu` engine that is not
-  installed fails the job with the existing "engine not installed" error. Pre-run
+  among installed engines, skipping CUDA when its device probe exposes no CUDA
+  device; an explicit `cuda` falls back to installed Vulkan/CPU when no CUDA
+  engine is present or when the installed CUDA engine exposes no usable CUDA
+  device (history records the actual backend), while an explicitly selected
+  `vulkan` or `cpu` engine that is not installed (or has no visible GPU
+  device) fails the job with the existing "engine not installed" / device
+  error. Pre-run
   conditions are checked by the service loop every 10 s before a due schedule
   is enqueued: CPU %, free RAM, idle minutes and lock state come from the
   service's own metrics / presence snapshot; if a condition is not met the run
@@ -391,10 +421,14 @@ claims of failure or success.
 - The first-run setup wizard on a completely fresh user profile was not tested
   end-to-end in the final installed build (the test user's data directory
   already contained an imported model and `first_run_done=true`).
-- The installer ships `engines\cpu` and `engines\vulkan`; `engines\cuda` is
-  included automatically only if that engine has been built and staged in
-  `dist\WallpaperAI` before compiling the installer (it was not built here,
-  see the CUDA note above).
+- The installer ships `engines\cpu`, `engines\vulkan` and `engines\cuda`
+  (`stable-diffusion.dll`, CUDA runtime DLLs `cudart64_12.dll`,
+  `cublas64_12.dll`, `cublasLt64_12.dll`, `sd-cli.exe`, `sd-server.exe`,
+  `vocab_data\`).
+  Because of the CUDA runtime DLLs the installer grows substantially compared
+  with the CPU+Vulkan-only build. `engines\cuda` is still optional in
+  `installer\WallpaperAI.iss` (`skipifsourcedoesntexist`), so a build without a
+  staged CUDA engine installs only the engines present in `dist\WallpaperAI`.
 - A `LICENSE.txt` for the application itself is not provided; third-party
   licenses (stable-diffusion.cpp, ggml, Rust crates, Slint, Inno Setup) apply to
   their respective components.

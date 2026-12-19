@@ -73,7 +73,9 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
   `ScheduleParams` adds `backend: Option<String>` (`None` = global setting,
   `"auto"` = installed-engine preference, or `cpu`/`vulkan`/`cuda`; an explicit
   `cuda` falls back to the next installed engine — Vulkan, then CPU — when no
-  CUDA engine is installed, and history records the engine that actually ran),
+  CUDA engine is installed or when the installed CUDA engine exposes no usable
+  CUDA device in the active session, and history records the engine that
+  actually ran),
   `model_id: Option<String>`, `loras: Option<Vec<LoraRef>>` (`None` = global
   `settings.default_loras`, `Some([])` = no LoRA), `require_idle`,
   `min_idle_minutes`, `require_locked`, `max_cpu_percent`,
@@ -197,8 +199,10 @@ For a `Generate` request the worker:
   any of these options reloads the cached engine;
 - keeps the loaded engine cached when `(engine_dir, model_path, threads, quiet,
   device, vae_path, vram_limit_mb)` are unchanged. `Done.backend` is the engine
-  actually used (`vulkan` when a `cuda` request fell back), not the requested
-  label.
+  actually used (`vulkan` when a `cuda` request fell back because the CUDA
+  engine is absent or its device probe exposed no CUDA device), not the
+  requested label. `--probe-devices --engine-dir engines\cuda` is also the
+  probe the service uses to decide whether the installed CUDA engine is usable.
 
 ## 3. GUI activation events (GUI <-> GUI / agent)
 

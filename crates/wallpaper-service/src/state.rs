@@ -19,6 +19,10 @@ pub struct AppState {
     pub sys: Mutex<sysinfo::SystemSampler>,
     pub app_metrics: Mutex<crate::appmetrics::AppMetricsSampler>,
     pub probe_cache: crate::winsession::ProbeCache,
+    /// Short-lived cache of whether the installed CUDA engine exposes a usable
+    /// CUDA device in the active user session (including negative results, so
+    /// a failing probe is not re-run on every status/metrics call).
+    pub cuda_probe_cache: Mutex<std::collections::HashMap<String, (Instant, bool)>>,
 }
 
 #[derive(Default)]
@@ -138,6 +142,7 @@ impl AppState {
             sys: Mutex::new(sysinfo::SystemSampler::new()),
             app_metrics: Mutex::new(app_metrics),
             probe_cache: Mutex::new(std::collections::HashMap::new()),
+            cuda_probe_cache: Mutex::new(std::collections::HashMap::new()),
         });
         // Register model files that are present on disk but not in the DB yet.
         state.scan_models_dir(&user_data.join("models"));
@@ -657,24 +662,68 @@ impl AppState {
             _ => settings.backend.trim().to_ascii_lowercase(),
         };
         let keys = backend_candidates(&want);
-        for k in &keys {
-            let dir = self.app_home.join("engines").join(k);
-            if dir.join("stable-diffusion.dll").is_file() {
-                if want == "cuda" && *k != "cuda" {
-                    // CUDA is not virtualised in this environment (Hyper-V
-                    // GPU-PV exposes the GPU only through Vulkan), so the CUDA
-                    // engine is not shipped. Selecting CUDA still generates an
-                    // image by using the next installed engine; the worker
-                    // reports the actual backend in the completed job/history.
-                    tracing::warn!(
-                        "CUDA inference engine is not installed; using the '{k}' engine instead (the job history records the actual backend)"
-                    );
-                }
-                return (k.to_string(), dir);
+        let installed = |k: &str| {
+            self.app_home
+                .join("engines")
+                .join(k)
+                .join("stable-diffusion.dll")
+                .is_file()
+        };
+        let cuda_usable = |k: &str| self.cuda_engine_usable(k);
+        let Some(k) = pick_backend(&keys, &installed, &cuda_usable) else {
+            let fallback = keys.first().copied().unwrap_or("cpu");
+            return (fallback.to_string(), self.app_home.join("engines").join(fallback));
+        };
+        if k != "cuda" && keys.contains(&"cuda") {
+            // Selecting CUDA (or auto preferring it) still generates an image
+            // by using the next installed engine; the worker reports the
+            // actual backend in the completed job/history, never a faked
+            // "cuda" label.
+            if installed("cuda") {
+                tracing::warn!(
+                    "CUDA inference engine is installed but exposes no usable CUDA device in the active session; using the '{k}' engine instead (the job history records the actual backend)"
+                );
+            } else if want == "cuda" {
+                tracing::warn!(
+                    "CUDA inference engine is not installed; using the '{k}' engine instead (the job history records the actual backend)"
+                );
             }
         }
-        let fallback = keys.first().copied().unwrap_or("cpu");
-        (fallback.to_string(), self.app_home.join("engines").join(fallback))
+        let dir = self.app_home.join("engines").join(k);
+        (k.to_string(), dir)
+    }
+
+    /// Whether an installed CUDA engine can actually run here.
+    ///
+    /// An installed CUDA engine that exposes no CUDA device in the active user
+    /// session (for example on a Hyper-V GPU-PV guest where `cuInit` fails) is
+    /// skipped like a missing engine, so `auto` and explicit `cuda` requests
+    /// fall back to the installed Vulkan (then CPU) engine instead of failing.
+    /// Without an interactive user session there is nothing representative to
+    /// probe (and no GPU job could run anyway), so the engine is assumed
+    /// usable and the runner's pre-flight reports the missing GPU device.
+    fn cuda_engine_usable(&self, k: &str) -> bool {
+        if crate::winsession::current_session_id() == 0
+            && crate::winsession::user_sessions_for_service(None).is_empty()
+        {
+            return true;
+        }
+        let dir = self.app_home.join("engines").join(k);
+        let key = dir.to_string_lossy().to_string();
+        if let Some((t, usable)) = self.cuda_probe_cache.lock().unwrap().get(&key) {
+            if t.elapsed() < std::time::Duration::from_secs(30) {
+                return *usable;
+            }
+        }
+        let usable = match self.probe_engine(&dir, k) {
+            Ok(devs) => devs.iter().any(|d| d.backend.eq_ignore_ascii_case("cuda")),
+            Err(_) => false,
+        };
+        self.cuda_probe_cache
+            .lock()
+            .unwrap()
+            .insert(key, (Instant::now(), usable));
+        usable
     }
 
     pub fn resolve_device(
@@ -1049,11 +1098,11 @@ impl WithSettingsHint for ServiceStatus {
 /// Engine preference order for a requested backend.
 ///
 /// `auto` (and any unknown value) prefers the GPU builds; an explicit `cuda`
-/// request falls back to Vulkan and then CPU when no CUDA engine is installed
-/// (Hyper-V GPU-PV exposes the GPU only through Vulkan, so the shipped layout
-/// contains CPU and Vulkan engines). `vulkan` and `cpu` stay strict: a missing
-/// explicitly selected engine is reported to the caller instead of silently
-/// running somewhere else.
+/// request falls back to Vulkan and then CPU when no usable CUDA engine is
+/// installed (missing, or present but unable to expose a CUDA device as in a
+/// Hyper-V GPU-PV guest). `vulkan` and `cpu` stay strict: a missing explicitly
+/// selected engine is reported to the caller instead of silently running
+/// somewhere else.
 fn backend_candidates(want: &str) -> Vec<&'static str> {
     match want {
         "cpu" => vec!["cpu"],
@@ -1063,9 +1112,25 @@ fn backend_candidates(want: &str) -> Vec<&'static str> {
     }
 }
 
+/// First candidate whose engine is installed and usable. A `cuda` candidate is
+/// only accepted when `cuda_usable("cuda")` is true, so an installed CUDA
+/// engine without a visible CUDA device is skipped like a missing one.
+fn pick_backend(
+    keys: &[&'static str],
+    installed: &dyn Fn(&str) -> bool,
+    cuda_usable: &dyn Fn(&str) -> bool,
+) -> Option<&'static str> {
+    keys.iter().copied().find(|k| {
+        if !installed(k) {
+            return false;
+        }
+        *k != "cuda" || cuda_usable(k)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::backend_candidates;
+    use super::{backend_candidates, pick_backend};
 
     #[test]
     fn backend_candidates_fall_back_from_cuda_only() {
@@ -1073,5 +1138,44 @@ mod tests {
         assert_eq!(backend_candidates("auto"), vec!["cuda", "vulkan", "cpu"]);
         assert_eq!(backend_candidates("vulkan"), vec!["vulkan"]);
         assert_eq!(backend_candidates("cpu"), vec!["cpu"]);
+    }
+
+    #[test]
+    fn pick_backend_skips_cuda_without_a_visible_cuda_device() {
+        let all = ["cuda", "vulkan", "cpu"];
+        let installed = |k: &str| all.contains(&k);
+        // Installed but unusable CUDA (e.g. GPU-PV guest where cuInit fails):
+        // auto and explicit cuda both fall back to Vulkan.
+        for want in ["cuda", "auto"] {
+            assert_eq!(
+                pick_backend(&backend_candidates(want), &installed, &|_| false),
+                Some("vulkan")
+            );
+        }
+        // Usable CUDA is picked for auto and explicit cuda.
+        for want in ["cuda", "auto"] {
+            assert_eq!(
+                pick_backend(&backend_candidates(want), &installed, &|_| true),
+                Some("cuda")
+            );
+        }
+        // CUDA installed, Vulkan missing, CUDA unusable -> CPU.
+        let cuda_and_cpu = |k: &str| k == "cuda" || k == "cpu";
+        assert_eq!(
+            pick_backend(&backend_candidates("cuda"), &cuda_and_cpu, &|_| false),
+            Some("cpu")
+        );
+        // Nothing usable -> None (caller reports the missing engine).
+        assert_eq!(pick_backend(&backend_candidates("cuda"), &|_| false, &|_| false), None);
+        // Explicit vulkan/cpu stay strict: never fall back to another backend.
+        assert_eq!(pick_backend(&backend_candidates("vulkan"), &|_| false, &|_| true), None);
+        assert_eq!(
+            pick_backend(&backend_candidates("vulkan"), &|k| k == "cpu", &|_| true),
+            None
+        );
+        assert_eq!(
+            pick_backend(&backend_candidates("cpu"), &installed, &|_| true),
+            Some("cpu")
+        );
     }
 }

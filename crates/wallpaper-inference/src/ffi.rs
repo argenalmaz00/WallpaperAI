@@ -57,6 +57,42 @@ pub struct SdLora {
 pub type ProgressCb = unsafe extern "C" fn(*const SdProgress, *mut c_void);
 pub type LogCb = unsafe extern "C" fn(i32, *const c_char, *mut c_void);
 
+/// Load an engine DLL and resolve its dependencies from the engine directory
+/// first. The CUDA engine ships `cudart64_12.dll`, `cublas64_12.dll` and
+/// `cublasLt64_12.dll` next to `stable-diffusion.dll`; a plain `LoadLibrary`
+/// (what `libloading::Library::new` does) only searches the application
+/// directory, System32 and PATH for imports, so the installed application
+/// would fail to load the CUDA engine unless the Toolkit happens to be on
+/// PATH. `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` adds the DLL's own directory to
+/// the dependency search path.
+#[cfg(windows)]
+fn load_engine_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{
+        Library as OsLibrary, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+    };
+    // `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` requires an absolute DLL path; with a
+    // relative path LoadLibraryExW fails without a useful error code.
+    let full = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    };
+    // SAFETY: loading a DLL provided by the installation directory.
+    let os_lib = unsafe {
+        OsLibrary::load_with_flags(
+            &full,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )?
+    };
+    Ok(os_lib.into())
+}
+
+#[cfg(not(windows))]
+fn load_engine_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: loading a DLL provided by the installation directory.
+    unsafe { libloading::Library::new(path) }
+}
+
 macro_rules! api {
     ($( $name:ident : $ty:ty ),* $(,)?) => {
         /// Resolved entry points of `stable-diffusion.dll`.
@@ -67,8 +103,7 @@ macro_rules! api {
 
         impl SdApi {
             pub fn load(path: &Path) -> Result<Self, String> {
-                // SAFETY: loading a DLL provided by the installation directory.
-                let lib = unsafe { libloading::Library::new(path) }
+                let lib = load_engine_library(path)
                     .map_err(|e| format!("Failed to load {}: {e}", path.display()))?;
                 unsafe {
                     $(

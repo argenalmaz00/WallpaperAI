@@ -144,16 +144,30 @@ inference, or cloud API is part of the product.
 - Diagnostics: `--version`, `--probe <model> --engine-dir <dir>`,
   `--probe-devices --engine-dir <dir> [--backend <key>]`.
 - Engine directory selection: `engines/<backend-key>`; `auto` prefers an
-  installed GPU engine (`cuda`, then `vulkan`) over `cpu`. An explicit `cuda`
-  request also falls back to the next installed engine (`vulkan`, then `cpu`)
-  when no CUDA engine is installed: the service logs a warning, the worker runs
-  the fallback engine, and job history plus the GUI completion toast show the
-  backend that actually ran (`vulkan`), never the requested label. `vulkan` and
-  `cpu` stay strict (missing engine → clear "engine not installed" error). On
-  GPU backends `Engine::load` enumerates the devices of the loaded engine DLL
-  and refuses to create a context when no device of the requested backend (e.g.
-  `Vulkan0` for `vulkan`) is exposed in the worker's session, so a GPU-labelled
-  job cannot silently fall back to CPU inference.
+  installed GPU engine (`cuda`, then `vulkan`) over `cpu`, but only uses CUDA
+  when the installed CUDA engine's `--probe-devices` reports a device with
+  `backend == "cuda"` in the active user session (the service runs the probe
+  cross-session from session 0 and caches the result, including negative
+  results, for 30 s in `AppState.cuda_probe_cache`). An explicit `cuda` request
+  also falls back to the next installed engine (`vulkan`, then `cpu`) when
+  `engines\cuda` is absent or exposes no usable CUDA device: the service logs a
+  warning (`CUDA inference engine is not installed…` or `CUDA inference engine
+  is installed but exposes no usable CUDA device in the active session; using
+  the '<k>' engine instead (the job history records the actual backend)`), the
+  worker runs the fallback engine, and job history plus the GUI completion
+  toast show the backend that actually ran (`vulkan`), never the requested
+  label. `vulkan` and `cpu` stay strict (missing engine → clear "engine not
+  installed" error). On GPU backends `Engine::load` enumerates the devices of
+  the loaded engine DLL and refuses to create a context when no device of the
+  requested backend (e.g. `Vulkan0` for `vulkan`) is exposed in the worker's
+  session, so a GPU-labelled job cannot silently fall back to CPU inference.
+  The engine DLL itself is loaded with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`
+  (`crates/wallpaper-inference/src/ffi.rs`), so dependencies sitting next to
+  it — `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll` in
+  `engines\cuda` — are resolved from the engine directory without the CUDA
+  Toolkit being on `PATH`. A relative engine path is converted to an absolute
+  path before loading (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` requires one).
 - The worker keeps the loaded engine context when consecutive jobs use the same
   engine directory, model path, thread count, quiet flag, device, VAE path and
   quiet VRAM cap; this avoids paying the model load cost twice for
@@ -280,9 +294,11 @@ inference, or cloud API is part of the product.
   run. `PauseScheduling` stops automatic enqueueing while manual generation and
   manual run-now still work.
 - Per-schedule overrides: `params.backend` (`None` = global setting,
-  `"auto"` = CUDA → Vulkan → CPU among installed engines, or an explicit
-  `cpu`/`vulkan`/`cuda`; explicit `cuda` falls back to installed Vulkan/CPU
-  when no CUDA engine is present and history records the actual backend),
+  `"auto"` = CUDA → Vulkan → CPU among installed engines, skipping CUDA when
+  its probe exposes no CUDA device, or an explicit `cpu`/`vulkan`/`cuda`;
+  explicit `cuda` falls back to installed Vulkan/CPU when no CUDA engine is
+  present or the installed CUDA engine exposes no usable CUDA device, and
+  history records the actual backend),
   `params.model_id` (falls back to the global default
   model), `params.loras` (`None` = `settings.default_loras`, `Some(list)` = the
   schedule's own adapters/weights). Desktop fit and upscaling follow the global

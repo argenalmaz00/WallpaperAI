@@ -151,7 +151,7 @@ and reconnects automatically when the service returns (no GUI restart needed).
 | # | Scenario | How to run | Where recorded |
 | --- | --- | --- | --- |
 | 1 | CPU generation | `tests\smoke.ps1`, `wai-cli generate`, GUI Generate | `docs\TEST_RESULTS.md` §1 |
-| 2 | CUDA generation | Needs a working CUDA driver/toolkit (`scripts\build_engine.ps1 -Backends cuda`); on this Hyper-V GPU-PV VM `cuInit=2` (0 devices), so real CUDA kernels are NOT TESTED here. Selecting CUDA without a CUDA engine falls back to Vulkan/CPU and records the actual backend (`build\feat4_installed_verify.ps1`) | `docs\TEST_RESULTS.md` §3 Тест 2 / §9.1 / §12 |
+| 2 | CUDA generation | Build/stage `engines\cuda` with CUDA Toolkit 12.9.1 (`scripts\build_engine.ps1 -Backends cuda`, `WAI_CUDA_ARCHITECTURES` default `89-real;89-virtual`). On a machine with a working CUDA driver, select `--backend cuda` or Auto. On this Hyper-V GPU-PV VM CUDA still fails to initialize (`cuInit=2`, 0 devices), so real CUDA kernels are **NOT TESTED** here; the installed CUDA engine is probed and, when it exposes no CUDA device, CUDA/Auto jobs fall back to Vulkan and record the actual backend (`build\feat5_installed_verify.ps1`) | `docs\TEST_RESULTS.md` §13 (and §3 Тест 2 / §12) |
 | 3 | Vulkan generation | Build/stage `engines\vulkan` with `VULKAN_SDK` set (`docs\BUILD.md`), then `tests\smoke.ps1`/`build\gpu_vulkan_service_test.ps1`: `wai-cli devices` shows `Vulkan0`, `wai-cli generate ...` (backend Auto or `--backend vulkan --device vulkan0`); 1920×1080 through the installed service: `build\feat4_installed_verify.ps1` | `docs\TEST_RESULTS.md` §3 Тест 3 / §9 / §12 |
 | 4 | GUI crash mid-generation | start job, kill `WallpaperAI.exe`, let job finish, relaunch GUI | `docs\TEST_RESULTS.md` §4 |
 | 5 | Worker crash | kill `WallpaperAIInferenceWorker.exe`, check service, Restart worker | `docs\TEST_RESULTS.md` §5 |
@@ -210,6 +210,54 @@ a GPU job with a clear error instead of silently using the CPU (verify with a
 SYSTEM scheduled task running
 `WallpaperAIInferenceWorker.exe --probe <model> --engine-dir <install>\engines\vulkan`,
 which should exit 1 with `No vulkan device is available in this process session`).
+
+## 6b. CUDA engine (build, probe, runtime fallback)
+
+Prerequisites: NVIDIA CUDA Toolkit 12.9.1 installed (on the test machine
+`C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9`, `nvcc` 12.9.86,
+`CUDA_PATH`/`CUDA_PATH_V12_9` set, `%CUDA_PATH%\bin` on `PATH`) and MSVC Build
+Tools. `WAI_CUDA_ARCHITECTURES` overrides the GPU architecture list (default
+`89-real;89-virtual` = RTX 40xx Ada SASS + PTX).
+
+```powershell
+$env:CUDA_PATH = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9'
+$env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
+# clean build: 209 .cu TUs, ~625 ninja targets; ~tens of minutes
+# (set WAI_CUDA_CUTLASS=0 to drop the CuTe/CUTLASS TUs: 167 .cu TUs; needed
+# on the 8 GB test VM where cute_attention.cu makes cicc run out of memory)
+$env:WAI_CUDA_CUTLASS = '0'
+.\scripts\build_engine.ps1 -Backends cuda -Jobs 2      # or -Jobs 1 on low-RAM machines
+# staged: engines\cuda\{stable-diffusion.dll, cudart64_12.dll, cublas64_12.dll,
+#          cublasLt64_12.dll, sd-cli.exe, sd-server.exe, vocab_data\*.bin}
+```
+
+Check the engine manually (in an interactive user session on this GPU-PV VM;
+the CUDA driver only initializes in an interactive session):
+
+```powershell
+.\engines\cuda\sd-cli.exe --list-devices
+.\target\release\WallpaperAIInferenceWorker.exe --probe-devices .\engines\cuda
+# expected on this VM: no CUDA device is listed (cuInit=2 / 0 devices); a real
+# NVIDIA machine with working CUDA lists CUDA0 NVIDIA GeForce RTX 4060 ...
+```
+
+Runtime fallback through the service (`scripts\build.ps1 -Backends
+cpu,cuda,vulkan -SkipEngine`, elevated reinstall `build\feat5_install.ps1`,
+then `build\feat5_installed_verify.ps1`):
+
+- with `engines\cuda` installed but no usable CUDA device in the active
+  session, `auto` and `--backend cuda` jobs complete on Vulkan;
+  `params.backend` keeps the requested value, history `backend` and the GUI
+  toast show the actual engine (`vulkan`), and the service log contains
+  `CUDA inference engine is installed but exposes no usable CUDA device in the
+  active session; using the 'vulkan' engine instead`;
+- `wai-cli devices` lists the Vulkan device (`vulkan0`) and must not list a fake
+  `cuda0` device;
+- the CUDA usability probe result (including negative) is cached for 30 s in
+  `AppState.cuda_probe_cache`; unit tests cover
+  `pick_backend_skips_cuda_without_a_visible_cuda_device` and related cases;
+- on a machine where the CUDA engine probe reports a `cuda` device, the same
+  engine is used directly (not executed on the test VM).
 
 ## 7. LoRA, desktop fit, schedule backend/LoRA overrides and pre-run conditions
 
@@ -327,13 +375,31 @@ ticker is covered by `worker_restart_follows_interactive_session_liveness`),
 idle-worker kill detection, real CUDA kernels, physical lock/unlock, DPI scaling
 and multi-monitor layouts.
 
-## 9. Installed-service regression checks for 1920×1080 Vulkan, CUDA fallback and non-topmost window (§12)
+## 9. Installed-service regression checks for 1920×1080 Vulkan, CUDA fallback and non-topmost window (§12–§13)
 
 Prerequisites: release `dist` built with `scripts\build.ps1 -SkipEngine
--Backends @('cpu','vulkan')`, then elevated `build\feat4_install.ps1` (via
-`build\elev_run.ps1`) to reinstall `dist\WallpaperAI-Setup.exe` the same way as
-`feat3_install.ps1` and compare installed hashes with `dist`
-(`build\feat4_install_result.txt`, `build\feat4_install_setup.log`).
+-Backends @('cpu','vulkan')` for the §12 baseline, or
+`-Backends @('cpu','cuda','vulkan')` for the §13 build that ships
+`engines\cuda`; then elevated `build\feat4_install.ps1` / `build\feat5_install.ps1`
+(via `build\elev_run.ps1`) to reinstall `dist\WallpaperAI-Setup.exe` the same
+way as `feat3_install.ps1` and compare installed hashes with `dist`
+(`build\feat4_install_result.txt` / `build\feat5_install_result.txt` and
+`build\feat4_install_setup.log` / `build\feat5_install_setup.log`).
+
+For the §13 build, `build\feat5_installed_verify.ps1` repeats this verification
+and additionally checks the installed `engines\cuda` files against `dist`, that
+`wai-cli devices` lists only the Vulkan device (no fake `cuda0`), that a
+1920×1080 job on the 7.8 GB test VM is refused by the conservative RAM
+pre-flight before the engine starts, that a real Vulkan 1280×720 job completes
+with GPU load, that both an explicit `--backend cuda` 1280×720/8-step job and an
+`auto` job complete with history `backend = "vulkan"` and real GPU load while
+the log records
+`CUDA inference engine is installed but exposes no usable CUDA device in the
+active session; using the 'vulkan' engine instead (the job history records the
+actual backend)`, and that the GUI is still non-topmost
+(`build\feat5_installed_verify.txt`, PNGs `build\feat5_*.png`; 38 checks). The
+1920×1080 Vulkan generation through the installed service was verified in §12 on
+the 16 GB configuration and was not repeated on this 7.8 GB run.
 
 1. `build\feat4_installed_verify.ps1` (non-elevated, user session 1; uses
    `wai-cli`, `nvidia-smi`, Win32 `GetWindowLongPtr`) must report 0 failed
@@ -361,5 +427,6 @@ Prerequisites: release `dist` built with `scripts\build.ps1 -SkipEngine
    `state::tests::backend_candidates_fall_back_from_cuda_only` and
    `engine::tests::vae_tiling_enabled_for_quiet_and_large_gpu_outputs`.
 
-Not covered: real CUDA kernel execution (no CUDA-capable driver initializes on
-this Hyper-V GPU-PV VM); see `docs\LIMITATIONS.md`.
+Not covered: real CUDA kernel execution (the CUDA engine is built and shipped,
+but the driver in this Hyper-V GPU-PV VM still fails `cuInit` with error 2);
+see `docs\LIMITATIONS.md` and `docs\TEST_RESULTS.md` §13.
