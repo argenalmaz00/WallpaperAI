@@ -1,0 +1,551 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub fn now_rfc3339() -> String {
+    chrono::Local::now().to_rfc3339()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Auto,
+    Cpu,
+    Cuda,
+    Vulkan,
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        Backend::Auto
+    }
+}
+
+impl Backend {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Backend::Auto => "auto",
+            Backend::Cpu => "cpu",
+            Backend::Cuda => "cuda",
+            Backend::Vulkan => "vulkan",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "cpu" => Backend::Cpu,
+            "cuda" => Backend::Cuda,
+            "vulkan" => Backend::Vulkan,
+            _ => Backend::Auto,
+        }
+    }
+
+    /// Name of the engine sub-directory (`engines/<key>/`) providing this backend.
+    pub fn engine_key(&self) -> &'static str {
+        match self {
+            Backend::Auto => "auto",
+            Backend::Cpu => "cpu",
+            Backend::Cuda => "cuda",
+            Backend::Vulkan => "vulkan",
+        }
+    }
+}
+
+/// A compute device dynamically enumerated by an inference engine build.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DeviceInfo {
+    /// Normalized id used in settings, e.g. `cpu`, `cuda0`, `vulkan0`.
+    pub id: String,
+    /// Raw name returned by the engine, e.g. `CUDA0`.
+    pub name: String,
+    pub description: String,
+    /// `cpu`, `cuda`, `vulkan` ...
+    pub backend: String,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    /// True when the loaded engine build exposing this device is present on disk.
+    pub available: bool,
+    /// Human readable explanation when the device cannot be used.
+    pub unavailable_reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct GenerationParams {
+    pub prompt: String,
+    #[serde(default)]
+    pub negative_prompt: String,
+    /// Empty = use the default model from settings.
+    #[serde(default)]
+    pub model_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    /// -1 = random seed chosen by the engine.
+    pub seed: i64,
+    #[serde(default = "default_auto")]
+    pub sampler: String,
+    #[serde(default = "default_auto")]
+    pub scheduler: String,
+    /// Optional per-job override of the backend (`cpu`, `cuda`, `vulkan`).
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// Optional per-job override of the device id (`cuda0`, `vulkan0`, `cpu`).
+    #[serde(default)]
+    pub device: Option<String>,
+    /// Run with quiet-mode restrictions (reduced threads, low priority).
+    #[serde(default)]
+    pub quiet: bool,
+    /// Apply the resulting image as desktop wallpaper.
+    #[serde(default)]
+    pub auto_apply: bool,
+    /// `manual`, `schedule:<id>`, `retry` ...
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub schedule_id: Option<String>,
+}
+
+fn default_auto() -> String {
+    "auto".to_string()
+}
+
+impl GenerationParams {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.prompt.trim().is_empty() {
+            return Err("Prompt must not be empty".into());
+        }
+        if self.prompt.len() > 8000 || self.negative_prompt.len() > 8000 {
+            return Err("Prompt is too long (max 8000 characters)".into());
+        }
+        if self.width < 64 || self.height < 64 {
+            return Err("Image size must be at least 64x64".into());
+        }
+        if self.width > 8192 || self.height > 8192 {
+            return Err("Image size is too large (max 8192x8192)".into());
+        }
+        if self.width % 8 != 0 || self.height % 8 != 0 {
+            return Err("Width and height must be multiples of 8".into());
+        }
+        if self.steps == 0 || self.steps > 150 {
+            return Err("Steps must be between 1 and 150".into());
+        }
+        if !self.cfg_scale.is_finite() || self.cfg_scale < 0.0 || self.cfg_scale > 30.0 {
+            return Err("CFG scale must be between 0 and 30".into());
+        }
+        if self.width.saturating_mul(self.height) > 4096 * 4096 {
+            return Err("Resolution is too large: memory requirements would be excessive".into());
+        }
+        Ok(())
+    }
+
+    /// True for background-style work (quiet jobs, schedules, idle and tray
+    /// generation). These jobs are cancelled when another user signs in and
+    /// are subject to the full-power boost while the user is away/locked.
+    pub fn is_background(&self) -> bool {
+        self.quiet
+            || self.source.starts_with("schedule")
+            || self.source == "idle"
+            || self.source == "tray"
+    }
+
+    /// Estimate of the working memory (MiB) needed *in addition to* the model
+    /// file for a generation on the given backend category. On CPU the model
+    /// weights are memory-mapped/streamed by the engine, so only activation
+    /// buffers and runtime overhead are counted. On GPU the full weights plus
+    /// activation buffers and runtime overhead are expected to be resident in
+    /// VRAM. Used for pre-flight checks; the engine remains authoritative.
+    pub fn estimated_runtime_memory_mb(&self, on_gpu: bool) -> u64 {
+        let pixels = (self.width as u64) * (self.height as u64);
+        let activation = pixels / 256; // ~1 MiB per 256 pixels => 1024 MiB at 512x512
+        if on_gpu {
+            activation * 3 / 4 + 1200 + 0
+        } else {
+            activation + 512
+        }
+    }
+
+    /// Full memory estimate including the model weights in MiB.
+    pub fn estimated_total_memory_mb(&self, model_size_bytes: u64, on_gpu: bool) -> u64 {
+        let weights = model_size_bytes / (1024 * 1024);
+        self.estimated_runtime_memory_mb(on_gpu) + weights
+    }
+
+    /// Rough memory estimate in MiB for the UNet/VAE working set, used only to
+    /// warn the user and to refuse obviously incompatible configurations.
+    /// The real requirement depends on the model architecture, quantization
+    /// and backend; the engine reports actual errors when memory runs out.
+    pub fn estimated_memory_mb(&self, model_size_bytes: u64, on_gpu: bool) -> u64 {
+        let weights = model_size_bytes / (1024 * 1024);
+        // Activation / workspace estimate grows with pixel count.
+        let pixels = (self.width as u64) * (self.height as u64);
+        let base = pixels / 256; // ~1 MiB per 256 pixels at 512x512 => 1024 MiB
+        let compute = if on_gpu { base * 3 / 4 } else { base };
+        let runtime = if on_gpu { 1200 } else { 700 };
+        weights + compute + runtime
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RandomPrompt {
+    pub category: String,
+    pub prompt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PromptPreset {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub negative_prompt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ModelRecord {
+    pub id: String,
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    /// Model family name reported by the engine probe (e.g. `SD1.x`), or empty if unknown.
+    pub family: String,
+    /// `ready`, `unsupported`, `missing`
+    pub status: String,
+    pub message: String,
+    pub added_at: String,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+impl JobStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            JobStatus::Queued => "queued",
+            JobStatus::Running => "running",
+            JobStatus::Completed => "completed",
+            JobStatus::Failed => "failed",
+            JobStatus::Cancelled => "cancelled",
+            JobStatus::Interrupted => "interrupted",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "queued" => JobStatus::Queued,
+            "running" => JobStatus::Running,
+            "completed" => JobStatus::Completed,
+            "failed" => JobStatus::Failed,
+            "cancelled" => JobStatus::Cancelled,
+            _ => JobStatus::Interrupted,
+        }
+    }
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            JobStatus::Completed
+                | JobStatus::Failed
+                | JobStatus::Cancelled
+                | JobStatus::Interrupted
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    pub status: JobStatus,
+    pub priority: i32,
+    pub params: GenerationParams,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub error: Option<String>,
+    pub image_path: Option<String>,
+    pub history_id: Option<String>,
+    pub attempts: u32,
+    // Transient progress fields (persisted best-effort).
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub progress_step: u32,
+    #[serde(default)]
+    pub progress_total: u32,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub worker_pid: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryRecord {
+    pub id: String,
+    pub job_id: String,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub model_id: String,
+    pub model_name: String,
+    pub backend: String,
+    pub device: String,
+    pub seed: i64,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub cfg_scale: f32,
+    pub sampler: String,
+    pub created_at: String,
+    pub image_path: String,
+    pub duration_ms: u64,
+    pub status: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HistoryQuery {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+fn default_limit() -> u32 {
+    100
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ScheduleParams {
+    /// `YYYY-MM-DD` for one-time schedules.
+    pub date: String,
+    /// `HH:MM` (24h local time).
+    pub time: String,
+    /// ISO weekdays, 1 = Monday .. 7 = Sunday.
+    pub weekdays: Vec<u32>,
+    /// `auto` or `spring` / `summer` / `autumn` / `winter`.
+    pub season: String,
+    /// Interval for random generation.
+    pub interval_minutes: u32,
+    /// Random prompt categories, empty = use settings.
+    pub categories: Vec<String>,
+    pub quiet: bool,
+    pub apply_wallpaper: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub steps: Option<u32>,
+    pub seed: Option<i64>,
+    pub cfg_scale: Option<f32>,
+    pub sampler: Option<String>,
+    /// Optional fixed prompt for random mode (otherwise picked from collection).
+    pub custom_prompt: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: String,
+    pub name: String,
+    /// `once`, `daily`, `weekly`, `seasonal`, `random`, `interval`
+    pub mode: String,
+    pub enabled: bool,
+    pub prompt: String,
+    pub negative_prompt: String,
+    pub params: ScheduleParams,
+    pub next_run_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub created_at: String,
+}
+
+impl Schedule {
+    pub fn validate(&self) -> Result<(), String> {
+        let mode = self.mode.as_str();
+        if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "random" | "interval") {
+            return Err(format!("Unknown schedule mode: {}", self.mode));
+        }
+        if self.name.trim().is_empty() {
+            return Err("Schedule name must not be empty".into());
+        }
+        let needs_time = matches!(mode, "once" | "daily" | "weekly");
+        if needs_time && !valid_hhmm(&self.params.time) {
+            return Err("Time must be in HH:MM format".into());
+        }
+        if mode == "once" && chrono::NaiveDate::parse_from_str(&self.params.date, "%Y-%m-%d").is_err() {
+            return Err("Date must be in YYYY-MM-DD format".into());
+        }
+        if mode == "weekly" && self.params.weekdays.is_empty() {
+            return Err("Select at least one weekday".into());
+        }
+        if mode == "interval" && self.params.interval_minutes == 0 {
+            return Err("Interval must be at least 1 minute".into());
+        }
+        if mode == "random" && self.params.interval_minutes == 0 {
+            return Err("Random generation interval must be at least 1 minute".into());
+        }
+        if mode == "seasonal" && self.prompt.trim().is_empty() && !matches!(self.params.season.as_str(), "auto" | "") {
+            // Built-in seasonal prompts are used when prompt is empty.
+        }
+        if mode == "once" {
+            if let (Ok(d), true) = (
+                chrono::NaiveDate::parse_from_str(&self.params.date, "%Y-%m-%d"),
+                valid_hhmm(&self.params.time),
+            ) {
+                let parts: Vec<u32> = self.params.time.split(':').filter_map(|p| p.parse().ok()).collect();
+                if parts.len() == 2 {
+                    if let Some(dt) = d.and_hms_opt(parts[0], parts[1], 0) {
+                        let local = dt.and_local_timezone(chrono::Local).earliest();
+                        if let Some(local) = local {
+                            if local < chrono::Local::now() - chrono::Duration::seconds(5) {
+                                return Err("The selected date/time is in the past".into());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_hhmm(s: &str) -> bool {
+    let mut it = s.split(':');
+    let (Some(h), Some(m), None) = (it.next(), it.next(), it.next()) else {
+        return false;
+    };
+    matches!((h.parse::<u32>(), m.parse::<u32>()), (Ok(h), Ok(m)) if h < 24 && m < 60)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct JobProgress {
+    pub stage: String,
+    pub step: u32,
+    pub total_steps: u32,
+    pub elapsed_ms: u64,
+    pub percent: Option<f32>,
+    pub eta_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct WorkerStatus {
+    pub alive: bool,
+    pub pid: Option<u32>,
+    pub restarts: u32,
+    pub stage: String,
+    pub loaded_model: Option<String>,
+    pub engine_dir: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct WallpaperStatus {
+    pub last_applied_path: Option<String>,
+    pub last_applied_at: Option<String>,
+    pub pending: bool,
+    pub agent_last_seen: Option<String>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct ServiceStatus {
+    pub version: String,
+    pub uptime_secs: u64,
+    pub worker: WorkerStatus,
+    pub active_job: Option<Job>,
+    pub queued_jobs: Vec<Job>,
+    pub scheduler_paused: bool,
+    pub wallpaper: WallpaperStatus,
+    pub last_completed_job: Option<Job>,
+    pub device_summary: String,
+    pub model_summary: String,
+    pub service_host: String,
+    /// True while the per-user desktop agent has polled recently.
+    #[serde(default)]
+    pub agent_online: bool,
+    /// User name of the active interactive console session ("" when nobody is signed in).
+    #[serde(default)]
+    pub active_user: String,
+    /// Session id of the active interactive console session, when known.
+    #[serde(default)]
+    pub active_session: Option<u32>,
+    /// True when the interactive desktop is locked.
+    #[serde(default)]
+    pub session_locked: bool,
+    /// True when background jobs are currently boosted to full power
+    /// (user away or desktop locked) after passing all resource checks.
+    #[serde(default)]
+    pub full_power_background: bool,
+    /// Short explanation of the current power policy, e.g. "user active" or "desktop locked".
+    #[serde(default)]
+    pub presence_detail: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SystemMetrics {
+    pub cpu_percent: f32,
+    pub total_ram_mb: u64,
+    pub avail_ram_mb: u64,
+    pub on_battery: bool,
+    pub battery_percent: Option<u8>,
+    pub idle_secs: u64,
+    pub logical_cpus: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct MonitorInfo {
+    pub id: String,
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub primary: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum WallpaperActionKind {
+    /// Apply `path` to the given monitor (empty id = all monitors).
+    Apply { path: String, monitor_id: String, fit: String },
+    /// Restore a previously captured wallpaper layout (per-monitor paths; empty path = clear).
+    Restore { paths: BTreeMap<String, String>, fit: String },
+    /// Show a Windows notification in the user session.
+    Notify { title: String, body: String },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WallpaperAction {
+    pub id: String,
+    pub kind: WallpaperActionKind,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct AgentAck {
+    pub action_id: String,
+    pub ok: bool,
+    pub error: String,
+    /// Wallpaper paths captured before applying, per monitor device path.
+    #[serde(default)]
+    pub previous_paths: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct AgentPoll {
+    pub user: String,
+    pub session_id: u32,
+    #[serde(default)]
+    pub monitors: Vec<MonitorInfo>,
+    #[serde(default)]
+    pub ack: Option<AgentAck>,
+    #[serde(default)]
+    pub ping_only: bool,
+    /// Seconds since the last user input in the agent's interactive session.
+    #[serde(default)]
+    pub idle_secs: u64,
+    /// True when the agent's desktop session is locked.
+    #[serde(default)]
+    pub session_locked: bool,
+}

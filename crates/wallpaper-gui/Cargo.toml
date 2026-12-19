@@ -1,0 +1,35 @@
+[package]
+name = "wallpaper-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "WallpaperAI"
+path = "src/main.rs"
+
+[dependencies]
+wallpaper-core = { path = "../wallpaper-core" }
+wallpaper-ipc = { path = "../wallpaper-ipc" }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "backend-winit", "accessibility"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+image.workspace = true
+rfd = "0.15"
+arboard = "3"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"

@@ -1,0 +1,160 @@
+# IPC protocol
+
+Two local-only protocols exist. Neither binds a network socket.
+
+## 1. Control pipe (GUI / agent <-> service)
+
+- Pipe name: `\\.\pipe\WallpaperAI` (`wallpaper-core::PIPE_NAME`).
+- Transport: Windows named pipe in byte mode; the service creates one server
+  instance per accepted connection (`NamedPipeServer` via Tokio).
+- The pipe's security descriptor grants access to authenticated local users;
+  remote access is not supported.
+- Framing: each message is a 4-byte little-endian length (`u32`) followed by
+  that many bytes of UTF-8 JSON. Maximum message size is 8 MiB
+  (`MAX_IPC_MESSAGE_SIZE`) to bound memory use. Binary images are never sent
+  over IPC; only local paths/history ids.
+- One request produces one response. `Request` is tagged by `"cmd"`, `Response`
+  by `"kind"` (both `SCREAMING_SNAKE_CASE`). See
+  `crates/wallpaper-ipc/src/protocol.rs`.
+
+### Requests
+
+| `cmd` | Fields | Response |
+| --- | --- | --- |
+| `PING` | — | `PONG { version }` |
+| `GET_STATUS` | — | `STATUS { status: ServiceStatus }` |
+| `GET_MODELS` | — | `MODELS { models, models_dir }` |
+| `IMPORT_MODEL` | `path` | `MODELS` (updated library) or `ERROR` |
+| `REMOVE_MODEL` | `model_id` | `MODELS` or `ERROR` |
+| `GET_DEVICES` | — | `DEVICES { devices }` |
+| `GET_SETTINGS` | — | `SETTINGS { settings }` |
+| `UPDATE_SETTINGS` | `settings` | `SETTINGS { settings }` |
+| `GENERATE_IMAGE` | `params: GenerationParams`, optional `priority` | `JOB { job }` |
+| `CANCEL_GENERATION` | `job_id` | `JOB` or `OK` |
+| `RETRY_JOB` | `job_id` | `JOB` |
+| `REMOVE_JOB` | `job_id` | `OK` |
+| `GET_JOBS` | optional `limit` | `JOBS { jobs }` |
+| `PAUSE_SCHEDULING` | `paused: bool` | `OK` |
+| `GET_HISTORY` | `query: HistoryQuery` (search text, limit, offset) | `HISTORY { items }` |
+| `DELETE_HISTORY` | `id`, optional `delete_file` | `OK` |
+| `GET_SCHEDULES` | — | `SCHEDULES { schedules }` |
+| `CREATE_SCHEDULE` | `schedule` | `SCHEDULES` |
+| `UPDATE_SCHEDULE` | `schedule` | `SCHEDULES` |
+| `DELETE_SCHEDULE` | `id` | `SCHEDULES` |
+| `RUN_SCHEDULE_NOW` | `id` | `JOB` or `OK` |
+| `APPLY_WALLPAPER` | `path`, optional `fit`, optional `monitor_id` | `OK` (queued for agent) |
+| `RESTORE_PREVIOUS_WALLPAPER` | — | `OK` |
+| `RESTART_WORKER` | — | `OK` (or `ERROR` while a job is active) |
+| `GET_LOGS` | optional `lines` | `LOGS { lines }` |
+| `GET_SYSTEM_METRICS` | — | `METRICS { metrics }` |
+| `AGENT_POLL` | `poll: AgentPoll` (`user`, `session_id`, `monitors`, optional `ack`, `ping_only`, `idle_secs`, `session_locked`) | `AGENT_ACTIONS { actions, scheduler_paused }` |
+| `PROBE_MODEL` | `model_id` | `PROBE_RESULT { ok, model_name, message }` |
+| `GET_MONITORS` | — | `MONITORS { monitors }` |
+
+Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
+`invalid_request`, `not_found`, `busy`, `model_error`.
+
+### Agent polling and wallpaper actions
+
+The per-user agent polls `AGENT_POLL` periodically. The response
+`AGENT_ACTIONS` carries `WallpaperAction` entries queued by the service
+(`Apply { path, monitor_id, fit }`, `Restore { paths, fit }`,
+`Notify { title, body }`) and the current `scheduler_paused` value. The agent
+applies the wallpaper in the interactive session and reports the result
+through `AgentAck` (`action_id`, `ok`, `error`, `previous_paths`) in its next
+poll. This keeps all SCM-visible work in the service while the actual desktop
+change happens in the user's session.
+
+`AgentPoll` also carries `idle_secs` (seconds since the last keyboard/mouse
+input in the agent's session, from `GetLastInputInfo`) and `session_locked`
+(desktop lock state from `WTSSessionInfoEx`). The service keeps the latest
+poll per `session_id` and uses it for presence detection: a locked desktop with
+a signed-in user, or `idle_secs >= away_minutes * 60`, boosts background jobs
+to full power. New interactive sessions cancel background jobs of the previous
+user immediately on their first poll; agents of other sessions receive no
+wallpaper actions while another session owns the interactive desktop.
+
+`ServiceStatus` (returned by `STATUS`) additionally includes `active_user`,
+`active_session`, `session_locked`, `full_power_background` and
+`presence_detail` (all optional/defaulted for backwards compatibility).
+
+### Diagnostic CLI
+
+`crates/wallpaper-ipc/examples/wai-cli.rs` is a raw pipe client:
+
+```text
+wai-cli ping | status | settings | models | devices | jobs | history | schedules | logs | metrics | monitors
+wai-cli generate "<prompt>" [--negative "..."] [--width N --height N --steps N --cfg F --seed N --quiet --backend auto|cpu|cuda|vulkan]
+wai-cli cancel <job_id> | retry <job_id> | remove-job <job_id>
+wai-cli apply <image_path> | restore | pause <true|false>
+wai-cli import-model <path> | probe-model <model_id> | remove-model <model_id>
+wai-cli run-schedule <id> | delete-schedule <id> | delete-history <id> [--delete-file]
+wai-cli restart-worker
+wai-cli raw '<JSON request>'
+```
+
+Each command prints the service's JSON response (or a readable error) and
+exits non-zero on failure. It is built as
+`target\<profile>\examples\wai-cli.exe` and copied to `dist\WallpaperAI\tools`.
+
+## 2. Worker protocol (service <-> inference worker)
+
+`WallpaperAIInferenceWorker.exe --stdio` (default) communicates over stdin/stdout
+using newline-delimited JSON (one object per line). stderr is inherited by the
+service and captured into the service log.
+
+Requests (tagged `"type"`):
+
+| Type | Fields |
+| --- | --- |
+| `Generate` | `job_id`, `params: GenerationParams`, `model_path`, `engine_dir`, `threads`, `quiet`, `low_priority`, optional `device`, optional `vae_path`, optional `affinity_mask` (u64 bitmask of allowed logical CPUs, 0 = all), optional `vram_limit_mb` (quiet GPU cap in MB), `output_path` |
+| `Cancel` | `job_id` |
+| `ProbeModel` | `request_id`, `model_path`, `engine_dir`, `threads`, optional `device`, optional `vae_path` |
+| `Ping` | — |
+| `Shutdown` | — |
+
+Events (tagged `"type"`):
+
+| Type | Fields |
+| --- | --- |
+| `Ready` | `version`, `pid` |
+| `Loading` | `job_id`, `backend` |
+| `Progress` | `job_id`, `stage` (`loading`, `sampling`, ...), `step`, `total` |
+| `Done` | `job_id`, `output_path`, `width`, `height`, `seed`, `model_name`, `backend`, `duration_ms` |
+| `Error` | `job_id`, `message`, `cancelled` |
+| `ProbeResult` | `request_id`, `ok`, `model_name`, `supported`, `message` |
+| `Pong` | — |
+| `Bye` | — |
+
+Generation runs on a dedicated `sd-generate` thread while the worker's main
+loop continues reading `Cancel`, `Ping` and `Shutdown`. Progress callbacks are
+throttled and forwarded to the service, which updates the job and broadcasts
+status to the GUI via its polling/metrics updates.
+
+For a `Generate` request the worker:
+
+- applies `SetProcessAffinityMask` for `affinity_mask` (when non-zero) for the
+  duration of the job and restores the previous mask afterwards;
+- switches to `BELOW_NORMAL_PRIORITY_CLASS` when `low_priority` is true;
+- with `quiet: true` enables `vae_tiling.enabled` and `auto_fit` engine options,
+  and on non-CPU backends passes `vram_limit_mb` (when set) as the `max_vram`
+  engine option (GiB string, e.g. `"3.000"`); changing any of these options
+  reloads the cached engine;
+- keeps the loaded engine cached when `(engine_dir, model_path, threads, quiet,
+  device, vae_path, vram_limit_mb)` are unchanged.
+
+## 3. GUI activation events (GUI <-> GUI / agent)
+
+- Named mutex `Local\WallpaperAI.Gui` ensures a single GUI instance.
+- Named events `Local\WallpaperAI.GuiShow` (bring the window up) and
+  `Local\WallpaperAI.GuiQuit` (ask the running GUI to exit). They are created
+  per interactive session (`Local\`) and are not accessible across sessions
+  without the same user.
+
+## 4. Environment overrides used in tests
+
+| Variable | Effect |
+| --- | --- |
+| `WALLPAPER_AI_HOME` | Installation root (binaries, `engines\`, worker search path). |
+| `WALLPAPER_AI_DATA_DIR` | Per-user data directory override (`settings.json`, DB, images, models, logs). |
+| `RUST_LOG` | `tracing` filter for console/stderr logs (e.g. `info`, `debug`). |

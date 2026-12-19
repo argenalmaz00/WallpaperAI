@@ -1,0 +1,244 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    One-shot build script for Wallpaper AI (Rust workspace + stable-diffusion.cpp
+    engine staging + tests + Inno Setup package).
+
+.DESCRIPTION
+    Steps:
+      1. Verify build tools (Rust/Cargo, CMake/Ninja or MSVC, Python, Inno Setup).
+      2. Detect available inference backends (CPU / CUDA / Vulkan).
+      3. Build or stage the C++ engine(s) into engines\<backend>\.
+      4. Build the Rust workspace in release mode (service, worker, agent, GUI, CLI).
+      5. Run Rust unit tests and the integration smoke test script.
+      6. Stage dist\WallpaperAI and compile installer\WallpaperAI.iss into
+         dist\WallpaperAI-Setup.exe.
+
+    CUDA/Vulkan are optional: a CPU-only build never requires the CUDA Toolkit
+    or the Vulkan SDK.
+
+.PARAMETER Backends
+    Engine backends to build/stage: cpu (default), cuda, vulkan.
+
+.PARAMETER SkipEngine
+    Do not build/stage C++ engines (use already staged engines\<backend>\).
+
+.PARAMETER SkipTests
+    Do not run cargo test / tests\smoke.ps1.
+
+.PARAMETER SkipInstaller
+    Do not compile the Inno Setup installer.
+
+.PARAMETER SkipSmoke
+    Run unit tests but skip the slower integration smoke test (real generation).
+
+.PARAMETER Jobs
+    Parallel compile jobs for ninja (default 2; use 1 on low-RAM machines).
+
+.EXAMPLE
+    .\scripts\build.ps1
+    .\scripts\build.ps1 -Backends cpu,cuda -Jobs 1
+    .\scripts\build.ps1 -SkipEngine -SkipTests -SkipInstaller
+#>
+param(
+    [ValidateSet('cpu', 'cuda', 'vulkan')]
+    [string[]]$Backends = @('cpu'),
+    [switch]$SkipEngine,
+    [switch]$SkipTests,
+    [switch]$SkipInstaller,
+    [switch]$SkipSmoke,
+    [ValidateRange(1, 64)]
+    [int]$Jobs = 2,
+    [switch]$DebugBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+$script:Failures = New-Object System.Collections.Generic.List[string]
+
+function Write-Step([string]$Text) { Write-Host "`n==> $Text" -ForegroundColor Cyan }
+function Write-Ok([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
+function Write-Warn2([string]$Text) { Write-Host "    [warn] $Text" -ForegroundColor Yellow }
+
+function Find-Iscc {
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    )
+    foreach ($c in $candidates) { if ($c -and (Test-Path $c)) { return $c } }
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+# ---------------------------------------------------------------------------
+# 1. Tool checks
+# ---------------------------------------------------------------------------
+Write-Step 'Checking build tools'
+
+$cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $cargo) { throw 'cargo was not found in PATH. Install Rust (https://rustup.rs) with the MSVC toolchain.' }
+$rustc = Get-Command rustc -ErrorAction SilentlyContinue
+Write-Ok ("cargo: " + (& cargo --version 2>$null))
+if ($rustc) { Write-Ok ("rustc: " + (& rustc --version 2>$null)) }
+
+$git = Get-Command git -ErrorAction SilentlyContinue
+if ($git) { Write-Ok ("git: " + (& git --version 2>$null)) } else { Write-Warn2 'git not found (only needed to re-clone stable-diffusion.cpp)' }
+
+$vsBat = Join-Path $Root 'scripts\msvc_env.bat'
+$vsDetected = $false
+if (Test-Path $vsBat) { $vsDetected = $true }
+else {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+        if ($inst) { $vsDetected = $true; Write-Ok "MSVC: $inst" }
+    }
+}
+if ($vsDetected) { Write-Ok 'MSVC C++ compiler / CMake / Ninja: available (Visual Studio Build Tools)' }
+else { Write-Warn2 'MSVC C++ compiler not found (required to build the inference engine)' }
+
+$python = Get-Command python -ErrorAction SilentlyContinue
+if ($python) { Write-Ok ("python (build-time helper): " + (& python --version 2>&1)) } else { Write-Warn2 'python not found (only needed by scripts\gen_vocab_data.py)' }
+
+$iscc = Find-Iscc
+if ($iscc) { Write-Ok "Inno Setup compiler: $iscc" } else { Write-Warn2 'ISCC.exe (Inno Setup 6) not found; installer packaging will be skipped' }
+
+# ---------------------------------------------------------------------------
+# 2. Backend detection
+# ---------------------------------------------------------------------------
+Write-Step 'Detecting available inference backends'
+$gpus = @()
+try { $gpus = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | Select-Object -ExpandProperty Name) } catch { }
+if ($gpus.Count -gt 0) { Write-Ok ("GPU(s): " + ($gpus -join '; ')) } else { Write-Warn2 'No GPU reported by WMI' }
+
+$hasNvcc = [bool](Get-Command nvcc -ErrorAction SilentlyContinue)
+$cudaPath = $env:CUDA_PATH
+$hasVulkanSdk = [bool]($env:VULKAN_SDK -or (Get-Command glslc -ErrorAction SilentlyContinue))
+$hasVulkanRuntime = Test-Path (Join-Path $env:SystemRoot 'System32\vulkan-1.dll')
+Write-Ok ("CPU backend:    always available (MSVC Release build)")
+Write-Ok ("CUDA toolchain: " + $(if ($hasNvcc -or $cudaPath) { 'available' } else { 'not found (CUDA engine cannot be built here)' }))
+Write-Ok ("Vulkan SDK:     " + $(if ($hasVulkanSdk) { 'available' } else { 'not found (Vulkan engine cannot be built here)' }) + "; vulkan-1.dll runtime: " + $(if ($hasVulkanRuntime) { 'present' } else { 'absent' }))
+
+foreach ($b in $Backends) {
+    if ($b -eq 'cuda' -and -not ($hasNvcc -or $cudaPath)) { Write-Warn2 "Backend 'cuda' requested but no CUDA Toolkit was detected; the build will likely fail." }
+    if ($b -eq 'vulkan' -and -not $hasVulkanSdk) { Write-Warn2 "Backend 'vulkan' requested but the Vulkan SDK was not detected; the build will likely fail." }
+    if ($b -ne 'cpu') {
+        $exists = Test-Path (Join-Path $Root "inference\stable-diffusion.cpp\build\$b\bin\stable-diffusion.dll")
+        if (-not $exists) { Write-Warn2 "Backend '$b' was not pre-built; it will be compiled now." }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# 3. C++ inference engine
+# ---------------------------------------------------------------------------
+if (-not $SkipEngine) {
+    Write-Step 'Building / staging the inference engine'
+    & (Join-Path $Root 'scripts\build_engine.ps1') -Backends $Backends -Jobs $Jobs
+    if ($LASTEXITCODE -ne 0) { throw "build_engine.ps1 failed with exit code $LASTEXITCODE" }
+} else {
+    Write-Step 'Skipping engine build (-SkipEngine); using staged engines\'
+}
+
+$missingEngines = @()
+foreach ($b in $Backends) {
+    if (-not (Test-Path (Join-Path $Root "engines\$b\stable-diffusion.dll"))) { $missingEngines += $b }
+}
+if ($missingEngines.Count -gt 0) {
+    throw ("Staged engine missing for backend(s): " + ($missingEngines -join ', ') + ". Run scripts\build_engine.ps1 first.")
+}
+Write-Ok ("Engines staged: " + (($Backends | ForEach-Object { "engines\$_" }) -join ', '))
+
+# ---------------------------------------------------------------------------
+# 4. Rust build
+# ---------------------------------------------------------------------------
+Write-Step 'Building the Rust workspace'
+$profile = if ($DebugBuild) { 'debug' } else { 'release' }
+$cargoArgs = @('build', '--workspace')
+if (-not $DebugBuild) { $cargoArgs += '--release' }
+& cargo @cargoArgs
+if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
+$cliArgs = @('build', '-p', 'wallpaper-ipc', '--example', 'wai-cli')
+if (-not $DebugBuild) { $cliArgs += '--release' }
+& cargo @cliArgs
+if ($LASTEXITCODE -ne 0) { throw "cargo build (wai-cli) failed with exit code $LASTEXITCODE" }
+Write-Ok "Rust binaries built in target\$profile"
+
+# ---------------------------------------------------------------------------
+# 5. Tests
+# ---------------------------------------------------------------------------
+if (-not $SkipTests) {
+    Write-Step 'Running Rust unit tests'
+    & cargo test --workspace --lib
+    if ($LASTEXITCODE -ne 0) { $script:Failures.Add('cargo test --workspace --lib failed') }
+
+    if (-not $SkipSmoke) {
+        Write-Step 'Running integration smoke test (real CPU generation via service + CLI)'
+        $smoke = Join-Path $Root 'tests\smoke.ps1'
+        if (Test-Path $smoke) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $smoke -Profile $profile
+            if ($LASTEXITCODE -ne 0) { $script:Failures.Add("tests\\smoke.ps1 failed with exit code $LASTEXITCODE") }
+        } else {
+            Write-Warn2 'tests\smoke.ps1 not found; skipping'
+        }
+    }
+} else {
+    Write-Step 'Skipping tests (-SkipTests)'
+}
+
+# ---------------------------------------------------------------------------
+# 6. Staging + installer
+# ---------------------------------------------------------------------------
+Write-Step 'Staging dist\WallpaperAI'
+$dist = Join-Path $Root 'dist\WallpaperAI'
+if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+$binDir = Join-Path $Root "target\$profile"
+foreach ($exe in @('WallpaperAI.exe', 'WallpaperAIService.exe', 'WallpaperAIUserAgent.exe', 'WallpaperAIInferenceWorker.exe')) {
+    $src = Join-Path $binDir $exe
+    if (-not (Test-Path $src)) { throw "Missing built binary: $src" }
+    Copy-Item $src (Join-Path $dist $exe) -Force
+}
+$toolsDir = Join-Path $dist 'tools'
+New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+$cli = Join-Path $binDir 'examples\wai-cli.exe'
+if (Test-Path $cli) { Copy-Item $cli (Join-Path $toolsDir 'wai-cli.exe') -Force }
+
+foreach ($b in $Backends) {
+    $srcEngine = Join-Path $Root "engines\$b"
+    if (Test-Path $srcEngine) {
+        Copy-Item $srcEngine (Join-Path $dist "engines\$b") -Recurse -Force
+    }
+}
+foreach ($doc in @('README.md', 'LICENSE.txt')) {
+    $srcDoc = Join-Path $Root "docs\$doc"
+    if ($doc -eq 'LICENSE.txt') { $srcDoc = Join-Path $Root 'LICENSE.txt' }
+    if (Test-Path $srcDoc) { Copy-Item $srcDoc (Join-Path $dist $doc) -Force }
+}
+Write-Ok "dist\WallpaperAI staged ($((Get-ChildItem $dist -Recurse -File | Measure-Object).Count) files)"
+
+if (-not $SkipInstaller) {
+    if ($iscc) {
+        Write-Step 'Compiling Windows installer (Inno Setup)'
+        & $iscc (Join-Path $Root 'installer\WallpaperAI.iss')
+        if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+        Write-Ok ("Installer: " + (Join-Path $Root 'dist\WallpaperAI-Setup.exe'))
+    } else {
+        Write-Warn2 'Inno Setup not installed; skipping WallpaperAI-Setup.exe. Install with: choco install innosetup -y'
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+Write-Step 'Build summary'
+if ($script:Failures.Count -eq 0) {
+    Write-Host '    All requested build/test steps completed successfully.' -ForegroundColor Green
+    exit 0
+} else {
+    Write-Host '    Some test steps failed:' -ForegroundColor Red
+    foreach ($f in $script:Failures) { Write-Host "      - $f" -ForegroundColor Red }
+    exit 1
+}

@@ -1,0 +1,492 @@
+//! Named pipe server and request dispatch.
+
+use crate::runner::JobCommand;
+use crate::state::{new_id, AppState};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use wallpaper_core::*;
+use wallpaper_ipc::{create_server_pipe, read_request, write_response, Request, Response};
+
+pub async fn run_pipe_server(state: Arc<AppState>) {
+    let mut first = true;
+    loop {
+        let mut server = match create_server_pipe(first) {
+            Ok(s) => {
+                first = false;
+                s
+            }
+            Err(e) => {
+                tracing::error!("Failed to create control pipe: {e}");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+        };
+        if let Err(e) = server.connect().await {
+            tracing::warn!("Control pipe connect failed: {e}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            continue;
+        }
+        let st = state.clone();
+        tokio::spawn(async move {
+            handle_connection(st, server).await;
+        });
+    }
+}
+
+async fn handle_connection(state: Arc<AppState>, mut server: tokio::net::windows::named_pipe::NamedPipeServer) {
+    let req = match tokio::time::timeout(Duration::from_secs(15), read_request(&mut server)).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            tracing::debug!("Control pipe request error: {e}");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!("Control pipe request timed out");
+            return;
+        }
+    };
+    let resp = match req {
+        Request::Ping => Response::Pong {
+            version: VERSION.to_string(),
+        },
+        other => match tokio::time::timeout(Duration::from_secs(900), dispatch(&state, other)).await {
+            Ok(r) => r,
+            Err(_) => Response::error("timeout", "The request took too long to process"),
+        },
+    };
+    let _ = write_response(&mut server, &resp).await;
+}
+
+async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
+    match req {
+        Request::Ping => Response::Pong {
+            version: VERSION.to_string(),
+        },
+        Request::GetStatus => Response::Status {
+            status: state.status(),
+        },
+        Request::GetSystemMetrics => {
+            let metrics = state.sys.lock().unwrap().sample();
+            Response::Metrics { metrics }
+        }
+        Request::GetModels => Response::Models {
+            models: state.db.list_models(),
+            models_dir: state.models_dir().to_string_lossy().to_string(),
+        },
+        Request::ImportModel { path } => import_model(state, &path).await,
+        Request::RemoveModel { model_id } => match remove_model(state, &model_id) {
+            Ok(()) => Response::Models {
+                models: state.db.list_models(),
+                models_dir: state.models_dir().to_string_lossy().to_string(),
+            },
+            Err(e) => Response::error("model", e),
+        },
+        Request::ProbeModel { model_id } => probe_model(state, &model_id).await,
+        Request::GetDevices => {
+            let home = state.app_home.clone();
+            match tokio::task::spawn_blocking(move || {
+                let mut devices = Vec::new();
+                for key in ["cpu", "cuda", "vulkan"] {
+                    let dir = home.join("engines").join(key);
+                    if !dir.join("stable-diffusion.dll").is_file() {
+                        continue;
+                    }
+                    match wallpaper_inference::probe_devices(&dir, key) {
+                        Ok(list) => devices.extend(list),
+                        Err(e) => tracing::warn!("Device probe failed for {key}: {e}"),
+                    }
+                }
+                devices
+            })
+            .await
+            {
+                Ok(devices) => Response::Devices { devices },
+                Err(e) => Response::error("devices", format!("Device enumeration failed: {e}")),
+            }
+        }
+        Request::GetSettings => Response::Settings {
+            settings: state.settings_snapshot(),
+        },
+        Request::UpdateSettings { settings } => match state.update_settings(settings) {
+            Ok(s) => Response::Settings { settings: s },
+            Err(e) => Response::error("settings", e),
+        },
+        Request::GenerateImage { params, priority } => match state.enqueue_job(params, priority.unwrap_or(0)) {
+            Ok(job) => Response::Job { job },
+            Err(e) => Response::error("invalid_request", e),
+        },
+        Request::CancelGeneration { job_id } => {
+            if state.cancel_job(&job_id) {
+                Response::Ok
+            } else {
+                Response::error("not_found", "No queued or running job matches this id")
+            }
+        }
+        Request::RetryJob { job_id } => match state.db.get_job(&job_id) {
+            None => Response::error("not_found", "Job not found"),
+            Some(job) => {
+                if !job.status.is_terminal() {
+                    return Response::error("conflict", "The job has not finished yet");
+                }
+                let mut params = job.params.clone();
+                params.source = "retry".into();
+                match state.enqueue_job(params, 0) {
+                    Ok(new_job) => {
+                        state.db.delete_job(&job_id);
+                        Response::Job { job: new_job }
+                    }
+                    Err(e) => Response::error("invalid_request", e),
+                }
+            }
+        },
+        Request::RemoveJob { job_id } => {
+            let running = state
+                .inner
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .map(|a| a.id == job_id)
+                .unwrap_or(false);
+            if running {
+                return Response::error("conflict", "Cancel the running job before removing it");
+            }
+            state.cancel_job(&job_id);
+            state.db.delete_job(&job_id);
+            Response::Ok
+        }
+        Request::GetJobs { limit } => Response::Jobs {
+            jobs: state.list_jobs(limit.unwrap_or(100)),
+        },
+        Request::PauseScheduling { paused } => {
+            state.inner.lock().unwrap().scheduler_paused = paused;
+            tracing::info!("Scheduler {}", if paused { "paused" } else { "resumed" });
+            Response::Ok
+        }
+        Request::GetHistory { query } => Response::History {
+            items: state.db.list_history(&query),
+        },
+        Request::DeleteHistory { id, delete_file } => {
+            match state.db.delete_history(&id) {
+                Some(rec) => {
+                    if delete_file {
+                        let p = std::path::PathBuf::from(&rec.image_path);
+                        if p.starts_with(state.images_dir()) {
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                    Response::Ok
+                }
+                None => Response::error("not_found", "History entry not found"),
+            }
+        }
+        Request::GetSchedules => Response::Schedules {
+            schedules: state.db.list_schedules(),
+        },
+        Request::CreateSchedule { schedule } => save_schedule(state, schedule, true),
+        Request::UpdateSchedule { schedule } => save_schedule(state, schedule, false),
+        Request::DeleteSchedule { id } => {
+            state.db.delete_schedule(&id);
+            Response::Ok
+        }
+        Request::RunScheduleNow { id } => match state.db.get_schedule(&id) {
+            Some(s) => {
+                let mut rng = rand::thread_rng();
+                crate::runner::fire_schedule(state, &s, &mut rng);
+                Response::Ok
+            }
+            None => Response::error("not_found", "Schedule not found"),
+        },
+        Request::ApplyWallpaper { path, fit, monitor_id } => apply_wallpaper(state, &path, fit, monitor_id),
+        Request::RestorePreviousWallpaper => {
+            let (prev, fit) = {
+                let inner = state.inner.lock().unwrap();
+                (
+                    inner.previous_wallpapers.clone(),
+                    state.settings_snapshot().wallpaper_fit,
+                )
+            };
+            if prev.is_empty() {
+                return Response::error(
+                    "no_previous",
+                    "No previous wallpaper has been recorded yet (the agent records it when it first applies a wallpaper)",
+                );
+            }
+            if !state.inner.lock().unwrap().agent_online() {
+                return Response::error("agent_offline", "The Wallpaper AI user agent is not running in the desktop session");
+            }
+            state.push_action(WallpaperActionKind::Restore { paths: prev, fit });
+            Response::Ok
+        }
+        Request::GetMonitors => Response::Monitors {
+            monitors: state.inner.lock().unwrap().monitors.clone(),
+        },
+        Request::GetLogs { lines } => {
+            let path = std::env::var("WALLPAPER_AI_LOG_FILE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| state.user_data.join("logs").join("service.log"));
+            Response::Logs {
+                lines: crate::logfile::tail(&path, lines.unwrap_or(200).min(2000) as usize),
+            }
+        }
+        Request::RestartWorker => {
+            let _ = state.job_tx.send(JobCommand::RestartWorker);
+            Response::Ok
+        }
+        Request::AgentPoll { poll } => {
+            let actions = state.agent_take_actions(&poll);
+            let paused = state.inner.lock().unwrap().scheduler_paused;
+            Response::AgentActions {
+                actions,
+                scheduler_paused: paused,
+            }
+        }
+    }
+}
+
+fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) -> Response {
+    if let Err(e) = schedule.validate() {
+        return Response::error("invalid_schedule", e);
+    }
+    if create {
+        if schedule.id.is_empty() {
+            schedule.id = new_id();
+        }
+        schedule.created_at = now_rfc3339();
+    } else if state.db.get_schedule(&schedule.id).is_none() {
+        return Response::error("not_found", "Schedule not found");
+    }
+    if schedule.enabled {
+        let mut s = schedule.clone();
+        wallpaper_scheduler::refresh_next_run(&mut s, chrono::Local::now().naive_local());
+        schedule = s;
+    } else {
+        schedule.next_run_at = None;
+    }
+    match state.db.upsert_schedule(&schedule) {
+        Ok(()) => Response::Schedules {
+            schedules: state.db.list_schedules(),
+        },
+        Err(e) => Response::error("storage", format!("Failed to save schedule: {e}")),
+    }
+}
+
+fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monitor_id: Option<String>) -> Response {
+    let p = Path::new(path);
+    if !p.is_file() {
+        return Response::error("not_found", "Wallpaper image file does not exist");
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp") {
+        return Response::error("invalid_request", "Unsupported wallpaper image format");
+    }
+    if !state.inner.lock().unwrap().agent_online() {
+        return Response::error(
+            "agent_offline",
+            "The Wallpaper AI user agent is not running in the desktop session. Start WallpaperAIUserAgent.exe or sign out and back in.",
+        );
+    }
+    let settings = state.settings_snapshot();
+    state.push_action(WallpaperActionKind::Apply {
+        path: path.to_string(),
+        monitor_id: monitor_id.unwrap_or(settings.wallpaper_monitor),
+        fit: fit.unwrap_or(settings.wallpaper_fit),
+    });
+    Response::Ok
+}
+
+async fn import_model(state: &Arc<AppState>, src_path: &str) -> Response {
+    let src = Path::new(src_path);
+    let Ok(meta) = std::fs::metadata(src) else {
+        return Response::error("not_found", "Model file not found");
+    };
+    if !meta.is_file() {
+        return Response::error("invalid_request", "The selected path is not a file");
+    }
+    if meta.len() < 1024 * 1024 {
+        return Response::error("invalid_request", "The selected file is too small to be a model (minimum 1 MB)");
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "gguf" | "safetensors" | "ckpt" | "bin") {
+        return Response::error(
+            "invalid_request",
+            "Unsupported model format. Use .gguf (recommended), .safetensors or .ckpt",
+        );
+    }
+    let models_dir = state.models_dir();
+    let src_canon = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let dir_canon = std::fs::canonicalize(&models_dir).unwrap_or_else(|_| models_dir.clone());
+    let dest = if src_canon.parent() == Some(dir_canon.as_path()) {
+        src_canon.clone()
+    } else {
+        let mut name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| format!("model.{ext}"));
+        let mut dest = models_dir.join(&name);
+        let mut n = 1;
+        while dest.exists() {
+            let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "model".into());
+            name = format!("{stem}-{n}.{ext}");
+            dest = models_dir.join(&name);
+            n += 1;
+        }
+        let src_owned = src.to_path_buf();
+        let dest_clone = dest.clone();
+        let copy = tokio::task::spawn_blocking(move || std::fs::copy(&src_owned, &dest_clone)).await;
+        match copy {
+            Ok(Ok(_)) => dest,
+            Ok(Err(e)) => return Response::error("io", format!("Failed to copy model into the library: {e}")),
+            Err(e) => return Response::error("io", format!("Failed to copy model: {e}")),
+        }
+    };
+    let dest_str = dest.to_string_lossy().to_string();
+    let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(meta.len());
+    let rec = if let Some(existing) = state.db.get_model_by_path(&dest_str) {
+        existing
+    } else {
+        let rec = ModelRecord {
+            id: new_id(),
+            file_name: dest.file_name().unwrap_or_default().to_string_lossy().to_string(),
+            path: dest_str.clone(),
+            size_bytes: size,
+            family: String::new(),
+            status: "unverified".into(),
+            message: "Imported; validating...".into(),
+            added_at: now_rfc3339(),
+            is_default: false,
+        };
+        if let Err(e) = state.db.upsert_model(&rec) {
+            return Response::error("storage", format!("Failed to register model: {e}"));
+        }
+        rec
+    };
+    // Make it the default when nothing is configured yet.
+    {
+        let settings = state.settings_snapshot();
+        if settings.default_model_id.is_empty() || state.db.get_model(&settings.default_model_id).is_none() {
+            let mut s = settings.clone();
+            s.default_model_id = rec.id.clone();
+            if let Ok(mut store) = state.settings.lock() {
+                let _ = store.set(s);
+            }
+        }
+    }
+    // Real validation: the worker loads the model with the default engine.
+    let _ = probe_model(state, &rec.id).await;
+    state.refresh_summaries();
+    Response::Models {
+        models: state.db.list_models(),
+        models_dir: models_dir.to_string_lossy().to_string(),
+    }
+}
+
+async fn probe_model(state: &Arc<AppState>, model_id: &str) -> Response {
+    let Some(m) = state.db.get_model(model_id) else {
+        return Response::error("not_found", "Model not found");
+    };
+    if !Path::new(&m.path).is_file() {
+        let mut m2 = m.clone();
+        m2.status = "missing".into();
+        m2.message = "File is missing from disk".into();
+        let _ = state.db.upsert_model(&m2);
+        return Response::ProbeResult {
+            ok: false,
+            model_name: String::new(),
+            message: m2.message,
+        };
+    }
+    let (tx, rx) = oneshot::channel();
+    if state
+        .job_tx
+        .send(JobCommand::Probe {
+            model_id: m.id.clone(),
+            model_path: m.path.clone(),
+            respond: tx,
+        })
+        .is_err()
+    {
+        return Response::error("unavailable", "Job runner is not available");
+    }
+    match tokio::time::timeout(Duration::from_secs(620), rx).await {
+        Ok(Ok(Ok(model_name))) => {
+            let mut m2 = m.clone();
+            m2.status = "ready".into();
+            m2.family = model_name.clone();
+            m2.message = "Validated: the engine loaded the model successfully".into();
+            let _ = state.db.upsert_model(&m2);
+            state.refresh_summaries();
+            Response::ProbeResult {
+                ok: true,
+                model_name,
+                message: m2.message,
+            }
+        }
+        Ok(Ok(Err(e))) => {
+            let busy = e.to_ascii_lowercase().contains("busy");
+            let mut m2 = m.clone();
+            if busy {
+                m2.message = "Validation postponed: the worker is generating an image; it will be validated on first use".into();
+            } else {
+                m2.status = "unsupported".into();
+                m2.message = e.clone();
+            }
+            let _ = state.db.upsert_model(&m2);
+            state.refresh_summaries();
+            if busy {
+                Response::ProbeResult {
+                    ok: false,
+                    model_name: String::new(),
+                    message: m2.message,
+                }
+            } else {
+                Response::ProbeResult {
+                    ok: false,
+                    model_name: String::new(),
+                    message: e,
+                }
+            }
+        }
+        Ok(Err(_)) => Response::error("unavailable", "Model validation was interrupted"),
+        Err(_) => Response::error("timeout", "Model validation timed out"),
+    }
+}
+
+fn remove_model(state: &Arc<AppState>, model_id: &str) -> Result<(), String> {
+    let m = state.db.get_model(model_id).ok_or_else(|| "Model not found".to_string())?;
+    let active_uses = state
+        .inner
+        .lock()
+        .unwrap()
+        .active
+        .as_ref()
+        .map(|j| j.params.model_id == model_id)
+        .unwrap_or(false);
+    if active_uses {
+        return Err("The model is currently in use by a running job".into());
+    }
+    let path = std::path::PathBuf::from(&m.path);
+    if path.starts_with(state.models_dir()) {
+        let _ = std::fs::remove_file(&path);
+    }
+    state.db.delete_model(model_id);
+    let settings = state.settings_snapshot();
+    if settings.default_model_id == model_id {
+        let mut s = settings;
+        s.default_model_id = state.db.list_models().first().map(|m| m.id.clone()).unwrap_or_default();
+        let mut store = state.settings.lock().unwrap();
+        let _ = store.set(s);
+    }
+    state.refresh_summaries();
+    Ok(())
+}

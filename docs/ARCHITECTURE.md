@@ -1,0 +1,224 @@
+# Architecture
+
+Wallpaper AI is split into a background Windows service that owns all work, a
+`LocalSystem`-hosted inference worker process, a per-user desktop agent that
+applies wallpapers in the interactive session, and a Slint GUI that is only a
+client. Closing the GUI never stops a running job.
+
+```text
++------------------+   named pipe    +-----------------------------+
+|  WallpaperAI.exe |<--\\.\pipe\--->| WallpaperAIService.exe      |
+|  (Slint GUI)     |  WallpaperAI   |  - job queue / runner       |
++------------------+                |  - scheduler loop           |
+                                    |  - SQLite history/schedules |
++------------------+   same pipe    |  - settings, logs, status   |
+| UserAgent.exe    |<-------------->|  - worker supervisor        |
+| (desktop agent)  |                +--------------+--------------+
+| tray + wallpaper |                               | stdin/stdout JSON
++------------------+                               v
+                                    +-----------------------------+
+                                    | WallpaperAIInferenceWorker  |
+                                    |  - loads stable-diffusion.  |
+                                    |    dll from engines\<b>\    |
+                                    |  - generation, cancel, probe|
+                                    +-----------------------------+
+```
+
+## Workspace layout
+
+| Crate | Binary | Responsibility |
+| --- | --- | --- |
+| `wallpaper-core` | library | Shared types (`Job`, `GenerationParams`, `Schedule`, `Settings`, `ModelRecord`, `HistoryRecord`, ...), path resolution, settings persistence, SQLite database, system metrics. |
+| `wallpaper-ipc` | library + `examples/wai-cli.rs` | Length-prefixed JSON protocol types, named-pipe server/client transport with pipe ACL, diagnostic CLI. |
+| `wallpaper-inference` | `WallpaperAIInferenceWorker.exe` | `stable-diffusion.dll` FFI (`libloading`), engine abstraction, worker event loop, device/model probes, Windows process priority handling for quiet mode. |
+| `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, random, interval), seasonal prompts, random category prompts. |
+| `wallpaper-service` | `WallpaperAIService.exe` | SCM service + `--console` mode, IPC server dispatch, job runner/queue, worker supervisor, scheduler loop, idle-generation loop, rotating logs, agent action queue. |
+| `wallpaper-agent` | `WallpaperAIUserAgent.exe` | Per-user interactive-session process: wallpaper application (`SystemParametersInfoW`), tray icon/menu, autostart via Run key, forwards tray actions to GUI/service. |
+| `wallpaper-gui` | `WallpaperAI.exe` | Slint UI; all data comes from the service over IPC. Single-instance mutex and activation events. |
+
+The C++ engine lives under `inference/stable-diffusion.cpp` and is compiled to
+`engines/<backend>/` (`stable-diffusion.dll`, `vocab_data/`, plus `sd-cli.exe`
+and `sd-server.exe` for diagnostics). No Python runtime, Electron, OpenGL
+inference, or cloud API is part of the product.
+
+## Service process (`WallpaperAIService.exe`)
+
+- Runs as a real Windows service (`ServiceEntry` in `service.rs`) under
+  `LocalSystem`, or foreground with `--console` for development.
+- `main.rs` starts a Tokio multi-thread runtime with three worker threads
+  (intentionally small for low-RAM machines).
+- **State** (`state.rs`): settings, model library, monitor list, device list,
+  job queue, active worker metadata, per-session agent polls (user, idle time,
+  lock state), interactive owner session, wallpaper state, log ring.
+  `presence()` derives the active user and whether background jobs should be
+  boosted to full power (desktop locked with a signed-in user, or idle for
+  `away_minutes`); `sync_owner()` detects sign-out and user switches, cancels
+  the previous user's queued/active background jobs, drops pending wallpaper
+  actions and restricts action delivery to the owner's agent.
+- **IPC server** (`server.rs`): accepts local connections on
+  `\\.\pipe\WallpaperAI`, decodes length-prefixed JSON requests, dispatches to
+  handlers and returns one response.
+- **Runner** (`runner.rs`): single active generation at a time (FIFO queue with
+  priorities); spawns `WallpaperAIInferenceWorker.exe`, tracks job progress,
+  cancellation, retries, interruption on service shutdown, and output files.
+- **Worker supervisor**: detects worker exit, reports `restarts`, restarts on
+  demand (`RestartWorker`) or before the next job; a dead worker never stops
+  the service.
+- **Scheduler loop** (`loops.rs`): wakes periodically, syncs the interactive
+  owner, checks enabled schedules and battery state, enqueues due jobs only
+  while a current interactive user exists, computes next run; supports
+  pause/resume. After a user switch the scheduler serves only the new user.
+- **Idle loop**: optional automatic generation when CPU usage, free RAM and
+  the interactive user's idle time thresholds are met (boolean `has_user`
+  required; in session 0 the local idle timer is not used).
+- **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
+  `RestoreWallpaper`) are queued in state and fetched by `AgentPoll`; the agent
+  reports online status, wallpaper result and scheduler-pause state.
+
+### Data directory resolution
+
+- Per-user data: `%LocalAppData%\WallpaperAI\` (`settings.json`, `wallpaper.db`,
+  `images/`, `models/`, `logs/`, `tmp/`). Override for tests:
+  `WALLPAPER_AI_DATA_DIR`.
+- A service running in session 0 resolves the active console user's profile via
+  `WTSQueryUserToken` + `GetUserProfileDirectoryW`, so it uses the interactive
+  user's data instead of the SYSTEM profile. If no user is logged in it falls
+  back to `%ProgramData%\WallpaperAI\userdata`.
+- Machine-wide: `%ProgramData%\WallpaperAI\logs\service.log`.
+- Installation root: directory of the executable; override with
+  `WALLPAPER_AI_HOME`. `engines/<backend>/` is resolved under that root.
+
+## Inference worker (`WallpaperAIInferenceWorker.exe`)
+
+- Default mode `--stdio`: newline-delimited JSON requests on stdin, events on
+  stdout. Requests: `Generate`, `Cancel`, `ProbeModel`, `Ping`, `Shutdown`.
+  Events: `Ready`, `Loading`, `Progress`, `Done`, `Error`, `ProbeResult`,
+  `Pong`, `Bye`.
+- Diagnostics: `--version`, `--probe <model> --engine-dir <dir>`,
+  `--probe-devices --engine-dir <dir> [--backend <key>]`.
+- Engine directory selection: `engines/<backend-key>` where the service maps
+  `auto` to the best installed engine (CUDA if built and a CUDA device exists,
+  otherwise Vulkan if built and a Vulkan device exists, otherwise CPU).
+- The worker keeps the loaded engine context when consecutive jobs use the same
+  engine directory, model path, thread count, quiet flag, device, VAE path and
+  quiet VRAM cap; this avoids paying the model load cost twice for
+  retries/regenerations. Any change releases the old engine first so its memory
+  is returned.
+- Cancellation: a generation thread runs the blocking engine call; the main
+  thread keeps reading stdin, sets the cancel flag and invokes the engine cancel
+  callback, then returns an `Error` with `cancelled: true`.
+- Service disconnect: when stdin reaches EOF (the service process died), the
+  worker sends itself `Cancel` for any active job, waits for the generation
+  thread to stop, drops the worker/event sender so the stdout writer can finish
+  and exits. This prevents an orphaned worker from staying alive with the loaded
+  model after a service crash (see `docs/TEST_RESULTS.md` test 5a).
+- Resource policy (`runner.rs`): before spawning the engine the service always
+  checks free host RAM (working-memory estimate + 256 MB reserve), free VRAM of
+  the selected GPU device on GPU backends (`sd_device_memory` via
+  `probe_devices`, weights + buffers + 256 MB reserve) and the battery policy
+  for background jobs. Quiet jobs are restricted to the lowest `quiet_threads`
+  of `cpu_cores` (sent as `affinity_mask`), run at `BELOW_NORMAL_PRIORITY_CLASS`,
+  enable VAE tiling and `auto_fit`, and pass `quiet_gpu_limit_mb` as `max_vram`
+  on GPU backends; the service also rejects quiet jobs whose estimated working
+  memory exceeds the quiet memory budget. When the presence policy says the user
+  is away or the desktop is locked (with the user still signed in), background
+  jobs are boosted: full threads, all selected cores, normal priority, no
+  tiling — every resource check still applies. To apply the full-power boost
+  the quiet flag sent to the worker is cleared, and `affinity_mask` selects all
+  allowed cores.
+
+## Desktop agent (`WallpaperAIUserAgent.exe`)
+
+- Starts at user logon for every user (HKLM `Run` value `WallpaperAIUserAgent`).
+- Polls the service (`AgentPoll`) with the user name, session id, monitors,
+  idle seconds and desktop lock state, and applies queued wallpaper actions in
+  the interactive session, with the user's own token and desktop. The service
+  never tries to set a wallpaper from session 0.
+- Applies via `SystemParametersInfoW(SPI_SETDESKWALLPAPER, ..., SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE)`
+  after copying/validating the source image; fit modes (`fill`, `fit`,
+  `stretch`, `center`, `tile`, `span`) are mapped to wallpaper style registry
+  values and written with `IDesktopWallpaper`-compatible behavior where
+  available; the display name/id is resolved from the monitor list.
+- Creates its own notification-area icon at runtime (`icon.rs`: GDI
+  `CreateIconIndirect` from a rendered 32×32 RGBA tile, no `.ico` asset).
+  Left single click opens the GUI (`Local\WallpaperAI.GuiShow`, or launches
+  `WallpaperAI.exe` when it is not running). Right click opens a context menu
+  with exactly `Generate`, `Generate quiet`, `Exit`: the first two enqueue a
+  `source = "tray"` job (quiet forced for `Generate quiet`), `Exit` signals
+  `Local\WallpaperAI.GuiQuit` and stops the agent loop, removing the tray icon.
+  Only one GUI instance exists per session (`Local\WallpaperAI.Gui` mutex).
+- Agent heartbeat expires after a few seconds so Status can report `online=false`
+  if the agent is not running.
+
+## GUI (`WallpaperAI.exe`)
+
+- Slint 1.19 (software/renderer-independent; no OpenGL inference), main thread
+  runs the UI; two-thread Tokio runtime runs IPC calls and periodic refresh
+  (1.2 s) and forwards updates to the UI thread via a channel and `invoke_from_event_loop`.
+- Pure client: generation, scheduling, applying, history, models and settings
+  all go through `\\.\pipe\WallpaperAI`. It does not spawn inference. Closing
+  the window hides to the tray/background if `close_to_tray` is enabled; the
+  service keeps working either way.
+- Single instance via named mutex `Local\WallpaperAI.Gui`; activation events
+  `Local\WallpaperAI.GuiShow` / `Local\WallpaperAI.GuiQuit`.
+- Auto-start mode: `WallpaperAI.exe --autostart` (aliases `--minimized`,
+  `--hidden`) runs the event loop without showing the window; the tray's show
+  event (or a second launch) shows it. The HKLM Run entry is written for every
+  user by the installer and `scripts\create-backend-service.ps1`.
+- Settings include `cpu_cores` (CPU core selection, e.g. `0,2-5`),
+  `quiet_gpu_limit_mb` (quiet GPU cap) and `away_minutes` (presence boost
+  threshold). The Status page text shows the interactive user, lock state and
+  current background power policy from `ServiceStatus`.
+- Pages: Generate, Schedules, History, Settings, Status & Logs, Weather
+  (explicit placeholder), first-run welcome when no model is configured.
+- Windows 11 Fluent-style appearance with light and dark palettes switched at
+  runtime through the Slint `AppColors` global (`in-out` properties set from
+  Rust). `Settings.theme` is `system` (default), `light` or `dark`. `system`
+  follows `HKCU\...\Themes\Personalize\AppsUseLightTheme` and the user accent
+  color from `HKCU\...\DWM\AccentColor`, re-read on every GUI refresh tick
+  (1.2 s), so toggling Windows dark mode updates the window without a restart.
+- The Generate page is intentionally minimal: large preview card with in-card
+  progress/Cancel only while a job is active, one compact action row, and a
+  prompt card (prompt, negative prompt, one-line quick settings, Generate).
+  Backend, sampler, quiet mode and model/device links are collapsed behind
+  "Advanced"; the job queue lives on Status & Logs.
+- Preview images and history thumbnails are decoded to raw RGBA on a worker and
+  converted to Slint images on the UI thread; only validated local file paths
+  cross the pipe. Image preview panes never load remote resources.
+
+## Scheduler
+
+- `wallpaper-scheduler` computes `next_run` in local time from the stored
+  `Schedule` fields (`mode`, time, date, weekday mask, interval, season,
+  category/custom prompt, quiet, apply, enabled).
+- Modes: `once` (specific date and time), `daily`, `weekly`, `seasonal`
+  (auto season from calendar/hemisphere or forced season), `random`
+  (interval + optional category/custom prompt, uses random built-in prompts),
+  `interval` (every N minutes). Random/interval jobs default to quiet mode.
+- `RunScheduleNow` enqueues immediately without changing the next scheduled
+  run. `PauseScheduling` stops automatic enqueueing while manual generation and
+  manual run-now still work.
+- Battery-aware: if `pause_schedules_on_battery` is set, schedules are skipped
+  while the system is on battery power.
+
+## Persistence
+
+- SQLite (`wallpaper.db`) via bundled `rusqlite`: jobs, history, schedules,
+  model records. Settings are in `settings.json`; compatibility is handled by
+  `#[serde(default)]` fields.
+- History records store prompt, negative prompt, parameters, output path,
+  status, backend, elapsed time and timestamps. Deleting history can optionally
+  delete the image file; models are never downloaded automatically.
+
+## Security and robustness
+
+- Named pipe is local-only and restricted with a security descriptor for
+  `Authenticated Users` (interactive local users), built with Win32 security
+  APIs in `transport.rs`. The service does not listen on TCP/UDP.
+- All image/model paths are validated as existing local files; wallpaper paths
+  are restricted to known image extensions.
+- Errors from the engine, worker and IPC are surfaced as job failures, status
+  messages, `Response::Error` codes and log entries; they are not silently
+  swallowed. Worker crashes are counted and reported in Status.
+- Panics in IPC handlers are avoided where practical; the service's Tokio tasks
+  log errors and continue accepting connections.

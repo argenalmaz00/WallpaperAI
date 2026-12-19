@@ -1,0 +1,633 @@
+//! JSON-lines protocol between the background service and the inference worker.
+//!
+//! The service spawns `WallpaperAIInferenceWorker.exe` as a child process with
+//! redirected stdin/stdout. One job is processed at a time; the main thread
+//! reads control messages (Cancel/Ping/Shutdown) while generation runs on a
+//! dedicated thread so cancellation and liveness checks stay responsive.
+
+use crate::engine::Engine;
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+use wallpaper_core::GenerationParams;
+
+#[cfg(windows)]
+mod prio {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn SetPriorityClass(handle: *mut c_void, class: u32) -> i32;
+        fn GetProcessAffinityMask(handle: *mut c_void, process_mask: *mut usize, system_mask: *mut usize) -> i32;
+        fn SetProcessAffinityMask(handle: *mut c_void, mask: usize) -> i32;
+    }
+    pub const NORMAL_PRIORITY_CLASS: u32 = 0x20;
+    pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+    pub fn set_priority(class: u32) {
+        unsafe {
+            SetPriorityClass(GetCurrentProcess(), class);
+        }
+    }
+    /// Restrict the worker process to `mask` (bit i = logical CPU i). `0` means
+    /// no restriction. Returns the previous process affinity so it can be
+    /// restored when the job finishes.
+    pub fn set_affinity(mask: u64) -> Option<usize> {
+        unsafe {
+            let mut proc_mask: usize = 0;
+            let mut sys_mask: usize = 0;
+            if GetProcessAffinityMask(GetCurrentProcess(), &mut proc_mask, &mut sys_mask) == 0 {
+                return None;
+            }
+            if mask == 0 {
+                return Some(proc_mask);
+            }
+            let wanted = (mask as usize) & sys_mask;
+            if wanted == 0 || wanted == proc_mask {
+                return Some(proc_mask);
+            }
+            if SetProcessAffinityMask(GetCurrentProcess(), wanted) != 0 {
+                Some(proc_mask)
+            } else {
+                None
+            }
+        }
+    }
+    pub fn restore_affinity(prev: Option<usize>) {
+        if let Some(mask) = prev {
+            unsafe {
+                SetProcessAffinityMask(GetCurrentProcess(), mask);
+            }
+        }
+    }
+}
+#[cfg(not(windows))]
+mod prio {
+    pub const NORMAL_PRIORITY_CLASS: u32 = 0;
+    pub const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0;
+    pub fn set_priority(_class: u32) {}
+    pub fn set_affinity(_mask: u64) -> Option<usize> {
+        None
+    }
+    pub fn restore_affinity(_prev: Option<usize>) {}
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+pub enum WorkerRequest {
+    Generate {
+        job_id: String,
+        params: GenerationParams,
+        model_path: String,
+        engine_dir: String,
+        #[serde(default)]
+        threads: u32,
+        #[serde(default)]
+        quiet: bool,
+        #[serde(default)]
+        low_priority: bool,
+        #[serde(default)]
+        device: Option<String>,
+        #[serde(default)]
+        vae_path: Option<String>,
+        /// Bitmask of logical CPUs the worker may run on (0 = all cores).
+        #[serde(default)]
+        affinity_mask: u64,
+        /// Quiet-mode GPU memory cap in MB (None = no explicit cap).
+        #[serde(default)]
+        vram_limit_mb: Option<u32>,
+        output_path: String,
+    },
+    Cancel {
+        job_id: String,
+    },
+    ProbeModel {
+        request_id: String,
+        model_path: String,
+        engine_dir: String,
+        #[serde(default)]
+        threads: u32,
+        #[serde(default)]
+        device: Option<String>,
+        #[serde(default)]
+        vae_path: Option<String>,
+    },
+    Ping,
+    Shutdown,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum WorkerEvent {
+    Ready { version: String, pid: u32 },
+    Loading { job_id: String, backend: String },
+    Progress { job_id: String, stage: String, step: i64, total: i64 },
+    Done {
+        job_id: String,
+        output_path: String,
+        width: u32,
+        height: u32,
+        seed: i64,
+        model_name: String,
+        backend: String,
+        duration_ms: u64,
+    },
+    Error { job_id: String, message: String, cancelled: bool },
+    ProbeResult {
+        request_id: String,
+        ok: bool,
+        model_name: String,
+        supported: bool,
+        message: String,
+    },
+    Pong,
+    Bye,
+}
+
+impl WorkerEvent {
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self)
+            .unwrap_or_else(|_| "{\"type\":\"Error\",\"message\":\"serialize\"}".into())
+    }
+}
+
+/// Event sink used by the worker to report progress to the service.
+pub type EventSink = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
+
+struct CachedEngine {
+    key: (String, String, u32, bool, String, String, Option<u32>),
+    engine: Arc<Engine>,
+}
+
+struct Running {
+    job_id: String,
+    cancelled: Arc<AtomicBool>,
+    engine: Arc<Engine>,
+}
+
+pub struct Worker {
+    sink: EventSink,
+    cache: Mutex<Option<CachedEngine>>,
+    running: Mutex<Option<Running>>,
+}
+
+impl Worker {
+    pub fn new(sink: EventSink) -> Self {
+        Self {
+            sink,
+            cache: Mutex::new(None),
+            running: Mutex::new(None),
+        }
+    }
+
+    fn emit(&self, ev: WorkerEvent) {
+        (self.sink)(ev);
+    }
+
+    pub fn busy(&self) -> bool {
+        self.running.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// Handle one request line. Returns false when the worker should exit.
+    pub fn handle(self: &Arc<Self>, line: &str) -> bool {
+        let req: WorkerRequest = match serde_json::from_str(line) {
+            Ok(r) => r,
+            Err(e) => {
+                self.emit(WorkerEvent::Error {
+                    job_id: String::new(),
+                    message: format!("Invalid worker request: {e}"),
+                    cancelled: false,
+                });
+                return true;
+            }
+        };
+        match req {
+            WorkerRequest::Ping => self.emit(WorkerEvent::Pong),
+            WorkerRequest::Shutdown => {
+                self.emit(WorkerEvent::Bye);
+                return false;
+            }
+            WorkerRequest::Cancel { job_id } => {
+                if let Ok(guard) = self.running.lock() {
+                    if let Some(r) = guard.as_ref() {
+                        if r.job_id == job_id || job_id.is_empty() {
+                            r.cancelled.store(true, Ordering::SeqCst);
+                            r.engine.cancel();
+                        }
+                    }
+                }
+            }
+            WorkerRequest::ProbeModel {
+                request_id,
+                model_path,
+                engine_dir,
+                threads,
+                device,
+                vae_path,
+            } => {
+                if self.busy() {
+                    self.emit(WorkerEvent::ProbeResult {
+                        request_id,
+                        ok: false,
+                        model_name: String::new(),
+                        supported: false,
+                        message: "Worker is busy generating an image".into(),
+                    });
+                    return true;
+                }
+                let started = Instant::now();
+                let backend = backend_from_engine_dir(&engine_dir);
+                let res = self.get_engine(
+                    &engine_dir,
+                    &model_path,
+                    threads.max(1),
+                    false,
+                    false,
+                    &backend,
+                    "",
+                    device.as_deref(),
+                    vae_path.as_deref().unwrap_or(""),
+                    None,
+                );
+                let ev = match res {
+                    Ok(e) => {
+                        tracing::info!(
+                            "Model probe ok: {} ({}, {:.1}s)",
+                            e.model_name,
+                            e.backend,
+                            started.elapsed().as_secs_f32()
+                        );
+                        WorkerEvent::ProbeResult {
+                            request_id,
+                            ok: true,
+                            model_name: e.model_name.clone(),
+                            supported: true,
+                            message: format!(
+                                "Loaded in {:.1}s using {} thread(s)",
+                                started.elapsed().as_secs_f32(),
+                                e.threads
+                            ),
+                        }
+                    }
+                    Err(msg) => WorkerEvent::ProbeResult {
+                        request_id,
+                        ok: false,
+                        model_name: String::new(),
+                        supported: false,
+                        message: msg,
+                    },
+                };
+                self.emit(ev);
+            }
+            WorkerRequest::Generate {
+                job_id,
+                params,
+                model_path,
+                engine_dir,
+                threads,
+                quiet,
+                low_priority,
+                device,
+                vae_path,
+                affinity_mask,
+                vram_limit_mb,
+                output_path,
+            } => {
+                if self.busy() {
+                    self.emit(WorkerEvent::Error {
+                        job_id,
+                        message: "Worker is busy with another generation".into(),
+                        cancelled: false,
+                    });
+                    return true;
+                }
+                if let Err(msg) = params.validate() {
+                    self.emit(WorkerEvent::Error {
+                        job_id,
+                        message: msg,
+                        cancelled: false,
+                    });
+                    return true;
+                }
+                let worker = self.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("sd-generate".into())
+                    .spawn(move || {
+                        worker.run_generation(
+                            job_id,
+                            params,
+                            model_path,
+                            engine_dir,
+                            threads,
+                            quiet,
+                            low_priority,
+                            device,
+                            vae_path,
+                            affinity_mask,
+                            vram_limit_mb,
+                            output_path,
+                        );
+                    });
+                if let Err(e) = spawned {
+                    self.emit(WorkerEvent::Error {
+                        job_id: String::new(),
+                        message: format!("Failed to start generation thread: {e}"),
+                        cancelled: false,
+                    });
+                }
+            }
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn get_engine(
+        &self,
+        engine_dir: &str,
+        model_path: &str,
+        threads: u32,
+        quiet: bool,
+        low_priority: bool,
+        backend: &str,
+        job_id: &str,
+        device: Option<&str>,
+        vae_path: &str,
+        vram_limit_mb: Option<u32>,
+    ) -> Result<Arc<Engine>, String> {
+        let device = device.unwrap_or("").trim().to_string();
+        let vae_path = vae_path.trim().to_string();
+        let vram_limit_mb = if quiet && backend != "cpu" { vram_limit_mb } else { None };
+        let key = (
+            engine_dir.to_string(),
+            model_path.to_string(),
+            threads,
+            quiet,
+            device.clone(),
+            vae_path.clone(),
+            vram_limit_mb,
+        );
+        if let Ok(guard) = self.cache.lock() {
+            if let Some(c) = guard.as_ref() {
+                if c.key == key {
+                    return Ok(c.engine.clone());
+                }
+            }
+        }
+        // Release the previous engine first so its memory is returned before
+        // loading the next model.
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = None;
+        }
+        if !job_id.is_empty() {
+            self.emit(WorkerEvent::Loading {
+                job_id: job_id.to_string(),
+                backend: backend.to_string(),
+            });
+        }
+        let dir = PathBuf::from(engine_dir);
+        let model = PathBuf::from(model_path);
+        if !model.is_file() {
+            return Err(format!("Model file not found: {}", model.display()));
+        }
+        let dev = if device.is_empty() {
+            None
+        } else {
+            Some(device.as_str())
+        };
+        let eng = Engine::load(
+            &dir,
+            backend,
+            &model,
+            threads,
+            quiet,
+            low_priority,
+            dev,
+            &vae_path,
+            vram_limit_mb,
+        )?;
+        let arc = Arc::new(eng);
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = Some(CachedEngine {
+                key,
+                engine: arc.clone(),
+            });
+        }
+        Ok(arc)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_generation(
+        self: Arc<Self>,
+        job_id: String,
+        params: GenerationParams,
+        model_path: String,
+        engine_dir: String,
+        threads: u32,
+        quiet: bool,
+        low_priority: bool,
+        device: Option<String>,
+        vae_path: Option<String>,
+        affinity_mask: u64,
+        vram_limit_mb: Option<u32>,
+        output_path: String,
+    ) {
+        let started = Instant::now();
+        let backend = backend_from_engine_dir(&engine_dir);
+        let threads = if threads == 0 { 4 } else { threads };
+        let cancelled = Arc::new(AtomicBool::new(false));
+
+        if low_priority {
+            prio::set_priority(prio::BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        let prev_affinity = prio::set_affinity(affinity_mask);
+
+        let result = self.generate_inner(
+            &job_id,
+            &params,
+            &model_path,
+            &engine_dir,
+            threads,
+            quiet,
+            low_priority,
+            &backend,
+            &cancelled,
+            device.as_deref(),
+            vae_path.as_deref().unwrap_or(""),
+            vram_limit_mb,
+        );
+
+        if let Ok(mut g) = self.running.lock() {
+            *g = None;
+        }
+        prio::restore_affinity(prev_affinity);
+        if low_priority {
+            prio::set_priority(prio::NORMAL_PRIORITY_CLASS);
+        }
+
+        match result {
+            Ok((img, model_name)) => match img.save_png(std::path::Path::new(&output_path)) {
+                Ok(()) => self.emit(WorkerEvent::Done {
+                    job_id,
+                    output_path,
+                    width: img.width,
+                    height: img.height,
+                    seed: img.seed,
+                    model_name,
+                    backend: img.backend,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                }),
+                Err(message) => self.emit(WorkerEvent::Error {
+                    job_id,
+                    message,
+                    cancelled: false,
+                }),
+            },
+            Err(message) => {
+                let was_cancelled = cancelled.load(Ordering::SeqCst)
+                    || message.to_ascii_lowercase().contains("cancel");
+                self.emit(WorkerEvent::Error {
+                    job_id,
+                    message,
+                    cancelled: was_cancelled,
+                });
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn generate_inner(
+        &self,
+        job_id: &str,
+        params: &GenerationParams,
+        model_path: &str,
+        engine_dir: &str,
+        threads: u32,
+        quiet: bool,
+        low_priority: bool,
+        backend: &str,
+        cancelled: &Arc<AtomicBool>,
+        device: Option<&str>,
+        vae_path: &str,
+        vram_limit_mb: Option<u32>,
+    ) -> Result<(crate::engine::GeneratedImage, String), String> {
+        let engine = self.get_engine(
+            engine_dir,
+            model_path,
+            threads,
+            quiet,
+            low_priority,
+            backend,
+            job_id,
+            device,
+            vae_path,
+            vram_limit_mb,
+        )?;
+
+        {
+            let mut run = self.running.lock().map_err(|_| "lock poisoned".to_string())?;
+            *run = Some(Running {
+                job_id: job_id.to_string(),
+                cancelled: cancelled.clone(),
+                engine: engine.clone(),
+            });
+        }
+
+        let sink = self.sink.clone();
+        let job = job_id.to_string();
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let mut progress = move |stage: &str, step: i64, total: i64| {
+            if last_emit.elapsed() >= Duration::from_millis(100) || (total > 0 && step == total) {
+                last_emit = Instant::now();
+                sink(WorkerEvent::Progress {
+                    job_id: job.clone(),
+                    stage: stage.to_string(),
+                    step,
+                    total,
+                });
+            }
+        };
+
+        let generated = engine.generate(params, &mut progress);
+        generated.map(|img| (img, engine.model_name.clone()))
+    }
+}
+
+fn backend_from_engine_dir(dir: &str) -> String {
+    std::path::Path::new(dir)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+/// Entry point for the `--stdio` worker mode. Returns the process exit code.
+pub fn run_stdio() -> i32 {
+    let (tx, rx) = mpsc::channel::<String>();
+    let writer = std::thread::Builder::new()
+        .name("worker-stdout".into())
+        .spawn(move || {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            while let Ok(line) = rx.recv() {
+                if out.write_all(line.as_bytes()).is_err()
+                    || out.write_all(b"\n").is_err()
+                    || out.flush().is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .ok();
+
+    let tx_sink = tx.clone();
+    let sink: EventSink = Arc::new(move |ev: WorkerEvent| {
+        let _ = tx_sink.send(ev.to_line());
+    });
+
+    let worker = Arc::new(Worker::new(sink));
+    let _ = tx.send(
+        WorkerEvent::Ready {
+            version: wallpaper_core::VERSION.to_string(),
+            pid: std::process::id(),
+        }
+        .to_line(),
+    );
+
+    let stdin = std::io::stdin();
+    let mut clean_shutdown = false;
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !worker.handle(trimmed) {
+            clean_shutdown = true;
+            break;
+        }
+    }
+    if !clean_shutdown {
+        // The service went away (EOF on stdin): cancel any in-flight
+        // generation so this worker can exit promptly instead of lingering as
+        // an orphan holding model memory.
+        let _ = worker.handle(r#"{"type":"Cancel","job_id":""}"#);
+    }
+    // Give an active generation a chance to stop/finish cleanly.
+    for _ in 0..1200 {
+        if !worker.busy() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Drop the worker (it owns a clone of the event sender via `sink`) before
+    // joining the writer thread. Otherwise the channel never closes, `join`
+    // blocks forever and the worker stays alive after the service exits.
+    drop(worker);
+    drop(tx);
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    0
+}

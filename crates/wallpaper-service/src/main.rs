@@ -1,0 +1,136 @@
+//! `WallpaperAIService.exe` — background service for Wallpaper AI.
+//!
+//! Started by the Windows Service Control Manager (`WallpaperAIService`) in
+//! session 0 as LocalSystem. Owns settings, history, schedules, the job queue
+//! and the inference worker child process. The GUI and the per-user agent talk
+//! to it over the `\\.\pipe\WallpaperAI` named pipe.
+//!
+//! `--console` runs the same core in the foreground for diagnostics.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "console")]
+
+mod logfile;
+mod loops;
+mod runner;
+mod server;
+mod service;
+mod state;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use wallpaper_core::paths;
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("WallpaperAIService {}", wallpaper_core::VERSION);
+        return;
+    }
+    if args.iter().any(|a| a == "--console") {
+        let code = run_console();
+        std::process::exit(code);
+    }
+    // SCM services have no usable stderr: write diagnostics to the machine-wide
+    // service log in %ProgramData%\WallpaperAI\logs\service.log.
+    init_logging(paths::program_data_dir().join("logs").join("service.log"));
+    if let Err(e) = service::run_service() {
+        tracing::error!("Failed to start WallpaperAIService: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run_console() -> i32 {
+    // Console mode logs into the per-user log folder (or an explicit override).
+    let log_path = match std::env::var("WALLPAPER_AI_LOG_FILE") {
+        Ok(p) if !p.trim().is_empty() => PathBuf::from(p),
+        _ => paths::user_logs_dir().join("service.log"),
+    };
+    init_logging(log_path);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(3)
+        .thread_name("wallpaper-service")
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Failed to build runtime: {e}");
+            return 1;
+        }
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        runtime.spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            stop.store(true, Ordering::SeqCst);
+        });
+    }
+    match runtime.block_on(run_core(stop)) {
+        Ok(()) => 0,
+        Err(e) => {
+            tracing::error!("Service core failed: {e}");
+            1
+        }
+    }
+}
+
+pub fn init_logging(path: PathBuf) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::env::set_var("WALLPAPER_AI_LOG_FILE", &path);
+    let writer = logfile::RotatingFile::new(path);
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_ansi(false)
+        .with_writer(writer)
+        .try_init();
+}
+
+/// Shared async core used by both the SCM service and `--console`.
+pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
+    let app_home = paths::app_home();
+    let user_data = paths::user_data_dir();
+    tracing::info!(
+        "WallpaperAIService {} starting: home={} data={}",
+        wallpaper_core::VERSION,
+        app_home.display(),
+        user_data.display()
+    );
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let state = state::AppState::new(app_home.clone(), user_data.clone(), tx)?;
+
+    let s_server = state.clone();
+    let server_task = tokio::spawn(async move {
+        server::run_pipe_server(s_server).await;
+    });
+    let s_runner = state.clone();
+    let runner_task = tokio::spawn(async move {
+        runner::run_runner(s_runner, rx).await;
+    });
+    let s_loops = state.clone();
+    let loops_task = tokio::spawn(async move {
+        loops::run_background_loops(s_loops).await;
+    });
+
+    tracing::info!("WallpaperAIService is running");
+    while !stop.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    tracing::info!("WallpaperAIService stopping");
+    state.inner.lock().unwrap().shutdown = true;
+    let _ = state.job_tx.send(runner::JobCommand::Shutdown);
+    let _ = tokio::time::timeout(Duration::from_secs(8), runner_task).await;
+    server_task.abort();
+    loops_task.abort();
+    tracing::info!("WallpaperAIService stopped");
+    Ok(())
+}

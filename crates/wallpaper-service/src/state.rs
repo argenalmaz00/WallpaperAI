@@ -1,0 +1,860 @@
+//! Shared in-memory state owned by the background service.
+
+use crate::runner::JobCommand;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::mpsc;
+use wallpaper_core::*;
+
+pub struct AppState {
+    pub started: Instant,
+    pub app_home: PathBuf,
+    pub settings: Mutex<SettingsStore>,
+    pub db: Db,
+    pub inner: Mutex<Inner>,
+    pub job_tx: mpsc::UnboundedSender<JobCommand>,
+    pub user_data: PathBuf,
+    pub sys: Mutex<sysinfo::SystemSampler>,
+}
+
+#[derive(Default)]
+pub struct Inner {
+    /// Pending jobs sorted by priority (desc) then creation time (asc).
+    pub queue: Vec<Job>,
+    pub active: Option<Job>,
+    pub last_completed: Option<Job>,
+    pub worker: WorkerStatus,
+    pub scheduler_paused: bool,
+    pub pending_actions: VecDeque<WallpaperAction>,
+    pub inflight: BTreeMap<String, WallpaperAction>,
+    pub wallpaper: WallpaperStatus,
+    pub agent_last_seen: Option<Instant>,
+    /// Latest poll information per desktop session.
+    pub agents: BTreeMap<u32, AgentSession>,
+    /// Interactive user that currently owns background/scheduled work.
+    pub owner_session: Option<u32>,
+    pub owner_user: String,
+    /// Session and user that enqueued each job (None = unknown / not tied to a
+    /// session, e.g. an API call before any interactive user was known).
+    pub job_owner_session: BTreeMap<String, Option<u32>>,
+    pub job_owner_user: BTreeMap<String, Option<String>>,
+    pub monitors: Vec<MonitorInfo>,
+    pub previous_wallpapers: BTreeMap<String, String>,
+    pub rotation_index: usize,
+    pub device_summary: String,
+    pub model_summary: String,
+    pub shutdown: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct AgentSession {
+    pub user: String,
+    pub last_seen: Option<Instant>,
+    pub idle_secs: u64,
+    pub locked: bool,
+}
+
+impl AgentSession {
+    pub fn is_online(&self) -> bool {
+        self.last_seen
+            .map(|t| t.elapsed().as_secs() < 15)
+            .unwrap_or(false)
+    }
+}
+
+impl Inner {
+    pub fn agent_online(&self) -> bool {
+        self.agents.values().any(|a| a.is_online())
+    }
+}
+
+/// Snapshot of who is using the interactive desktop and which power policy
+/// applies to background (quiet/scheduled) generation.
+#[derive(Clone, Debug, Default)]
+pub struct Presence {
+    pub has_user: bool,
+    pub active_user: String,
+    pub session_id: Option<u32>,
+    pub locked: bool,
+    pub idle_secs: u64,
+    /// True when the user is away or the desktop is locked while a user is
+    /// still signed in: background jobs run at full power (all resource
+    /// checks are still enforced).
+    pub boost: bool,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OwnerChange {
+    Unchanged,
+    Acquired { user: String, session: u32 },
+    Switched { from: String, to: String, cancelled: usize },
+    NoUser { from: String, cancelled: usize },
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub fn short_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
+}
+
+impl AppState {
+    pub fn new(
+        app_home: PathBuf,
+        user_data: PathBuf,
+        job_tx: mpsc::UnboundedSender<JobCommand>,
+    ) -> Result<Arc<Self>, String> {
+        std::fs::create_dir_all(&user_data).map_err(|e| format!("create data dir: {e}"))?;
+        for d in ["models", "images", "logs", "tmp"] {
+            let _ = std::fs::create_dir_all(user_data.join(d));
+        }
+        let settings_path = user_data.join("settings.json");
+        let mut store = if settings_path.exists() {
+            SettingsStore::load_from(settings_path)
+        } else {
+            SettingsStore::load()
+        };
+        let db = Db::open(&user_data.join("wallpaper.db"))
+            .map_err(|e| format!("open database: {e}"))?;
+        let recovered = db.recover_interrupted_jobs();
+        if recovered > 0 {
+            tracing::warn!("Marked {recovered} interrupted job(s) from a previous run");
+        }
+        let state = Arc::new(Self {
+            started: Instant::now(),
+            app_home,
+            settings: Mutex::new(store.clone()),
+            db,
+            inner: Mutex::new(Inner::default()),
+            job_tx,
+            user_data: user_data.clone(),
+            sys: Mutex::new(sysinfo::SystemSampler::new()),
+        });
+        // Register model files that are present on disk but not in the DB yet.
+        state.scan_models_dir(&user_data.join("models"));
+        state.ensure_default_model(&mut store);
+        state.refresh_summaries();
+        Ok(state)
+    }
+
+    pub fn models_dir(&self) -> PathBuf {
+        self.user_data.join("models")
+    }
+
+    pub fn images_dir(&self) -> PathBuf {
+        self.user_data.join("images")
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.user_data.join("logs")
+    }
+
+    fn scan_models_dir(&self, dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "gguf" | "safetensors" | "ckpt") {
+                continue;
+            }
+            let p = path.to_string_lossy().to_string();
+            if self.db.get_model_by_path(&p).is_none() {
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                let rec = ModelRecord {
+                    id: new_id(),
+                    file_name: path.file_name().unwrap_or_default().to_string_lossy().to_string(),
+                    path: p,
+                    size_bytes: size,
+                    family: String::new(),
+                    status: "unverified".into(),
+                    message: "Found in the models folder; will be validated on first use".into(),
+                    added_at: now_rfc3339(),
+                    is_default: false,
+                };
+                let _ = self.db.upsert_model(&rec);
+            }
+        }
+    }
+
+    fn ensure_default_model(&self, store: &mut SettingsStore) {
+        let models = self.db.list_models();
+        if models.is_empty() {
+            return;
+        }
+        let mut settings = store.get().clone();
+        let valid = !settings.default_model_id.is_empty()
+            && models.iter().any(|m| m.id == settings.default_model_id);
+        if !valid {
+            let pick = models
+                .iter()
+                .find(|m| m.status == "ready")
+                .or_else(|| models.iter().find(|m| m.status == "unverified"))
+                .or_else(|| models.first());
+            if let Some(m) = pick {
+                settings.default_model_id = m.id.clone();
+                let _ = store.set(settings);
+                if let Ok(mut guard) = self.settings.lock() {
+                    *guard = store.clone();
+                }
+            }
+        }
+    }
+
+    pub fn refresh_summaries(&self) {
+        let settings = self.settings_snapshot();
+        let mut inner = self.inner.lock().unwrap();
+        let model = self.resolve_model(&settings, None);
+        inner.model_summary = match model {
+            Some(m) => format!(
+                "{} ({:.0} MB, {})",
+                m.file_name,
+                m.size_bytes as f64 / 1_048_576.0,
+                if m.status.is_empty() { "unverified" } else { &m.status }
+            ),
+            None => "No model imported".into(),
+        };
+        let (backend, _dir) = self.resolve_backend(&settings, None);
+        inner.device_summary = format!(
+            "{} ({} device{})",
+            backend,
+            {
+                let d = self.available_devices().len();
+                d
+            },
+            if self.available_devices().len() == 1 { "" } else { "s" }
+        );
+    }
+
+    pub fn available_devices(&self) -> Vec<DeviceInfo> {
+        let mut out = Vec::new();
+        for key in ["vulkan", "cuda", "cpu"] {
+            let dir = self.app_home.join("engines").join(key);
+            if dir.join("stable-diffusion.dll").is_file() {
+                let mut devs = wallpaper_inference::probe_devices(&dir, key).unwrap_or_default();
+                for d in &mut devs {
+                    d.available = true;
+                }
+                out.extend(devs);
+                // Only report the first installed backend's devices for `auto`.
+                if !out.is_empty() {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn settings_snapshot(&self) -> Settings {
+        self.settings.lock().unwrap().get().clone()
+    }
+
+    pub fn update_settings(&self, new_settings: Settings) -> Result<Settings, String> {
+        let mut store = self.settings.lock().unwrap();
+        store.set(new_settings)?;
+        let snap = store.get().clone();
+        drop(store);
+        self.refresh_summaries();
+        Ok(snap)
+    }
+
+    // ---------------- interactive user / presence / multi-user ----------------
+
+    /// Determine the interactive user from WTS session state and online agents.
+    /// Prefers the active console session when it has a signed-in user; falls
+    /// back to the most recently seen online agent (RDP sessions).
+    fn interactive_from_inner(inner: &Inner) -> Option<(u32, String)> {
+        let online: Vec<(u32, &AgentSession)> = inner
+            .agents
+            .iter()
+            .filter(|(_, a)| a.is_online() && !a.user.is_empty())
+            .map(|(sid, a)| (*sid, a))
+            .collect();
+        if let Some(console) = sysinfo::active_console_session() {
+            let console_user = online
+                .iter()
+                .find(|(sid, _)| *sid == console)
+                .map(|(_, a)| a.user.clone())
+                .or_else(|| sysinfo::session_user(console));
+            if let Some(user) = console_user.filter(|u| !u.is_empty()) {
+                return Some((console, user));
+            }
+        }
+        online
+            .iter()
+            .max_by_key(|(_, a)| a.last_seen)
+            .map(|(sid, a)| (*sid, a.user.clone()))
+    }
+
+    /// Current presence snapshot (who is signed in, locked/idle state and
+    /// whether background jobs should run at full power).
+    pub fn presence(&self) -> Presence {
+        let away_secs = self.settings_snapshot().away_minutes.max(1) as u64 * 60;
+        let inner = self.inner.lock().unwrap();
+        let now = Instant::now();
+        let Some((sid, user)) = Self::interactive_from_inner(&inner) else {
+            return Presence {
+                detail: "No interactive user signed in".into(),
+                ..Default::default()
+            };
+        };
+        let agent = inner
+            .agents
+            .get(&sid)
+            .filter(|a| a.last_seen.map(|t| now.duration_since(t).as_secs() < 15).unwrap_or(false));
+        let (locked, idle_secs) = if let Some(a) = agent {
+            (a.locked, a.idle_secs)
+        } else {
+            let locked = sysinfo::session_locked(sid).unwrap_or(false);
+            let idle = if sysinfo::current_session_id() == sid {
+                sysinfo::idle_seconds()
+            } else {
+                0
+            };
+            (locked, idle)
+        };
+        let (boost, detail) = if locked {
+            (
+                true,
+                format!("Desktop locked ({user} signed in) — background jobs use full power"),
+            )
+        } else if idle_secs >= away_secs {
+            (
+                true,
+                format!("User away for {idle_secs}s — background jobs use full power"),
+            )
+        } else {
+            (
+                false,
+                format!("User active (idle {idle_secs}s) — quiet limits apply to background jobs"),
+            )
+        };
+        Presence {
+            has_user: true,
+            active_user: user,
+            session_id: Some(sid),
+            locked,
+            idle_secs,
+            boost,
+            detail,
+        }
+    }
+
+    /// Re-evaluate the interactive user and react to sign-in/sign-out/user
+    /// switches. Background jobs of a previous user are cancelled and queued
+    /// wallpaper actions for the old desktop are dropped.
+    pub fn sync_owner(&self) -> OwnerChange {
+        let mut inner = self.inner.lock().unwrap();
+        self.sync_owner_locked(&mut inner)
+    }
+
+    fn sync_owner_locked(&self, inner: &mut Inner) -> OwnerChange {
+        let cur = Self::interactive_from_inner(inner);
+        let prev_sid = inner.owner_session;
+        let prev_user = inner.owner_user.clone();
+        let had_prev = prev_sid.is_some() || !prev_user.is_empty();
+        match (had_prev, cur) {
+            (true, None) => {
+                let cancelled = self.cancel_background_locked(
+                    inner,
+                    "A user signed out; background job of the previous user was cancelled",
+                );
+                inner.pending_actions.clear();
+                inner.inflight.clear();
+                inner.wallpaper.pending = false;
+                let from = format!("{prev_user} (session {prev_sid:?})");
+                inner.owner_session = None;
+                inner.owner_user.clear();
+                tracing::info!("Interactive user signed out: {from}; cancelled {cancelled} background job(s); scheduler paused until a user signs in");
+                OwnerChange::NoUser { from, cancelled }
+            }
+            (true, Some((csid, cuser))) if prev_sid != Some(csid) || prev_user != cuser => {
+                let cancelled = self.cancel_background_locked(
+                    inner,
+                    "Another user signed in; background job of the previous user was cancelled",
+                );
+                inner.pending_actions.clear();
+                inner.inflight.clear();
+                inner.wallpaper.pending = false;
+                let from = format!("{prev_user} (session {prev_sid:?})");
+                let to = format!("{cuser} (session {csid})");
+                inner.owner_session = Some(csid);
+                inner.owner_user = cuser;
+                tracing::info!("Interactive user switched: {from} -> {to}; cancelled {cancelled} background job(s); scheduler now serves the new user");
+                OwnerChange::Switched { from, to, cancelled }
+            }
+            (false, Some((csid, cuser))) => {
+                inner.owner_session = Some(csid);
+                inner.owner_user = cuser.clone();
+                tracing::info!("Interactive user: {cuser} (session {csid})");
+                OwnerChange::Acquired { user: cuser, session: csid }
+            }
+            _ => OwnerChange::Unchanged,
+        }
+    }
+
+    /// Cancel queued background jobs and request cancellation of the active
+    /// background job (if any). Manual GUI jobs are left untouched.
+    fn cancel_background_locked(&self, inner: &mut Inner, reason: &str) -> usize {
+        let mut cancelled = 0usize;
+        let mut keep = Vec::with_capacity(inner.queue.len());
+        for mut job in inner.queue.drain(..) {
+            if job.params.is_background() {
+                job.status = JobStatus::Cancelled;
+                job.finished_at = Some(now_rfc3339());
+                job.error = Some(reason.to_string());
+                job.stage = "cancelled".into();
+                let _ = self.db.upsert_job(&job);
+                cancelled += 1;
+            } else {
+                keep.push(job);
+            }
+        }
+        inner.queue = keep;
+        let active_bg = inner
+            .active
+            .as_ref()
+            .filter(|j| j.params.is_background())
+            .map(|j| j.id.clone());
+        if let Some(id) = active_bg {
+            let _ = self.job_tx.send(crate::runner::JobCommand::Cancel { job_id: id });
+            cancelled += 1;
+        }
+        cancelled
+    }
+
+    /// Whether the job that is finishing may apply its wallpaper to the
+    /// current desktop. Jobs tagged with another user's session or user name
+    /// must not touch the desktop of a user who has since signed in (this also
+    /// covers a logoff/logon that reuses the same session id).
+    pub fn can_apply_for_job(&self, job_id: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let Some((sid, user)) = Self::interactive_from_inner(&inner) else {
+            return false;
+        };
+        if let Some(owner) = inner.job_owner_session.get(job_id).copied().flatten() {
+            if owner != sid {
+                return false;
+            }
+        }
+        if let Some(owner) = inner.job_owner_user.get(job_id).and_then(|u| u.as_deref()) {
+            if !owner.is_empty() && !owner.eq_ignore_ascii_case(&user) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Path of the model file selected for a job/settings.
+    pub fn resolve_model(&self, settings: &Settings, override_id: Option<&str>) -> Option<ModelRecord> {
+        let id = override_id
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| settings.default_model_id.clone());
+        if !id.is_empty() {
+            if let Some(m) = self.db.get_model(&id) {
+                if Path::new(&m.path).is_file() {
+                    return Some(m);
+                }
+                tracing::warn!("Model {} is missing on disk: {}", m.file_name, m.path);
+            }
+        }
+        let models = self.db.list_models();
+        models
+            .iter()
+            .find(|m| m.status == "ready" && Path::new(&m.path).is_file())
+            .or_else(|| models.iter().find(|m| Path::new(&m.path).is_file()))
+            .cloned()
+    }
+
+    /// `(backend_key, engine_dir)`. `auto` prefers gpu builds when installed.
+    pub fn resolve_backend(&self, settings: &Settings, override_backend: Option<&str>) -> (String, PathBuf) {
+        let want = override_backend
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .unwrap_or(settings.backend.as_str());
+        let mut keys: Vec<&str> = Vec::new();
+        match want {
+            "cpu" => keys.push("cpu"),
+            "cuda" => keys.push("cuda"),
+            "vulkan" => keys.push("vulkan"),
+            _ => {
+                keys.push("cuda");
+                keys.push("vulkan");
+                keys.push("cpu");
+            }
+        }
+        for k in &keys {
+            let dir = self.app_home.join("engines").join(k);
+            if dir.join("stable-diffusion.dll").is_file() {
+                return (k.to_string(), dir);
+            }
+        }
+        let fallback = keys.first().copied().unwrap_or("cpu");
+        (fallback.to_string(), self.app_home.join("engines").join(fallback))
+    }
+
+    pub fn resolve_device(
+        &self,
+        settings: &Settings,
+        requested: Option<&str>,
+        backend_key: &str,
+    ) -> Result<String, String> {
+        let want = requested
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .or_else(|| {
+                let s = settings.device.trim();
+                if s.is_empty() {
+                    None
+                } else {
+                    Some(s.to_string())
+                }
+            });
+        let Some(want) = want else {
+            return Ok(String::new());
+        };
+        let dir = self.app_home.join("engines").join(backend_key);
+        if !dir.join("stable-diffusion.dll").is_file() {
+            return Ok(String::new());
+        }
+        let devices = wallpaper_inference::probe_devices(&dir, backend_key)?;
+        if let Some(d) = devices
+            .iter()
+            .find(|d| d.id.eq_ignore_ascii_case(&want) || d.name.eq_ignore_ascii_case(&want))
+        {
+            return Ok(d.name.clone());
+        }
+        let available: Vec<String> = devices.iter().map(|d| d.id.clone()).collect();
+        Err(format!(
+            "The device '{want}' is not available for the {backend_key} backend (available: {})",
+            if available.is_empty() {
+                "none".to_string()
+            } else {
+                available.join(", ")
+            }
+        ))
+    }
+
+    pub fn queue_len(&self) -> usize {
+        self.inner.lock().unwrap().queue.len()
+    }
+
+    /// Validate and enqueue a generation job. Returns the queued job.
+    pub fn enqueue_job(&self, mut params: GenerationParams, priority: i32) -> Result<Job, String> {
+        params.validate()?;
+        let settings = self.settings_snapshot();
+        let model = self
+            .resolve_model(&settings, Some(&params.model_id))
+            .ok_or_else(|| "No image model is available. Import a model on the Models / Settings page first.".to_string())?;
+        params.model_id = model.id.clone();
+        if params.prompt.trim().is_empty() {
+            params.prompt = settings.prompt.clone();
+        }
+        let (backend_key, engine_dir) = self.resolve_backend(&settings, params.backend.as_deref());
+        if !engine_dir.join("stable-diffusion.dll").is_file() {
+            return Err(format!(
+                "The selected {backend_key} inference engine is not installed (missing {})",
+                engine_dir.join("stable-diffusion.dll").display()
+            ));
+        }
+        // Reject unknown device selections early instead of failing inside the worker.
+        let _ = self.resolve_device(&settings, params.device.as_deref(), &backend_key)?;
+        let presence = self.presence();
+        let quiet = (params.quiet || settings.quiet_mode) && !presence.boost;
+        if quiet && settings.quiet_memory_limit_mb > 0 {
+            let on_gpu = backend_key != "cpu";
+            let estimate = params.estimated_runtime_memory_mb(on_gpu);
+            let budget = settings.quiet_memory_limit_mb as u64;
+            if estimate > budget {
+                return Err(format!(
+                    "Quiet generation refused: the estimated working memory (~{estimate} MB for {}x{} on {}) exceeds the quiet memory budget of {budget} MB. Increase the budget in Settings, lower the resolution, or run the job without quiet mode.",
+                    params.width, params.height, backend_key
+                ));
+            }
+        }
+        let job = Job {
+            id: new_id(),
+            status: JobStatus::Queued,
+            priority,
+            params,
+            created_at: now_rfc3339(),
+            started_at: None,
+            finished_at: None,
+            error: None,
+            image_path: None,
+            history_id: None,
+            attempts: 0,
+            stage: "queued".into(),
+            progress_step: 0,
+            progress_total: 0,
+            elapsed_ms: 0,
+            worker_pid: None,
+        };
+        {
+            let mut inner = self.inner.lock().unwrap();
+            let owner = inner.owner_session;
+            let owner_user = if inner.owner_user.is_empty() {
+                None
+            } else {
+                Some(inner.owner_user.clone())
+            };
+            inner.job_owner_session.insert(job.id.clone(), owner);
+            inner.job_owner_user.insert(job.id.clone(), owner_user);
+            inner.queue.push(job.clone());
+            inner.queue.sort_by(|a, b| {
+                b.priority
+                    .cmp(&a.priority)
+                    .then_with(|| a.created_at.cmp(&b.created_at))
+            });
+            let _ = self.db.upsert_job(&job);
+        }
+        let _ = self.job_tx.send(JobCommand::Run);
+        Ok(job)
+    }
+
+    /// Take the next queued job and mark it as the active job.
+    pub fn take_next_job(&self) -> Option<Job> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.queue.is_empty() {
+            return None;
+        }
+        let mut job = inner.queue.remove(0);
+        job.status = JobStatus::Running;
+        // (background jobs are already cancelled on sign-out by sync_owner)
+        job.started_at = Some(now_rfc3339());
+        job.stage = "starting".into();
+        job.attempts += 1;
+        let _ = self.db.upsert_job(&job);
+        inner.active = Some(job.clone());
+        Some(job)
+    }
+
+    pub fn cancel_job(&self, job_id: &str) -> bool {
+        if job_id.is_empty() {
+            return false;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(pos) = inner.queue.iter().position(|j| j.id == job_id) {
+            let mut job = inner.queue.remove(pos);
+            job.status = JobStatus::Cancelled;
+            job.finished_at = Some(now_rfc3339());
+            job.error = Some("Cancelled before start".into());
+            job.stage = "cancelled".into();
+            let _ = self.db.upsert_job(&job);
+            if let Some(last) = inner.last_completed.as_mut() {
+                let _ = last;
+            }
+            drop(inner);
+            let _ = self.job_tx.send(JobCommand::Cancel {
+                job_id: job_id.to_string(),
+            });
+            return true;
+        }
+        let active_match = inner
+            .active
+            .as_ref()
+            .map(|j| j.id == job_id || job_id.is_empty())
+            .unwrap_or(false);
+        drop(inner);
+        if active_match {
+            let _ = self.job_tx.send(JobCommand::Cancel {
+                job_id: job_id.to_string(),
+            });
+            return true;
+        }
+        false
+    }
+
+    pub fn queue_status(&self, limit: u32) -> (Option<Job>, Vec<Job>) {
+        let inner = self.inner.lock().unwrap();
+        let active = inner.active.clone();
+        let queued: Vec<Job> = inner.queue.iter().take(limit as usize).cloned().collect();
+        (active, queued)
+    }
+
+    /// Recent jobs from the database with live progress merged from memory.
+    pub fn list_jobs(&self, limit: u32) -> Vec<Job> {
+        let db_jobs = self.db.list_recent_jobs(limit.clamp(1, 500));
+        let inner = self.inner.lock().unwrap();
+        db_jobs
+            .into_iter()
+            .map(|mut j| {
+                if let Some(a) = inner.active.as_ref() {
+                    if a.id == j.id {
+                        return a.clone();
+                    }
+                }
+                if let Some(q) = inner.queue.iter().find(|q| q.id == j.id) {
+                    return q.clone();
+                }
+                if let Some(l) = inner.last_completed.as_ref() {
+                    if l.id == j.id {
+                        return l.clone();
+                    }
+                }
+                j.progress_step = 0;
+                j
+            })
+            .collect()
+    }
+
+    pub fn last_completed_clone(&self) -> Option<Job> {
+        self.inner.lock().unwrap().last_completed.clone()
+    }
+
+    pub fn status(&self) -> ServiceStatus {
+        let settings = self.settings_snapshot();
+        let presence = self.presence();
+        let inner = self.inner.lock().unwrap();
+        ServiceStatus {
+            active_user: presence.active_user.clone(),
+            active_session: presence.session_id,
+            session_locked: presence.locked,
+            full_power_background: presence.boost,
+            presence_detail: presence.detail.clone(),
+            version: VERSION.to_string(),
+            uptime_secs: self.started.elapsed().as_secs(),
+            worker: inner.worker.clone(),
+            active_job: inner.active.clone(),
+            queued_jobs: inner.queue.clone(),
+            scheduler_paused: inner.scheduler_paused,
+            wallpaper: inner.wallpaper.clone(),
+            last_completed_job: inner.last_completed.clone(),
+            device_summary: inner.device_summary.clone(),
+            model_summary: inner.model_summary.clone(),
+            service_host: format!(
+                "{} (pid {})",
+                std::env::var("COMPUTERNAME").unwrap_or_else(|_| "local".into()),
+                std::process::id()
+            ),
+            agent_online: inner.agent_online(),
+        }
+        .with_settings_hint(&settings)
+    }
+
+    // ---------------- wallpaper actions ----------------
+
+    pub fn push_action(&self, kind: WallpaperActionKind) -> WallpaperAction {
+        let action = WallpaperAction {
+            id: new_id(),
+            kind,
+            created_at: now_rfc3339(),
+        };
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending_actions.push_back(action.clone());
+        while inner.pending_actions.len() > 32 {
+            inner.pending_actions.pop_front();
+        }
+        inner.wallpaper.pending = true;
+        action
+    }
+
+    /// Called when the agent polls: returns actions to execute and stores the ack.
+    pub fn agent_take_actions(&self, poll: &AgentPoll) -> Vec<WallpaperAction> {
+        let mut inner = self.inner.lock().unwrap();
+        let now = Instant::now();
+        inner.agent_last_seen = Some(now);
+        {
+            let a = inner.agents.entry(poll.session_id).or_default();
+            if !poll.user.is_empty() {
+                a.user = poll.user.clone();
+            }
+            a.last_seen = Some(now);
+            a.idle_secs = poll.idle_secs;
+            a.locked = poll.session_locked;
+        }
+        // A poll from a new interactive session is processed immediately so
+        // user switches cancel the previous user's background work without
+        // waiting for the periodic loop.
+        let _ = self.sync_owner_locked(&mut inner);
+        if !poll.monitors.is_empty() && inner.owner_session == Some(poll.session_id) {
+            inner.monitors = poll.monitors.clone();
+        }
+        if let Some(ack) = &poll.ack {
+            if let Some(action) = inner.inflight.remove(&ack.action_id) {
+                match &action.kind {
+                    WallpaperActionKind::Apply { path, .. } => {
+                        if ack.ok {
+                            inner.wallpaper.last_applied_path = Some(path.clone());
+                            inner.wallpaper.last_applied_at = Some(now_rfc3339());
+                            inner.wallpaper.last_error = None;
+                            if !ack.previous_paths.is_empty() {
+                                inner.previous_wallpapers = ack.previous_paths.clone();
+                            }
+                        } else {
+                            inner.wallpaper.last_error = Some(ack.error.clone());
+                        }
+                    }
+                    WallpaperActionKind::Restore { .. } => {
+                        if ack.ok {
+                            inner.wallpaper.last_error = None;
+                        } else {
+                            inner.wallpaper.last_error = Some(ack.error.clone());
+                        }
+                    }
+                    WallpaperActionKind::Notify { .. } => {}
+                }
+            }
+        }
+        // Only the agent of the current interactive user receives wallpaper
+        // actions; background/disconnected sessions never touch the desktop.
+        if inner.owner_session.is_some() && inner.owner_session != Some(poll.session_id) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            match inner.pending_actions.pop_front() {
+                Some(a) => {
+                    inner.inflight.insert(a.id.clone(), a.clone());
+                    out.push(a);
+                }
+                None => break,
+            }
+        }
+        inner.wallpaper.pending = !inner.pending_actions.is_empty();
+        if inner.agent_last_seen.is_some() {
+            inner.wallpaper.agent_last_seen = Some(now_rfc3339());
+        }
+        if inner.inflight.len() > 64 {
+            // Drop stale inflight entries (agent never acked them).
+            let keep: Vec<String> = inner.inflight.keys().take(32).cloned().collect();
+            inner.inflight.retain(|k, _| keep.contains(k));
+        }
+        out
+    }
+
+    pub fn emit_notify(&self) {
+        let inner = self.inner.lock().unwrap();
+        if inner.wallpaper.pending {
+            return;
+        }
+        drop(inner);
+        self.push_action(WallpaperActionKind::Notify {
+            title: "Wallpaper AI".into(),
+            body: "New wallpaper generated".into(),
+        });
+    }
+}
+
+/// Small helper trait so `status()` can attach the resolved scheduler hint
+/// without exposing settings fields in the public status type.
+trait WithSettingsHint {
+    fn with_settings_hint(self, settings: &Settings) -> ServiceStatus;
+}
+
+impl WithSettingsHint for ServiceStatus {
+    fn with_settings_hint(mut self, settings: &Settings) -> ServiceStatus {
+        if self.device_summary.is_empty() {
+            self.device_summary = format!("{} backend", settings.backend);
+        }
+        self
+    }
+}

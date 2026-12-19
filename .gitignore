@@ -1,0 +1,19 @@
+# Build outputs and packaging artifacts
+/target/
+/build/
+/dist/
+/engines/
+/models/
+*.log
+*.pdb
+*.tmp
+
+# Third-party source checkout (pinned upstream, has its own .git) and downloaded prebuilts
+/inference/
+
+# Local tooling / OS files
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,219 @@
+# Windows service and desktop agent
+
+## Service registration
+
+| Property | Value |
+| --- | --- |
+| Service name | `WallpaperAIService` |
+| Display name | `Wallpaper AI Background Service` |
+| Description | Local AI wallpaper generation background service: job queue, scheduler, inference worker. |
+| Binary | `<install dir>\WallpaperAIService.exe` |
+| Account | `LocalSystem` |
+| Start type | Automatic (delayed start), `sc config ... start= delayed-auto` |
+| Recovery | `restart/5000`, `restart/15000`, `restart/60000`; counter reset `86400` s; `failureflag 1` |
+| IPC | Named pipe `\\.\pipe\WallpaperAI` (local only) |
+
+Registration is performed by:
+
+- the installer (`installer/WallpaperAI.iss`, `InstallService` procedure),
+- `scripts/create-backend-service.ps1` (elevated PowerShell; the dedicated script
+  that creates the backend service and client auto-start entries), or
+- `scripts/install-service.ps1` (thin compatibility wrapper around
+  `create-backend-service.ps1`).
+
+Both run the equivalent of:
+
+```powershell
+sc.exe create WallpaperAIService binPath= "<dir>\WallpaperAIService.exe" start= delayed-auto DisplayName= "Wallpaper AI Background Service" obj= LocalSystem
+sc.exe description WallpaperAIService "Local AI wallpaper generation background service: job queue, scheduler, inference worker."
+sc.exe failure WallpaperAIService reset= 86400 actions= restart/5000/restart/15000/restart/60000
+sc.exe failureflag WallpaperAIService 1
+sc.exe start WallpaperAIService
+```
+
+`start= delayed-auto` sets the delayed-automatic flag (`sc.exe qc` shows
+`AUTO_START (DELAYED)`). The service is not marked as running until `main` has
+created the IPC pipe and registered the SCM status handler (`service.rs`).
+
+## Console mode (development)
+
+```powershell
+$env:WALLPAPER_AI_HOME = 'D:\opencode\WallpaperAI'
+$env:WALLPAPER_AI_DATA_DIR = 'D:\opencode\WallpaperAI\build\test_data'
+$env:RUST_LOG = 'info'
+.\target\release\WallpaperAIService.exe --console
+```
+
+`--console` runs the same core without the SCM dispatcher and logs to stderr as
+well as the log file. Only one process can own the pipe; stop any installed
+service or other console instance first.
+
+## Process lifecycle
+
+1. SCM starts the process with no arguments. The Tokio runtime (3 worker
+   threads) is created after reporting `SERVICE_START_PENDING`.
+2. `AppState` is loaded: settings, SQLite database, model directory, monitor
+   cache, worker metadata. Logs go to `%ProgramData%\WallpaperAI\logs\service.log`
+   (rotating) and to `tracing`.
+3. The named-pipe accept loop starts; the scheduler/idle/rotation background
+   loop starts; the service reports `SERVICE_RUNNING`.
+4. On `SERVICE_CONTROL_STOP`/`SHUTDOWN`, the service signals the worker to
+   shut down, marks an in-flight job as interrupted (so it can be retried),
+   releases the SCM stop event, and reports `SERVICE_STOPPED`.
+5. On `SERVICE_CONTROL_SHUTDOWN` the same shutdown path is used.
+
+The inference worker (`WallpaperAIInferenceWorker.exe`) is spawned lazily or
+on demand by the runner; it is re-spawned after a crash before the next job or
+via "Restart worker" in the GUI / `wai-cli restart-worker`. Worker crashes
+increment `worker.restarts` and never terminate the service.
+
+If the **service process itself** is terminated (e.g. crash), the operating
+system closes the worker's stdin pipe. The worker cancels any active
+generation, waits for the generation thread to stop and exits, so no orphaned
+process keeps the model in memory. SCM restarts the service according to its
+failure actions (5 s, 15 s, 60 s; counter reset after 86400 s). On startup the
+service marks jobs left in a running state as `interrupted`; the next job
+starts a fresh worker. See `docs/TEST_RESULTS.md` §3 (tests 5/5a) for the
+verified timings.
+
+## Client auto-start for every user
+
+Machine-wide `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` values are
+written by the installer and by `scripts\create-backend-service.ps1`:
+
+| Value name | Command | Purpose |
+| --- | --- | --- |
+| `WallpaperAIUserAgent` | `"<install dir>\WallpaperAIUserAgent.exe"` | tray icon, wallpaper apply, presence reporting |
+| `WallpaperAI` | `"<install dir>\WallpaperAI.exe" --autostart` | GUI started hidden in the background |
+
+`HKLM\...\Run` entries are executed at every interactive logon for **every**
+user account on the machine, including accounts created after installation. The
+client processes create their per-user folders under `%LocalAppData%\WallpaperAI`
+on first use, so no per-user registration or Active Setup step is required. The
+script also removes legacy `HKCU\...\Run` entries with the same names so the
+clients are not started twice.
+
+The GUI started with `--autostart` (aliases `--minimized`, `--hidden`) does not
+show its window; a left click on the tray icon (or launching `WallpaperAI.exe`
+again) signals the `Local\WallpaperAI.GuiShow` event and shows it. Only one GUI
+instance exists per desktop session (`Local\WallpaperAI.Gui` mutex).
+
+## Per-user agent startup and tray
+
+- The agent runs in the interactive user session, not as a service.
+- It identifies the user/session, reports online status, active monitors, idle
+  time since last input (`idle_secs`) and desktop lock state (`session_locked`,
+  from `WTSSessionInfoEx` `SessionFlags`) to the service through `AgentPoll`.
+- It applies wallpapers queued by `ApplyWallpaper` / schedule "Apply as
+  wallpaper" using `IDesktopWallpaper` (with `SystemParametersInfoW` fallback),
+  including per-monitor targeting and fit position.
+- **Tray icon**: drawn at runtime by the agent itself (`icon.rs`, GDI
+  `CreateIconIndirect` from a 32×32 RGBA bitmap — a rounded indigo tile with a
+  sun and snow-capped peaks). No external `.ico` or resource compiler is
+  required; the generic application icon is used only if GDI icon creation fails.
+- **Left single click** opens the app window (`Local\WallpaperAI.GuiShow`, or
+  launches `WallpaperAI.exe` when the GUI is not running).
+- **Right click** opens a context menu with exactly three items:
+  - `Generate` — enqueue a job from the current settings (`source = "tray"`,
+    quiet if `Always use quiet mode` is set),
+  - `Generate quiet` — enqueue with `quiet = true`,
+  - `Exit` — signals `Local\WallpaperAI.GuiQuit` and exits the agent loop, so the
+    tray icon disappears. The background service and its jobs keep running.
+- The agent stores a "last applied" wallpaper path in service state so
+  "Restore previous wallpaper" can undo an apply (per-monitor previous paths
+  are reported in `AgentAck`).
+
+## Interactive user, presence and multi-user policy
+
+The service tracks which interactive user currently owns background work and
+whether the user is present:
+
+- **User resolution** (`AppState::presence` / `sync_owner` in `state.rs`):
+  prefers the active console session (`WTSGetActiveConsoleSessionId`) when it
+  has a signed-in user (WTS user name or online agent for that session); falls
+  back to the most recently seen online agent (for RDP-only sessions).
+- **Presence**: lock state and idle seconds come from the online agent for the
+  current session; if the agent is not running, the service uses
+  `WTSSessionInfoEx` lock state and its own idle timer (only meaningful when
+  running interactively in that session).
+- **User active** → background jobs (quiet, schedules, idle, tray) run with
+  quiet limits: `quiet_threads` cores (the lowest selected cores from
+  `cpu_cores`), below-normal priority, VAE tiling, GPU cap `quiet_gpu_limit_mb`
+  passed as `max_vram`, working-memory budget check.
+- **User away** (no input for `away_minutes`) **or desktop locked while a user
+  is signed in** → background jobs are *boosted to full power*: full threads
+  (`cpu_threads` or all logical CPUs), all selected cores, normal priority, no
+  tiling. Every resource check is still enforced: available RAM, free VRAM of
+  the selected GPU (with a 256 MB reserve, GPU backends only), battery policy.
+  Manual (non-background) jobs always run at full power.
+- **CPU core selection**: `Settings.cpu_cores` (`""` = all, or `0,2-5`) is
+  parsed into a 64-bit affinity mask (`parse_core_mask`). The runner sends
+  `affinity_mask` to the worker, which calls `SetProcessAffinityMask` for the
+  duration of the job and restores the previous mask afterwards; thread counts
+  are clamped to the number of selected cores.
+- **Sign-out / user switch**: when a different interactive user appears or the
+  last user signs out, `sync_owner` cancels the previous user's queued
+  background jobs (marked `Cancelled` in the database), sends `Cancel` for an
+  active background job, clears queued wallpaper actions and pending applies,
+  and drops delivery of actions to agents of other sessions. The scheduler only
+  enqueues while a current interactive user exists and serves the new user
+  after a switch. Manual jobs from the old user are not cancelled, but their
+  wallpaper is not applied to another user's desktop (`can_apply_for_job`).
+- `ServiceStatus` exposes `active_user`, `active_session`, `session_locked`,
+  `full_power_background` and `presence_detail`; the GUI Status page shows the
+  interactive user and the current power policy in its status text.
+
+## Directories and permissions
+
+| Path | Contents | Created by |
+| --- | --- | --- |
+| `<install dir>` | binaries, `engines\<backend>\`, docs | installer |
+| `%ProgramData%\WallpaperAI\logs` | service log | installer / service |
+| `%LocalAppData%\WallpaperAI\settings.json` | settings | service/GUI (first use) |
+| `%LocalAppData%\WallpaperAI\wallpaper.db` | SQLite: jobs, history, schedules, models | service |
+| `%LocalAppData%\WallpaperAI\models` | imported model files | installer / service |
+| `%LocalAppData%\WallpaperAI\images` | generated PNG wallpapers | service |
+| `%LocalAppData%\WallpaperAI\logs` | optional per-user logs | installer |
+| `%LocalAppData%\WallpaperAI\tmp` | temporary files | installer |
+
+The installer creates these directories, grants the local `Users` group modify
+rights on `%ProgramData%\WallpaperAI` (shared logs), and leaves
+`%LocalAppData%\WallpaperAI` private to the installing user (inherited profile
+ACL). `LocalSystem` already has full control of user profiles, which is how the
+service reads/writes the interactive user's data from session 0.
+
+When the service runs in session 0 it resolves the active console user's
+profile via `WTSQueryUserToken` + `GetUserProfileDirectoryW`, so the database,
+models and images stay in the user's own profile rather than SYSTEM's. If no
+user is logged on, it falls back to `%ProgramData%\WallpaperAI\userdata`.
+`WALLPAPER_AI_DATA_DIR` overrides this resolution and is intended for isolated
+tests only.
+
+## Logs and diagnostics
+
+- Service log: `%ProgramData%\WallpaperAI\logs\service.log` (rotated at 5 MB;
+  the previous file is kept as `service.log.1`), also visible in the GUI
+  Status & Logs page via `GetLogs`.
+- Worker stderr is captured line-by-line into the service log with a
+  `[worker]` prefix.
+- `sc.exe query WallpaperAIService`, `sc.exe qc WallpaperAIService` and
+  `Get-WinEvent -LogName System` (Service Control Manager events 7036/7031/7034)
+  show SCM state and recovery restarts.
+- `wai-cli status`, `wai-cli logs --lines 200`, `wai-cli metrics`.
+- Per-job policy line in the service log, e.g.
+  `Job <id> policy: mode=quiet (User active ...) threads=1 cores=0x1 ...` or
+  `mode=full (boosted: Desktop locked ...) threads=10 cores=0x3ff ...`, shows
+  the effective power mode, affinity mask, VRAM cap, RAM check and priority.
+
+## Uninstall
+
+The Inno Setup uninstaller or `scripts/uninstall-service.ps1`:
+
+1. stops the service and waits for it to stop,
+2. deletes the service registration (retrying while it is marked for deletion),
+3. removes the `WallpaperAIUserAgent` and `WallpaperAI` Run values,
+4. terminates running `WallpaperAIUserAgent.exe` and `WallpaperAI.exe`
+   processes,
+5. removes installed binaries and the install directory (the installer keeps
+   user data and the data directories; delete `%LocalAppData%\WallpaperAI` and
+   `%ProgramData%\WallpaperAI` manually if a clean wipe is wanted).

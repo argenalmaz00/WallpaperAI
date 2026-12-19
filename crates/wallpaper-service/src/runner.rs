@@ -1,0 +1,797 @@
+//! Job runner: owns the inference worker child process and executes queued
+//! generation jobs one at a time, reporting progress into the shared state.
+
+use crate::state::{new_id, short_id, AppState};
+use serde_json::json;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{mpsc, oneshot};
+use wallpaper_core::*;
+use wallpaper_inference::worker::{WorkerEvent, WorkerRequest};
+use wallpaper_scheduler as sched;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Safety reserves used by the pre-flight memory checks.
+const RAM_MARGIN_MB: u64 = 256;
+const VRAM_MARGIN_MB: u64 = 256;
+
+pub enum JobCommand {
+    Run,
+    Cancel { job_id: String },
+    RestartWorker,
+    Shutdown,
+    Probe {
+        model_id: String,
+        model_path: String,
+        respond: oneshot::Sender<Result<String, String>>,
+    },
+}
+
+struct WorkerProc {
+    child: Child,
+    stdin: ChildStdin,
+    events: mpsc::UnboundedReceiver<WorkerEvent>,
+    pid: u32,
+    alive: bool,
+}
+
+impl WorkerProc {
+    async fn spawn(state: &Arc<AppState>) -> Result<Self, String> {
+        // Installed layout: worker lives next to the service binaries (app_home).
+        // Development layout: the service binary sits in target\<profile>, so
+        // also look next to the running executable.
+        let candidates = [
+            state.app_home.join("WallpaperAIInferenceWorker.exe"),
+            paths::exe_dir().join("WallpaperAIInferenceWorker.exe"),
+        ];
+        let Some(exe) = candidates.into_iter().find(|p| p.is_file()) else {
+            let exe = state.app_home.join("WallpaperAIInferenceWorker.exe");
+            return Err(format!(
+                "Inference worker executable not found: {}",
+                exe.display()
+            ));
+        };
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--stdio")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .kill_on_drop(true);
+        cmd.env("WALLPAPER_AI_LOG", "info");
+        let mut child = cmd.spawn().map_err(|e| format!("spawn worker: {e}"))?;
+        let stdin = child.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
+        let stdout = child.stdout.take().ok_or_else(|| "worker stdout unavailable".to_string())?;
+        let pid = child.id().unwrap_or(0);
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        let t = line.trim();
+                        if t.is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<WorkerEvent>(t) {
+                            Ok(ev) => {
+                                if tx.send(ev).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => {
+                                let preview: String = t.chars().take(200).collect();
+                                tracing::debug!("worker stdout: {preview}");
+                            }
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        });
+        let mut me = Self {
+            child,
+            stdin,
+            events: rx,
+            pid,
+            alive: true,
+        };
+        match tokio::time::timeout(Duration::from_secs(20), me.events.recv()).await {
+            Ok(Some(WorkerEvent::Ready { version, .. })) => {
+                tracing::info!("Inference worker started (pid {pid}, version {version})");
+                Ok(me)
+            }
+            Ok(Some(_)) => Ok(me),
+            Ok(None) => Err("inference worker exited during startup".into()),
+            Err(_) => Err("inference worker did not become ready within 20 seconds".into()),
+        }
+    }
+
+    async fn send(&mut self, value: &serde_json::Value) -> Result<(), String> {
+        let mut line = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        line.push('\n');
+        match self.stdin.write_all(line.as_bytes()).await {
+            Ok(()) => match self.stdin.flush().await {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    self.alive = false;
+                    Err(format!("worker stdin flush failed: {e}"))
+                }
+            },
+            Err(e) => {
+                self.alive = false;
+                Err(format!("worker stdin write failed: {e}"))
+            }
+        }
+    }
+
+    async fn kill(&mut self) {
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await;
+        self.alive = false;
+    }
+
+    async fn exited(&mut self) -> bool {
+        match self.child.try_wait() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(_) => true,
+        }
+    }
+}
+
+fn set_worker_status(state: &Arc<AppState>, f: impl FnOnce(&mut WorkerStatus)) {
+    let mut inner = state.inner.lock().unwrap();
+    f(&mut inner.worker);
+}
+
+pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<JobCommand>) {
+    let mut worker: Option<WorkerProc> = None;
+    let mut restarts: u32 = 0;
+    let mut backoff_ms: u64 = 1500;
+
+    loop {
+        let cmd = match rx.recv().await {
+            Some(c) => c,
+            None => break,
+        };
+        match cmd {
+            JobCommand::Shutdown => {
+                state.inner.lock().unwrap().shutdown = true;
+                if let Some(mut w) = worker.take() {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), w.send(&json!({"type":"Shutdown"}))).await;
+                    w.kill().await;
+                }
+                set_worker_status(&state, |s| {
+                    s.alive = false;
+                    s.pid = None;
+                    s.stage = "stopped".into();
+                });
+                break;
+            }
+            JobCommand::Cancel { job_id } => {
+                if let Some(w) = worker.as_mut() {
+                    let _ = w.send(&json!({"type":"Cancel","job_id":job_id})).await;
+                }
+            }
+            JobCommand::RestartWorker => {
+                if let Some(mut w) = worker.take() {
+                    w.kill().await;
+                }
+                state.inner.lock().unwrap().worker.alive = false;
+                state.inner.lock().unwrap().worker.pid = None;
+                state.inner.lock().unwrap().worker.stage = "idle".into();
+            }
+            JobCommand::Probe { model_id, model_path, respond } => {
+                if state.inner.lock().unwrap().active.is_some() {
+                    let _ = respond.send(Err("The inference worker is busy generating an image".into()));
+                    continue;
+                }
+                let res = probe_with_worker(&state, &mut worker, &model_id, &model_path).await;
+                if let Ok(name) = &res {
+                    tracing::info!("Model {model_id} validated: {name}");
+                }
+                let _ = respond.send(res);
+            }
+            JobCommand::Run => loop {
+                if state.inner.lock().unwrap().shutdown {
+                    return;
+                }
+                let Some(job) = state.take_next_job() else { break };
+                if worker.is_none() {
+                    match WorkerProc::spawn(&state).await {
+                        Ok(w) => {
+                            set_worker_status(&state, |s| {
+                                s.alive = true;
+                                s.pid = Some(w.pid);
+                                s.restarts = restarts;
+                                s.stage = "idle".into();
+                                s.last_error = None;
+                            });
+                            worker = Some(w);
+                            backoff_ms = 1500;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to start inference worker: {e}");
+                            set_worker_status(&state, |s| {
+                                s.alive = false;
+                                s.pid = None;
+                                s.last_error = Some(e.clone());
+                            });
+                            fail_job(&state, job, format!("Inference worker failed to start: {e}"));
+                            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                            backoff_ms = (backoff_ms * 2).min(30_000);
+                            break;
+                        }
+                    }
+                }
+                let stop = run_job(&state, worker.as_mut().unwrap(), &mut rx, job).await;
+                let alive = worker.as_ref().map(|w| w.alive).unwrap_or(false);
+                if !alive {
+                    if let Some(mut w) = worker.take() {
+                        w.kill().await;
+                    }
+                    restarts += 1;
+                    set_worker_status(&state, |s| {
+                        s.alive = false;
+                        s.pid = None;
+                        s.stage = "restarting".into();
+                        s.restarts = restarts;
+                    });
+                    tracing::warn!(
+                        "Inference worker stopped unexpectedly; restarting in {} ms (restart #{restarts})",
+                        backoff_ms
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {},
+                        _ = async {
+                            // Still honour shutdown during the backoff delay.
+                            loop {
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                if state.inner.lock().unwrap().shutdown { break; }
+                            }
+                        } => {}
+                    }
+                    // Respawn eagerly so the worker is ready for the next job.
+                    match WorkerProc::spawn(&state).await {
+                        Ok(w) => {
+                            set_worker_status(&state, |s| {
+                                s.alive = true;
+                                s.pid = Some(w.pid);
+                                s.stage = "idle".into();
+                                s.last_error = None;
+                            });
+                            worker = Some(w);
+                            backoff_ms = 1500;
+                        }
+                        Err(e) => {
+                            tracing::warn!("Worker restart failed: {e}; will retry on next job");
+                            set_worker_status(&state, |s| s.last_error = Some(e));
+                            backoff_ms = (backoff_ms * 2).min(30_000);
+                        }
+                    }
+                } else {
+                    backoff_ms = 1500;
+                }
+                if stop {
+                    return;
+                }
+            },
+        }
+    }
+}
+
+/// Run `ProbeModel` on the worker (spawning one when needed).
+async fn probe_with_worker(
+    state: &Arc<AppState>,
+    worker: &mut Option<WorkerProc>,
+    model_id: &str,
+    model_path: &str,
+) -> Result<String, String> {
+    if worker.is_none() {
+        match WorkerProc::spawn(state).await {
+            Ok(w) => {
+                set_worker_status(state, |s| {
+                    s.alive = true;
+                    s.pid = Some(w.pid);
+                });
+                *worker = Some(w);
+            }
+            Err(e) => return Err(format!("Inference worker failed to start: {e}")),
+        }
+    }
+    let w = worker.as_mut().unwrap();
+    let request_id = new_id();
+    let settings = state.settings_snapshot();
+    let (backend, engine_dir) = state.resolve_backend(&settings, None);
+    let threads = if settings.cpu_threads > 0 {
+        settings.cpu_threads
+    } else {
+        4
+    };
+    let device = state
+        .resolve_device(&settings, None, &backend)
+        .unwrap_or_default();
+    w.send(&json!({
+        "type": "ProbeModel",
+        "request_id": request_id,
+        "model_path": model_path,
+        "engine_dir": engine_dir.to_string_lossy(),
+        "threads": threads,
+        "device": if device.is_empty() { None } else { Some(device) },
+        "vae_path": if settings.vae_path.trim().is_empty() { None } else { Some(settings.vae_path.trim().to_string()) },
+    }))
+    .await?;
+    let deadline = Instant::now() + Duration::from_secs(600);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("Timed out while validating the model".into());
+        }
+        match tokio::time::timeout(left, w.events.recv()).await {
+            Ok(Some(WorkerEvent::ProbeResult {
+                request_id: rid,
+                ok,
+                model_name,
+                supported,
+                message,
+            })) => {
+                if rid == request_id {
+                    return if ok && supported {
+                        Ok(model_name)
+                    } else {
+                        Err(if message.is_empty() {
+                            "Model could not be loaded".into()
+                        } else {
+                            message
+                        })
+                    };
+                }
+            }
+            Ok(Some(_)) => continue,
+            Ok(None) => {
+                w.alive = false;
+                return Err("Inference worker crashed while validating the model".into());
+            }
+            Err(_) => return Err("Timed out while validating the model".into()),
+        }
+    }
+}
+
+fn fail_job(state: &Arc<AppState>, mut job: Job, message: String) {
+    job.status = JobStatus::Failed;
+    job.error = Some(message);
+    job.finished_at = Some(now_rfc3339());
+    job.stage = "failed".into();
+    let _ = state.db.upsert_job(&job);
+    let mut inner = state.inner.lock().unwrap();
+    inner.active = None;
+    inner.last_completed = Some(job);
+    let _ = state.settings_snapshot();
+}
+
+/// Execute one job on the worker. Returns true when the service should stop.
+async fn run_job(
+    state: &Arc<AppState>,
+    worker: &mut WorkerProc,
+    rx: &mut mpsc::UnboundedReceiver<JobCommand>,
+    mut job: Job,
+) -> bool {
+    let started = Instant::now();
+    let settings = state.settings_snapshot();
+    let model = match state.resolve_model(&settings, Some(&job.params.model_id)) {
+        Some(m) => m,
+        None => {
+            fail_job(state, job, "The selected model file is missing".into());
+            return false;
+        }
+    };
+    let backend_override = job.params.backend.as_deref();
+    let (backend_key, engine_dir) = state.resolve_backend(&settings, backend_override);
+    let device = match state.resolve_device(&settings, job.params.device.as_deref(), &backend_key) {
+        Ok(d) => d,
+        Err(e) => {
+            fail_job(state, job, e);
+            return false;
+        }
+    };
+    let on_gpu = backend_key != "cpu";
+
+    // ---- Presence / power policy ----
+    // Quiet jobs save CPU, GPU and memory while the user is active. When the
+    // user is away or the desktop is locked (but a user is still signed in),
+    // background jobs run at full power — after passing every resource check.
+    let presence = state.presence();
+    let quiet_requested = job.params.quiet || settings.quiet_mode;
+    let boosted = quiet_requested && presence.boost;
+    let quiet = quiet_requested && !presence.boost;
+
+    // ---- CPU cores / threads ----
+    let logical = sysinfo::logical_cpu_count().max(1);
+    let sys_mask: u64 = if logical >= 64 { u64::MAX } else { (1u64 << logical) - 1 };
+    let selected = wallpaper_core::settings::parse_core_mask(&settings.cpu_cores).unwrap_or(0) & sys_mask;
+    let quiet_cores = settings.quiet_threads.clamp(1, 64);
+    let (threads, affinity_mask): (u32, u64) = if quiet {
+        let qmask = wallpaper_core::settings::quiet_core_mask(&settings.cpu_cores, quiet_cores) & sys_mask;
+        let qcount = qmask.count_ones().max(1);
+        (qcount.min(quiet_cores).max(1), qmask)
+    } else {
+        let want_threads = if settings.cpu_threads > 0 { settings.cpu_threads } else { logical };
+        let available = if selected != 0 { selected.count_ones() } else { logical };
+        (want_threads.min(available).max(1), selected)
+    };
+    let low_priority = (quiet && settings.quiet_low_priority) || settings.low_priority;
+
+    // ---- Pre-flight resource checks (always enforced) ----
+    // 1. Host memory.
+    let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
+    let ram_need_mb = job.params.estimated_runtime_memory_mb(on_gpu) + RAM_MARGIN_MB;
+    if avail_ram_mb > 0 && avail_ram_mb < ram_need_mb {
+        let msg = format!(
+            "Not enough free memory to start: {avail_ram_mb} MB RAM available, but about {ram_need_mb} MB is required for {}x{} on the {backend_key} backend (includes a {RAM_MARGIN_MB} MB reserve). Close memory-heavy applications or lower the resolution.",
+            job.params.width, job.params.height
+        );
+        fail_job(state, job, msg);
+        return false;
+    }
+    // 2. GPU memory: query the free VRAM of the selected device before loading.
+    let mut vram_limit_mb: Option<u32> = None;
+    let mut vram_note = String::new();
+    if on_gpu {
+        let devices = wallpaper_inference::probe_devices(&engine_dir, &backend_key).unwrap_or_default();
+        let dev = if device.is_empty() {
+            devices.iter().find(|d| d.total_bytes > 0).cloned()
+        } else {
+            devices
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(&device) || d.id.eq_ignore_ascii_case(&device))
+                .cloned()
+        };
+        if let Some(d) = dev.filter(|d| d.total_bytes > 0) {
+            let free_mb = d.free_bytes / (1024 * 1024);
+            let total_mb = d.total_bytes / (1024 * 1024);
+            let need_vram_mb = job.params.estimated_total_memory_mb(model.size_bytes, true) + VRAM_MARGIN_MB;
+            if free_mb < need_vram_mb {
+                let msg = format!(
+                    "Not enough free GPU memory: {} reports {} MB free of {} MB, but the job needs about {} MB of VRAM for the model weights and {}x{} buffers (plus a {} MB reserve). Close GPU-heavy applications, lower the resolution, or select the CPU backend in Settings.",
+                    d.name, free_mb, total_mb, need_vram_mb, job.params.width, job.params.height, VRAM_MARGIN_MB
+                );
+                fail_job(state, job, msg);
+                return false;
+            }
+            vram_note = format!("{free_mb}/{total_mb} MB free VRAM");
+            if quiet && settings.quiet_gpu_limit_mb > 0 {
+                let cap = (settings.quiet_gpu_limit_mb as u64)
+                    .min(free_mb.saturating_sub(VRAM_MARGIN_MB)) as u32;
+                if cap > 0 {
+                    vram_limit_mb = Some(cap);
+                }
+            }
+        }
+    }
+    // 3. Battery policy for background jobs.
+    if job.params.is_background() && settings.pause_on_battery && sysinfo::is_on_battery() {
+        fail_job(
+            state,
+            job,
+            "Not started: the machine is running on battery power and 'Pause schedules on battery' is enabled in Settings".into(),
+        );
+        return false;
+    }
+    tracing::info!(
+        "Job {} policy: mode={} ({}{}), threads={}, cores=0x{:x}, vram_limit={:?} MB, ram_avail={} MB (need {} MB), {}{}",
+        job.id,
+        if quiet { "quiet" } else { "full" },
+        if boosted { "boosted: " } else { "" },
+        presence.detail,
+        threads,
+        affinity_mask,
+        vram_limit_mb,
+        avail_ram_mb,
+        ram_need_mb,
+        if vram_note.is_empty() { String::new() } else { format!("{vram_note}, ") },
+        format!("low_priority={low_priority}")
+    );
+
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let output_path: PathBuf = state
+        .images_dir()
+        .join(format!("wallpaper-{stamp}-{}.png", short_id()));
+
+    set_worker_status(state, |s| {
+        s.stage = "loading".into();
+        s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+        s.loaded_model = Some(model.file_name.clone());
+    });
+    {
+        let mut inner = state.inner.lock().unwrap();
+        if let Some(a) = inner.active.as_mut() {
+            a.stage = "loading".into();
+            a.worker_pid = Some(worker.pid);
+        }
+    }
+
+    let req = json!({
+        "type": "Generate",
+        "job_id": job.id,
+        "params": job.params,
+        "model_path": model.path,
+        "engine_dir": engine_dir.to_string_lossy(),
+        "threads": threads,
+        "quiet": quiet,
+        "low_priority": low_priority,
+        "affinity_mask": affinity_mask,
+        "vram_limit_mb": vram_limit_mb,
+        "device": if device.is_empty() { None } else { Some(device) },
+        "vae_path": if settings.vae_path.trim().is_empty() { None } else { Some(settings.vae_path.trim().to_string()) },
+        "output_path": output_path.to_string_lossy(),
+    });
+    if let Err(e) = worker.send(&req).await {
+        mark_interrupted(state, &mut job, format!("Could not send the job to the inference worker: {e}"));
+        return false;
+    }
+
+    let mut cancel_requested = false;
+    loop {
+        tokio::select! {
+            ev = worker.events.recv() => {
+                match ev {
+                    Some(WorkerEvent::Loading { .. }) => {
+                        update_progress(state, &job.id, "loading", 0, 0, started);
+                    }
+                    Some(WorkerEvent::Progress { job_id, stage, step, total }) => {
+                        if job_id == job.id {
+                            let st = if stage == "sampling" || stage == "loading" { stage.as_str() } else { "sampling" };
+                            update_progress(state, &job.id, st, step.max(0) as u32, total.max(0) as u32, started);
+                            set_worker_status(state, |s| s.stage = st.to_string());
+                        }
+                    }
+                    Some(WorkerEvent::Done { job_id, output_path: out, width, height, seed, model_name, backend, duration_ms }) => {
+                        if job_id != job.id { continue; }
+                        complete_job(state, &settings, &mut job, &out, width, height, seed, &model_name, &backend, duration_ms);
+                        set_worker_status(state, |s| s.stage = "idle".into());
+                        return false;
+                    }
+                    Some(WorkerEvent::Error { job_id, message, cancelled }) => {
+                        if job_id != job.id && !job_id.is_empty() { continue; }
+                        finish_with_error(state, job, message, cancelled || cancel_requested, started);
+                        set_worker_status(state, |s| { s.stage = "idle".into(); s.last_error = Some("see job error".into()); });
+                        return false;
+                    }
+                    Some(WorkerEvent::Bye) | None => {
+                        mark_interrupted(state, &mut job, "Inference worker exited unexpectedly (crash or out of memory). The job was marked interrupted; use Retry to run it again.".into());
+                        return false;
+                    }
+                    Some(_) => {}
+                }
+            }
+            cmd = rx.recv() => {
+                match cmd {
+                    Some(JobCommand::Cancel { job_id }) => {
+                        if job_id == job.id || job_id.is_empty() {
+                            if !cancel_requested {
+                                cancel_requested = true;
+                                let _ = worker.send(&json!({"type":"Cancel","job_id":job.id})).await;
+                                update_progress(state, &job.id, "cancelling", 0, 0, started);
+                            }
+                        }
+                        // Cancelling a different, still-queued job is handled by
+                        // the server/state layer.
+                    }
+                    Some(JobCommand::Shutdown) => {
+                        state.inner.lock().unwrap().shutdown = true;
+                        let _ = worker.send(&json!({"type":"Cancel","job_id":job.id})).await;
+                        // Wait briefly for the worker to acknowledge cancellation.
+                        let _ = tokio::time::timeout(Duration::from_secs(3), worker.events.recv()).await;
+                        mark_interrupted(state, &mut job, "Service stopped while the job was running".into());
+                        return true;
+                    }
+                    Some(JobCommand::RestartWorker) => {
+                        worker.kill().await;
+                        mark_interrupted(state, &mut job, "Inference worker was restarted while the job was running".into());
+                        return false;
+                    }
+                    Some(JobCommand::Probe { respond, .. }) => {
+                        let _ = respond.send(Err("The inference worker is busy generating an image".into()));
+                    }
+                    Some(JobCommand::Run) => {}
+                    None => {
+                        worker.kill().await;
+                        mark_interrupted(state, &mut job, "Service shutting down".into());
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn update_progress(state: &Arc<AppState>, job_id: &str, stage: &str, step: u32, total: u32, started: Instant) {
+    let elapsed = started.elapsed().as_millis() as u64;
+    let mut inner = state.inner.lock().unwrap();
+    if let Some(a) = inner.active.as_mut() {
+        if a.id == job_id {
+            a.stage = stage.to_string();
+            a.progress_step = step;
+            a.progress_total = total;
+            a.elapsed_ms = elapsed;
+        }
+    }
+}
+
+fn mark_interrupted(state: &Arc<AppState>, job: &mut Job, message: String) {
+    job.status = JobStatus::Interrupted;
+    job.error = Some(message);
+    job.finished_at = Some(now_rfc3339());
+    job.stage = "interrupted".into();
+    let _ = state.db.upsert_job(job);
+    let mut inner = state.inner.lock().unwrap();
+    inner.active = None;
+    inner.last_completed = Some(job.clone());
+    inner.worker.alive = false;
+}
+
+fn finish_with_error(state: &Arc<AppState>, mut job: Job, message: String, cancelled: bool, started: Instant) {
+    job.status = if cancelled { JobStatus::Cancelled } else { JobStatus::Failed };
+    job.error = Some(if cancelled { "Cancelled".into() } else { message });
+    job.finished_at = Some(now_rfc3339());
+    job.stage = if cancelled { "cancelled" } else { "failed" }.into();
+    job.elapsed_ms = started.elapsed().as_millis() as u64;
+    let _ = state.db.upsert_job(&job);
+    let mut inner = state.inner.lock().unwrap();
+    inner.active = None;
+    inner.last_completed = Some(job);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn complete_job(
+    state: &Arc<AppState>,
+    settings: &Settings,
+    job: &mut Job,
+    output_path: &str,
+    width: u32,
+    height: u32,
+    seed: i64,
+    model_name: &str,
+    backend: &str,
+    duration_ms: u64,
+) {
+    let history = HistoryRecord {
+        id: new_id(),
+        job_id: job.id.clone(),
+        prompt: job.params.prompt.clone(),
+        negative_prompt: job.params.negative_prompt.clone(),
+        model_id: job.params.model_id.clone(),
+        model_name: model_name.to_string(),
+        backend: backend.to_string(),
+        device: job.params.device.clone().unwrap_or_default(),
+        seed,
+        width,
+        height,
+        steps: job.params.steps,
+        cfg_scale: job.params.cfg_scale,
+        sampler: job.params.sampler.clone(),
+        created_at: now_rfc3339(),
+        image_path: output_path.to_string(),
+        duration_ms,
+        status: "completed".into(),
+        error: String::new(),
+    };
+    if let Err(e) = state.db.insert_history(&history) {
+        tracing::error!("Failed to save history record: {e}");
+    }
+    // Refresh model metadata after a successful load.
+    if let Some(mut m) = state.db.get_model(&job.params.model_id) {
+        if m.status != "ready" || m.family != model_name {
+            m.status = "ready".into();
+            m.family = model_name.to_string();
+            m.message.clear();
+            let _ = state.db.upsert_model(&m);
+        }
+    }
+    job.status = JobStatus::Completed;
+    job.image_path = Some(output_path.to_string());
+    job.history_id = Some(history.id.clone());
+    job.finished_at = Some(now_rfc3339());
+    job.stage = "completed".into();
+    job.progress_step = job.params.steps;
+    job.progress_total = job.params.steps;
+    job.elapsed_ms = duration_ms;
+    let _ = state.db.upsert_job(job);
+
+    let wants_apply = job.params.auto_apply
+        || (job.params.source.starts_with("schedule") && settings.apply_after_scheduled)
+        || (job.params.source == "manual" && settings.apply_after_manual);
+    // Never apply to the desktop of a different user than the one who started the job.
+    let owner_ok = state.can_apply_for_job(&job.id);
+    if wants_apply && !owner_ok {
+        tracing::info!(
+            "Job {} finished but its wallpaper was not applied: no matching interactive user session is active",
+            job.id
+        );
+    }
+    let should_apply = wants_apply && owner_ok;
+
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.active = None;
+        inner.last_completed = Some(job.clone());
+        if !should_apply {
+            // nothing else to do
+        }
+    }
+    state.refresh_summaries();
+    tracing::info!(
+        "Job {} completed in {} ms: {} ({}x{}, seed {})",
+        job.id,
+        duration_ms,
+        output_path,
+        width,
+        height,
+        seed
+    );
+    if should_apply {
+        state.push_action(WallpaperActionKind::Apply {
+            path: output_path.to_string(),
+            monitor_id: settings.wallpaper_monitor.clone(),
+            fit: settings.wallpaper_fit.clone(),
+        });
+        if settings.notifications_enabled {
+            state.push_action(WallpaperActionKind::Notify {
+                title: "Wallpaper AI".into(),
+                body: format!("Wallpaper updated: {}", job.params.prompt.chars().take(80).collect::<String>()),
+            });
+        }
+    } else if settings.notifications_enabled {
+        state.push_action(WallpaperActionKind::Notify {
+            title: "Wallpaper AI".into(),
+            body: "Image generated".into(),
+        });
+    }
+}
+
+/// Shared helper used by the scheduler loops to build a job's params.
+pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String) -> GenerationParams {
+    let p = &schedule.params;
+    GenerationParams {
+        prompt,
+        negative_prompt: if schedule.negative_prompt.trim().is_empty() {
+            settings.negative_prompt.clone()
+        } else {
+            schedule.negative_prompt.clone()
+        },
+        model_id: settings.default_model_id.clone(),
+        width: p.width.filter(|v| *v >= 64).unwrap_or(settings.width),
+        height: p.height.filter(|v| *v >= 64).unwrap_or(settings.height),
+        steps: p.steps.filter(|v| *v > 0).unwrap_or(settings.steps),
+        cfg_scale: p.cfg_scale.unwrap_or(settings.cfg_scale),
+        seed: p.seed.unwrap_or(-1),
+        sampler: p.sampler.clone().unwrap_or_else(|| settings.sampler.clone()),
+        scheduler: settings.scheduler.clone(),
+        backend: None,
+        device: None,
+        quiet: p.quiet || settings.quiet_mode || matches!(schedule.mode.as_str(), "random" | "interval"),
+        auto_apply: p.apply_wallpaper || settings.apply_after_scheduled,
+        source: format!("schedule:{}", schedule.id),
+        schedule_id: Some(schedule.id.clone()),
+    }
+}
+
+/// Called by the scheduler loop when a schedule is due.
+pub fn fire_schedule(state: &Arc<AppState>, schedule: &Schedule, rng: &mut impl rand::Rng) {
+    let settings = state.settings_snapshot();
+    let prompt = sched::schedule_prompt(schedule, &settings.hemisphere, rng);
+    let params = schedule_params(schedule, &settings, prompt);
+    match state.enqueue_job(params, 1) {
+        Ok(job) => tracing::info!("Schedule '{}' queued job {}", schedule.name, job.id),
+        Err(e) => tracing::warn!("Schedule '{}' could not enqueue a job: {e}", schedule.name),
+    }
+}
+
+#[allow(dead_code)]
+pub fn unused_request_marker(_: WorkerRequest) {}

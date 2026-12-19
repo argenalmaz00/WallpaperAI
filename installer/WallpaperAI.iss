@@ -1,0 +1,189 @@
+; Wallpaper AI - Inno Setup installer script
+; Build with: "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\WallpaperAI.iss
+; Expects staged files in ..\dist\WallpaperAI (created by scripts\build.ps1).
+
+#define MyAppName "Wallpaper AI"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "Wallpaper AI"
+#define MyAppExeName "WallpaperAI.exe"
+#define MyServiceName "WallpaperAIService"
+#define MyServiceDisplay "Wallpaper AI Background Service"
+
+[Setup]
+AppId={{8E9C3B2A-5D1F-4B8E-9A42-7C0E5F1D6B77}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={autopf}\WallpaperAI
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+DisableDirPage=no
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+OutputDir=..\dist
+OutputBaseFilename=WallpaperAI-Setup
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+SetupLogging=yes
+UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
+VersionInfoVersion=1.0.0.0
+VersionInfoDescription=Wallpaper AI Setup
+VersionInfoProductName=Wallpaper AI
+CloseApplications=yes
+RestartApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+
+[Files]
+; Rust binaries
+Source: "..\dist\WallpaperAI\WallpaperAI.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\WallpaperAI\WallpaperAIService.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\WallpaperAI\WallpaperAIUserAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\WallpaperAI\WallpaperAIInferenceWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Inference engines (stable-diffusion.cpp builds). CPU always; CUDA/Vulkan only if built.
+Source: "..\dist\WallpaperAI\engines\cpu\*"; DestDir: "{app}\engines\cpu"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\WallpaperAI\engines\cuda\*"; DestDir: "{app}\engines\cuda"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "..\dist\WallpaperAI\engines\vulkan\*"; DestDir: "{app}\engines\vulkan"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; Documentation
+Source: "..\dist\WallpaperAI\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\dist\WallpaperAI\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+
+[Dirs]
+; Machine-wide service data (logs).
+Name: "{commonappdata}\WallpaperAI"; Flags: uninsneveruninstall
+Name: "{commonappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
+; Per-user data directories for the installing user. Never removed on uninstall.
+Name: "{localappdata}\WallpaperAI"; Flags: uninsneveruninstall
+Name: "{localappdata}\WallpaperAI\models"; Flags: uninsneveruninstall
+Name: "{localappdata}\WallpaperAI\images"; Flags: uninsneveruninstall
+Name: "{localappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
+Name: "{localappdata}\WallpaperAI\tmp"; Flags: uninsneveruninstall
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+; Desktop clients start at every interactive logon for every user (including
+; accounts created after installation): the tray agent and the hidden GUI.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WallpaperAIUserAgent"; ValueData: """{app}\WallpaperAIUserAgent.exe"""; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WallpaperAI"; ValueData: """{app}\WallpaperAI.exe"" --autostart"; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch Wallpaper AI"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function RunSc(const Params: String): Integer;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := ResultCode;
+end;
+
+procedure RunQuiet(const FileName, Params: String);
+var
+  ResultCode: Integer;
+begin
+  Exec(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure InstallService;
+var
+  I: Integer;
+  Rc: Integer;
+  BinPath: String;
+begin
+  // Remove a stale registration from an earlier install so binPath is refreshed.
+  // A service with an active worker can take a moment to stop; retry delete
+  // until it is removed (0) or was not installed (1060), then retry create
+  // while a deleted service is still marked for deletion (1073).
+  RunSc('stop {#MyServiceName}');
+  for I := 1 to 30 do
+  begin
+    Rc := RunSc('delete {#MyServiceName}');
+    if (Rc = 0) or (Rc = 1060) then
+      Break;
+    Sleep(500);
+  end;
+  Sleep(300);
+
+  BinPath := AddQuotes(ExpandConstant('{app}\WallpaperAIService.exe'));
+  Rc := 1073;
+  for I := 1 to 20 do
+  begin
+    Rc := RunSc('create {#MyServiceName} binPath= ' + BinPath +
+                ' start= delayed-auto DisplayName= ' + AddQuotes('{#MyServiceDisplay}') +
+                ' obj= LocalSystem');
+    if Rc = 0 then
+      Break;
+    Sleep(500);
+  end;
+  if Rc <> 0 then
+  begin
+    MsgBox('The background service could not be registered (sc.exe exit code ' + IntToStr(Rc) + ').' + #13#10 +
+           'You can register it later by running scripts\install-service.ps1 as administrator.', mbError, MB_OK);
+    Exit;
+  end;
+  RunSc('description {#MyServiceName} "Local AI wallpaper generation background service: job queue, scheduler, inference worker."');
+  // Automatic recovery: restart after 5s, 15s and 60s. Reset counters after a day.
+  RunSc('failure {#MyServiceName} reset= 86400 actions= restart/5000/restart/15000/restart/60000');
+  RunSc('failureflag {#MyServiceName} 1');
+  RunSc('start {#MyServiceName}');
+end;
+
+procedure RemoveService;
+var
+  I: Integer;
+  Rc: Integer;
+begin
+  RunSc('stop {#MyServiceName}');
+  // Deleting a service that is still stopping can fail; retry for a while.
+  // Exit code 1060 means the service is not installed (nothing to delete).
+  for I := 1 to 30 do
+  begin
+    Rc := RunSc('delete {#MyServiceName}');
+    if (Rc = 0) or (Rc = 1060) then
+      Break;
+    Sleep(500);
+  end;
+  // Stop the per-user agent (and any GUI still running from Program Files).
+  RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WallpaperAIUserAgent.exe');
+  RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WallpaperAI.exe');
+end;
+
+procedure SetPermissions;
+begin
+  // Machine-wide log directory: members of the local Users group may modify it
+  // so the service (LocalSystem) and per-user tools can both write/read logs.
+  // SID *S-1-5-32-545 is BUILTIN\Users (locale independent).
+  // Per-user data in {localappdata} is created in the installing user's profile
+  // and inherits that profile's ACL (owner has full control); it is not opened
+  // to other local users.
+  RunQuiet(ExpandConstant('{sys}\icacls.exe'),
+           '"' + ExpandConstant('{commonappdata}\WallpaperAI') + '" /grant *S-1-5-32-545:(OI)(CI)M /T /C');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SetPermissions;
+    InstallService;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RemoveService;
+end;

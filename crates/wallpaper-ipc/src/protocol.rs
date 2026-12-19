@@ -1,0 +1,111 @@
+//! Control protocol between the GUI / user agent and the Wallpaper AI service.
+//!
+//! Messages are JSON encoded and framed with a 4-byte little-endian length
+//! prefix. Large binary data (images) is never embedded: only validated local
+//! file paths or history ids cross the pipe.
+
+use serde::{Deserialize, Serialize};
+use wallpaper_core::*;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Request {
+    Ping,
+    GetStatus,
+    GetModels,
+    /// Validate and copy a model file into the library (or register an existing one).
+    ImportModel { path: String },
+    RemoveModel { model_id: String },
+    GetDevices,
+    GetSettings,
+    UpdateSettings { settings: Settings },
+    GenerateImage {
+        params: GenerationParams,
+        #[serde(default)]
+        priority: Option<i32>,
+    },
+    CancelGeneration { job_id: String },
+    RetryJob { job_id: String },
+    RemoveJob { job_id: String },
+    GetJobs {
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    PauseScheduling { paused: bool },
+    GetHistory {
+        query: HistoryQuery,
+    },
+    DeleteHistory {
+        id: String,
+        #[serde(default)]
+        delete_file: bool,
+    },
+    GetSchedules,
+    CreateSchedule { schedule: Schedule },
+    UpdateSchedule { schedule: Schedule },
+    DeleteSchedule { id: String },
+    RunScheduleNow { id: String },
+    ApplyWallpaper {
+        path: String,
+        #[serde(default)]
+        fit: Option<String>,
+        #[serde(default)]
+        monitor_id: Option<String>,
+    },
+    RestorePreviousWallpaper,
+    RestartWorker,
+    GetLogs {
+        #[serde(default)]
+        lines: Option<u32>,
+    },
+    GetSystemMetrics,
+    /// Periodic polling from the per-user agent running in the interactive session.
+    AgentPoll { poll: AgentPoll },
+    /// Validate that a model can be loaded by the default engine build.
+    ProbeModel { model_id: String },
+    GetMonitors,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Response {
+    Ok,
+    Pong { version: String },
+    Status { status: ServiceStatus },
+    Models { models: Vec<ModelRecord>, models_dir: String },
+    Devices { devices: Vec<DeviceInfo> },
+    Settings { settings: Settings },
+    Job { job: Job },
+    Jobs { jobs: Vec<Job> },
+    History { items: Vec<HistoryRecord> },
+    Schedules { schedules: Vec<Schedule> },
+    Logs { lines: Vec<String> },
+    Metrics { metrics: SystemMetrics },
+    AgentActions { actions: Vec<WallpaperAction>, scheduler_paused: bool },
+    Monitors { monitors: Vec<MonitorInfo> },
+    ProbeResult { ok: bool, model_name: String, message: String },
+    Error { code: String, message: String },
+}
+
+impl Response {
+    pub fn error(code: &str, message: impl Into<String>) -> Self {
+        Response::Error { code: code.to_string(), message: message.into() }
+    }
+    pub fn is_error(&self) -> bool {
+        matches!(self, Response::Error { .. })
+    }
+}
+
+/// Convenience trait for turning `Response::Error` into `Err(String)`.
+pub trait ResponseExt {
+    fn into_result(self) -> Result<Response, String>;
+}
+
+impl ResponseExt for Response {
+    fn into_result(self) -> Result<Response, String> {
+        match self {
+            Response::Error { message, .. } => Err(message),
+            other => Ok(other),
+        }
+    }
+}

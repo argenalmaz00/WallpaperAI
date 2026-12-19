@@ -1,0 +1,183 @@
+# Build and packaging
+
+All commands are PowerShell 5.1+ from the repository root (`D:\opencode\WallpaperAI`).
+No Python runtime is needed to run the product; Python is only used by
+`scripts/gen_vocab_data.py` when the C++ engine is rebuilt from source.
+
+## Prerequisites
+
+Common:
+
+- Windows 10/11 x64.
+- Rust stable with the MSVC toolchain (`cargo`, `rustc`), e.g. via rustup.
+- Visual Studio 2022 Build Tools with "Desktop development with C++"
+  (`cl.exe`, bundled CMake and Ninja). `scripts/msvc_env.bat` loads this
+  environment; adjust the paths in that file if Visual Studio is installed
+  elsewhere.
+- Python 3 (build-time only; regenerating `build/vocab_data`).
+- Inno Setup 6 (`ISCC.exe`) — only to produce `dist/WallpaperAI-Setup.exe`
+  (for example `choco install innosetup -y`). Without it the build and tests
+  still run; installer compilation is skipped with a warning.
+
+Backend-specific:
+
+- CPU: nothing beyond the C++ Build Tools.
+- CUDA: NVIDIA CUDA Toolkit (`nvcc`, `CUDA_PATH` set) for a local engine build.
+- Vulkan: Vulkan SDK (`VULKAN_SDK`, `glslc`, headers, `vulkan-1.lib`).
+
+CUDA and Vulkan are optional; a CPU-only build never requires either toolkit.
+
+## Engine sources and pinned revision
+
+`inference/stable-diffusion.cpp` is pinned at commit
+`4aaf34b9868d73d60405e241e1f448428e38f941` (tag `master-1260-4aaf34b`).
+If the directory is missing, clone it and check out that revision:
+
+```powershell
+git clone https://github.com/leejet/stable-diffusion.cpp inference/stable-diffusion.cpp
+git -C inference/stable-diffusion.cpp checkout 4aaf34b9868d73d60405e241e1f448428e38f941
+```
+
+Local modification: `src/tokenizers/vocab.cpp` is patched (see
+`patches/vocab.cpp` and `patches/vocab.cpp.upstream`) to load tokenizer data at
+runtime from `<engine dir>\vocab_data\*.bin`. This avoids MSVC `C1060`
+(compiler out of heap space) on machines with limited RAM. Generate the data
+files with:
+
+```powershell
+python scripts\gen_vocab_data.py inference\stable-diffusion.cpp build\vocab_data
+```
+
+`scripts/build_engine.ps1` stages these files into `engines\<backend>\vocab_data`
+next to `stable-diffusion.dll`. The data must ship with every engine.
+
+## Engine build
+
+```powershell
+# CPU only (default)
+.\scripts\build_engine.ps1 -Backends cpu -Jobs 2
+
+# other backends, if the toolchains are installed
+.\scripts\build_engine.ps1 -Backends cuda -Jobs 1
+.\scripts\build_engine.ps1 -Backends vulkan -Jobs 2
+
+# force a rebuild
+.\scripts\build_engine.ps1 -Backends cpu -Jobs 2 -Force
+```
+
+Outputs per backend (staged into `engines\<backend>\` and left in
+`inference\stable-diffusion.cpp\build\<backend>\bin\`):
+
+- `stable-diffusion.dll` (shared library loaded by the Rust worker),
+- `vocab_data\*.bin` (8 tokenizer data files, ~27.8 MB),
+- `sd-cli.exe`, `sd-server.exe` (diagnostics; not required at runtime).
+
+`GGML_NATIVE=ON` is used for the CPU build so the engine targets the local CPU
+features (AVX on the Xeon E5-2680 v2 test machine). On machines with older CPUs,
+rebuild on the target machine or turn `GGML_NATIVE` off.
+
+## Full build script
+
+```powershell
+.\scripts\build.ps1                     # detect tools/backends, stage engine, release build, tests, package, installer
+.\scripts\build.ps1 -SkipEngine         # reuse engines\<backend>\ already staged
+.\scripts\build.ps1 -SkipTests          # compile only
+.\scripts\build.ps1 -SkipSmoke          # cargo test only, skip real generation smoke test
+.\scripts\build.ps1 -SkipInstaller      # do not run ISCC
+.\scripts\build.ps1 -Backends cpu,cuda -Jobs 1
+.\scripts\build.ps1 -DebugBuild         # debug profile instead of release
+```
+
+What it does:
+
+1. Verifies `cargo`/`rustc`, git, MSVC/CMake/Ninja, Python, `ISCC.exe`.
+2. Prints detected GPU(s), CUDA toolchain and Vulkan SDK availability.
+3. Calls `scripts/build_engine.ps1` for the requested backends.
+4. Runs `cargo build [--release] --workspace` and builds the `wai-cli`
+   diagnostic example from `wallpaper-ipc`.
+5. Runs `cargo test --workspace --lib` and (unless skipped) `tests\smoke.ps1`
+   which starts the service in console mode with isolated data and performs
+   real CPU generation through the worker.
+6. Stages `dist\WallpaperAI\` with the four binaries, `tools\wai-cli.exe`,
+   `engines\<backend>\` for the requested backends and documentation.
+7. If `ISCC.exe` is present, compiles `installer\WallpaperAI.iss` into
+   `dist\WallpaperAI-Setup.exe`.
+
+On low-RAM machines (the 8 GB test machine), set `-Jobs 1` for the C++ build
+and `$env:CARGO_BUILD_JOBS = '1'` for Cargo. Parallel `rustc` invocations can
+abort with `STATUS_STACK_BUFFER_OVERRUN` when RAM is exhausted. Also unset any
+`http_proxy`/`https_proxy` variables that break crates.io access in restricted
+environments.
+
+## Manual Rust build
+
+```powershell
+$env:http_proxy = $null; $env:https_proxy = $null
+cargo build --release --workspace
+cargo build --release -p wallpaper-ipc --example wai-cli
+cargo test --workspace --lib
+```
+
+Binaries in `target\release\`:
+
+| Binary | Crate |
+| --- | --- |
+| `WallpaperAI.exe` | `crates/wallpaper-gui` (bin name `WallpaperAI`) |
+| `WallpaperAIService.exe` | `crates/wallpaper-service` |
+| `WallpaperAIUserAgent.exe` | `crates/wallpaper-agent` |
+| `WallpaperAIInferenceWorker.exe` | `crates/wallpaper-inference` |
+| `examples\wai-cli.exe` | `crates/wallpaper-ipc` (diagnostics/tests) |
+
+Running from `target\release` during development requires the engine and model
+layout. The worker is looked up in the service's `app_home` and then next to
+the service executable. Either copy `engines\` beside the binaries or set:
+
+```powershell
+$env:WALLPAPER_AI_HOME = 'D:\opencode\WallpaperAI'
+$env:WALLPAPER_AI_DATA_DIR = 'D:\opencode\WallpaperAI\build\test_data'
+```
+
+`WALLPAPER_AI_DATA_DIR` overrides the per-user data directory and is intended
+for isolated tests. For a realistic test, hard-link or copy the model into
+`<data dir>\models\`.
+
+## Installer
+
+The Inno Setup script is `installer\WallpaperAI.iss`. It:
+
+- installs the four binaries into `{autopf}\WallpaperAI` and the engine
+  directories (`engines\cpu`, and `engines\cuda` / `engines\vulkan` only when
+  present in `dist\WallpaperAI`),
+- creates `%ProgramData%\WallpaperAI\logs` and per-user
+  `%LocalAppData%\WallpaperAI\{models,images,logs,tmp}`,
+- registers `WallpaperAIService` with `sc.exe` (display name
+  "Wallpaper AI Background Service", `start= delayed-auto`, `obj= LocalSystem`)
+  and configures recovery actions `restart/5000/restart/15000/restart/60000`,
+  `reset= 86400`, `failureflag 1`, then starts the service,
+- registers the per-user agent autostart under
+  `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` value
+  `WallpaperAIUserAgent`,
+- creates Start Menu shortcuts (and an optional desktop shortcut),
+- does **not** download models and does **not** start any generation job.
+
+Compile it manually after staging `dist\WallpaperAI`:
+
+```powershell
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\WallpaperAI.iss
+# -> dist\WallpaperAI-Setup.exe
+```
+
+Uninstall stops and deletes the service, removes the agent Run entry, kills
+running agent/GUI processes, removes installed files, and keeps user data
+(models, images, history, logs) and the data directories.
+
+Alternative manual/service scripts (also run elevated):
+
+```powershell
+.\scripts\install-service.ps1                              # register HKLM Run + service, start
+.\scripts\install-service.ps1 -InstallDir "C:\Program Files\WallpaperAI" -NoStart
+.\scripts\uninstall-service.ps1                            # stop/delete service, remove Run entry
+```
+
+The status of CUDA/Vulkan engine builds is recorded in `docs\LIMITATIONS.md`
+and `docs\TEST_RESULTS.md`.

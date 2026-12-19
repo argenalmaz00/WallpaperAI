@@ -1,0 +1,360 @@
+//! SQLite persistence for history, jobs, schedules, models and small key/value state.
+
+use crate::types::*;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::sync::Mutex;
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+fn map_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
+    let params_json: String = row.get(3)?;
+    let params: GenerationParams = serde_json::from_str(&params_json).unwrap_or_default();
+    let status: String = row.get(1)?;
+    Ok(Job {
+        id: row.get(0)?,
+        status: JobStatus::parse(&status),
+        priority: row.get(2)?,
+        params,
+        created_at: row.get(4)?,
+        started_at: row.get(5)?,
+        finished_at: row.get(6)?,
+        error: row.get(7)?,
+        image_path: row.get(8)?,
+        history_id: row.get(9)?,
+        attempts: row.get::<_, i64>(10)? as u32,
+        stage: row.get(11)?,
+        progress_step: row.get::<_, i64>(12)? as u32,
+        progress_total: row.get::<_, i64>(13)? as u32,
+        elapsed_ms: row.get::<_, i64>(14)? as u64,
+        worker_pid: None,
+    })
+}
+
+fn map_history(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRecord> {
+    Ok(HistoryRecord {
+        id: row.get(0)?,
+        job_id: row.get(1)?,
+        prompt: row.get(2)?,
+        negative_prompt: row.get(3)?,
+        model_id: row.get(4)?,
+        model_name: row.get(5)?,
+        backend: row.get(6)?,
+        device: row.get(7)?,
+        seed: row.get(8)?,
+        width: row.get::<_, i64>(9)? as u32,
+        height: row.get::<_, i64>(10)? as u32,
+        steps: row.get::<_, i64>(11)? as u32,
+        cfg_scale: row.get(12)?,
+        sampler: row.get(13)?,
+        created_at: row.get(14)?,
+        image_path: row.get(15)?,
+        duration_ms: row.get::<_, i64>(16)? as u64,
+        status: row.get(17)?,
+        error: row.get(18)?,
+    })
+}
+
+fn map_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
+    let params_json: String = row.get(6)?;
+    let params: ScheduleParams = serde_json::from_str(&params_json).unwrap_or_default();
+    Ok(Schedule {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        mode: row.get(2)?,
+        enabled: row.get::<_, i64>(3)? != 0,
+        prompt: row.get(4)?,
+        negative_prompt: row.get(5)?,
+        params,
+        next_run_at: row.get(7)?,
+        last_run_at: row.get(8)?,
+        created_at: row.get(9)?,
+    })
+}
+
+fn map_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelRecord> {
+    Ok(ModelRecord {
+        id: row.get(0)?,
+        file_name: row.get(1)?,
+        path: row.get(2)?,
+        size_bytes: row.get::<_, i64>(3)? as u64,
+        family: row.get(4)?,
+        status: row.get(5)?,
+        message: row.get(6)?,
+        added_at: row.get(7)?,
+        is_default: false,
+    })
+}
+
+const JOB_COLS: &str = "id,status,priority,params_json,created_at,started_at,finished_at,error,image_path,history_id,attempts,stage,progress_step,progress_total,elapsed_ms";
+const HISTORY_COLS: &str = "id,job_id,prompt,negative_prompt,model_id,model_name,backend,device,seed,width,height,steps,cfg_scale,sampler,created_at,image_path,duration_ms,status,error";
+const SCHEDULE_COLS: &str = "id,name,mode,enabled,prompt,negative_prompt,params_json,next_run_at,last_run_at,created_at";
+const MODEL_COLS: &str = "id,file_name,path,size_bytes,family,status,message,added_at";
+
+impl Db {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let db = Self { conn: Mutex::new(conn) };
+        db.init()?;
+        Ok(db)
+    }
+
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        let db = Self { conn: Mutex::new(conn) };
+        db.init()?;
+        Ok(db)
+    }
+
+    fn init(&self) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS history (
+                id TEXT PRIMARY KEY, job_id TEXT NOT NULL, prompt TEXT NOT NULL, negative_prompt TEXT NOT NULL,
+                model_id TEXT NOT NULL, model_name TEXT NOT NULL, backend TEXT NOT NULL, device TEXT NOT NULL,
+                seed INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, steps INTEGER NOT NULL,
+                cfg_scale REAL NOT NULL, sampler TEXT NOT NULL, created_at TEXT NOT NULL, image_path TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_history_created ON history(created_at DESC);
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, status TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+                params_json TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+                error TEXT, image_path TEXT, history_id TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+                stage TEXT NOT NULL DEFAULT '', progress_step INTEGER NOT NULL DEFAULT 0,
+                progress_total INTEGER NOT NULL DEFAULT 0, elapsed_ms INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+            CREATE TABLE IF NOT EXISTS schedules (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL, enabled INTEGER NOT NULL,
+                prompt TEXT NOT NULL, negative_prompt TEXT NOT NULL, params_json TEXT NOT NULL,
+                next_run_at TEXT, last_run_at TEXT, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS models (
+                id TEXT PRIMARY KEY, file_name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+                size_bytes INTEGER NOT NULL, family TEXT NOT NULL, status TEXT NOT NULL,
+                message TEXT NOT NULL, added_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            "#,
+        )?;
+        Ok(())
+    }
+
+    // ---------------- kv ----------------
+    pub fn kv_get(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT value FROM kv WHERE key=?1", params![key], |r| r.get(0)).optional().ok().flatten()
+    }
+
+    pub fn kv_set(&self, key: &str, value: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO kv(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        );
+    }
+
+    pub fn kv_delete(&self, key: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM kv WHERE key=?1", params![key]);
+    }
+
+    // ---------------- jobs ----------------
+    pub fn upsert_job(&self, job: &Job) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let params_json = serde_json::to_string(&job.params).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "INSERT INTO jobs (id,status,priority,params_json,created_at,started_at,finished_at,error,image_path,history_id,attempts,stage,progress_step,progress_total,elapsed_ms)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+             ON CONFLICT(id) DO UPDATE SET status=excluded.status, priority=excluded.priority, params_json=excluded.params_json,
+               started_at=excluded.started_at, finished_at=excluded.finished_at, error=excluded.error, image_path=excluded.image_path,
+               history_id=excluded.history_id, attempts=excluded.attempts, stage=excluded.stage, progress_step=excluded.progress_step,
+               progress_total=excluded.progress_total, elapsed_ms=excluded.elapsed_ms",
+            params![
+                job.id, job.status.as_str(), job.priority, params_json, job.created_at, job.started_at, job.finished_at,
+                job.error, job.image_path, job.history_id, job.attempts as i64, job.stage, job.progress_step as i64,
+                job.progress_total as i64, job.elapsed_ms as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_job(&self, id: &str) -> Option<Job> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {JOB_COLS} FROM jobs WHERE id=?1"), params![id], map_job).optional().ok().flatten()
+    }
+
+    pub fn list_jobs(&self, status: &str) -> Vec<Job> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {JOB_COLS} FROM jobs WHERE status=?1 ORDER BY priority DESC, created_at ASC");
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map(params![status], map_job) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn list_recent_jobs(&self, limit: u32) -> Vec<Job> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {JOB_COLS} FROM jobs ORDER BY created_at DESC LIMIT ?1");
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map(params![limit as i64], map_job) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    /// Mark jobs left in `running` state by a previous process as interrupted.
+    pub fn recover_interrupted_jobs(&self) -> usize {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE jobs SET status='interrupted', finished_at=?1, error=COALESCE(error, 'The service or inference worker stopped unexpectedly') WHERE status='running'",
+            params![now_rfc3339()],
+        )
+        .unwrap_or(0)
+    }
+
+    pub fn delete_job(&self, id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM jobs WHERE id=?1", params![id]);
+    }
+
+    /// Drop old terminal jobs, keeping the newest `keep`.
+    pub fn prune_finished_jobs(&self, keep: u32) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "DELETE FROM jobs WHERE status NOT IN ('queued','running') AND id NOT IN (SELECT id FROM jobs WHERE status NOT IN ('queued','running') ORDER BY created_at DESC LIMIT ?1)",
+            params![keep as i64],
+        );
+    }
+
+    // ---------------- history ----------------
+    pub fn insert_history(&self, h: &HistoryRecord) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            &format!("INSERT OR REPLACE INTO history ({HISTORY_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)"),
+            params![
+                h.id, h.job_id, h.prompt, h.negative_prompt, h.model_id, h.model_name, h.backend, h.device, h.seed,
+                h.width as i64, h.height as i64, h.steps as i64, h.cfg_scale, h.sampler, h.created_at, h.image_path,
+                h.duration_ms as i64, h.status, h.error
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_history(&self, q: &HistoryQuery) -> Vec<HistoryRecord> {
+        let conn = self.conn.lock().unwrap();
+        let limit = q.limit.clamp(1, 500) as i64;
+        let offset = q.offset as i64;
+        let text = format!("%{}%", q.text.trim());
+        let sql = format!(
+            "SELECT {HISTORY_COLS} FROM history WHERE status='completed' AND (?1='%%' OR prompt LIKE ?1) ORDER BY created_at DESC LIMIT ?2 OFFSET ?3"
+        );
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map(params![text, limit, offset], map_history) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn get_history(&self, id: &str) -> Option<HistoryRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {HISTORY_COLS} FROM history WHERE id=?1"), params![id], map_history)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn delete_history(&self, id: &str) -> Option<HistoryRecord> {
+        let rec = self.get_history(id);
+        if rec.is_some() {
+            let conn = self.conn.lock().unwrap();
+            let _ = conn.execute("DELETE FROM history WHERE id=?1", params![id]);
+        }
+        rec
+    }
+
+    // ---------------- schedules ----------------
+    pub fn upsert_schedule(&self, s: &Schedule) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let params_json = serde_json::to_string(&s.params).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "INSERT INTO schedules (id,name,mode,enabled,prompt,negative_prompt,params_json,next_run_at,last_run_at,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, mode=excluded.mode, enabled=excluded.enabled,
+               prompt=excluded.prompt, negative_prompt=excluded.negative_prompt, params_json=excluded.params_json,
+               next_run_at=excluded.next_run_at, last_run_at=excluded.last_run_at",
+            params![
+                s.id, s.name, s.mode, if s.enabled { 1 } else { 0 }, s.prompt, s.negative_prompt, params_json,
+                s.next_run_at, s.last_run_at, s.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_schedules(&self) -> Vec<Schedule> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {SCHEDULE_COLS} FROM schedules ORDER BY created_at ASC");
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map([], map_schedule) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn get_schedule(&self, id: &str) -> Option<Schedule> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {SCHEDULE_COLS} FROM schedules WHERE id=?1"), params![id], map_schedule)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn delete_schedule(&self, id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM schedules WHERE id=?1", params![id]);
+    }
+
+    // ---------------- models ----------------
+    pub fn upsert_model(&self, m: &ModelRecord) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO models (id,file_name,path,size_bytes,family,status,message,added_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(id) DO UPDATE SET file_name=excluded.file_name, path=excluded.path, size_bytes=excluded.size_bytes,
+               family=excluded.family, status=excluded.status, message=excluded.message",
+            params![m.id, m.file_name, m.path, m.size_bytes as i64, m.family, m.status, m.message, m.added_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_models(&self) -> Vec<ModelRecord> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {MODEL_COLS} FROM models ORDER BY added_at ASC");
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map([], map_model) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn get_model(&self, id: &str) -> Option<ModelRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE id=?1"), params![id], map_model)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn get_model_by_path(&self, path: &str) -> Option<ModelRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE path=?1"), params![path], map_model)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn delete_model(&self, id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM models WHERE id=?1", params![id]);
+    }
+}

@@ -1,0 +1,1399 @@
+// Wallpaper AI — main window (Slint).
+//
+// Windows 11 Fluent-inspired look: light neutral surfaces, soft rounded
+// corners, one system accent color, generous whitespace. All colors live in
+// the `AppColors` global and are switched at runtime by Rust: the palette
+// follows Windows light/dark mode (System) or the explicit theme setting.
+
+import { ScrollView } from "std-widgets.slint";
+
+export global AppColors {
+    in-out property <color> bg: #F3F3F3;
+    in-out property <color> sidebar: #F0F0F0;
+    in-out property <color> panel: #FFFFFF;
+    in-out property <color> panel2: #F6F6F6;
+    in-out property <color> hover: #E8E8E8;
+    in-out property <color> pressed: #DEDEDE;
+    in-out property <color> nav-selected: #E2E2E2;
+    in-out property <color> input: #FFFFFF;
+    in-out property <color> input-disabled: #EFEFEF;
+    in-out property <color> border: #E5E5E5;
+    in-out property <color> border-strong: #C8C8C8;
+    in-out property <color> text: #1B1B1B;
+    in-out property <color> muted: #5D5D5D;
+    in-out property <color> faint: #8A8A8A;
+    in-out property <color> disabled-text: #A0A0A0;
+    in-out property <color> accent: #0067C0;
+    in-out property <color> accent-dark: #005A9E;
+    in-out property <color> accent-soft: #E1EEF8;
+    in-out property <color> on-accent: #FFFFFF;
+    in-out property <color> danger: #C42B1C;
+    in-out property <color> ok: #0F7B0F;
+    in-out property <color> warn: #9D5D00;
+}
+
+export struct JobRow {
+    id: string,
+    title: string,
+    status: string,
+    progress: float,
+    detail: string,
+    can-cancel: bool,
+    can-retry: bool,
+    can-remove: bool,
+}
+
+export struct HistoryRow {
+    id: string,
+    prompt: string,
+    meta: string,
+    path: string,
+    status: string,
+    thumb: image,
+}
+
+export struct ScheduleRow {
+    id: string,
+    name: string,
+    mode: string,
+    summary: string,
+    next: string,
+    enabled: bool,
+}
+
+export struct ModelRow {
+    id: string,
+    name: string,
+    size: string,
+    status: string,
+    message: string,
+    is-default: bool,
+}
+
+export struct MonitorRow {
+    id: string,
+    name: string,
+}
+
+export struct ToggleRow {
+    key: string,
+    label: string,
+    on: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Fluent-ish controls
+// ---------------------------------------------------------------------------
+
+component PButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> active: false;
+    in property <bool> is-enabled: true;
+    in property <bool> small: false;
+    in property <bool> subtle: false;
+    in property <length> min-w: root.small ? 48px : 72px;
+    callback clicked();
+
+    height: root.small ? 28px : 34px;
+    min-width: root.min-w;
+    border-radius: 5px;
+    background: !root.is-enabled ? AppColors.input-disabled : (
+        root.primary ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
+        root.active ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
+        root.subtle ? (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : transparent)) :
+        (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.input))
+    );
+    border-width: (root.primary || root.active || root.subtle) ? 0px : 1px;
+    border-color: !root.is-enabled ? AppColors.border : AppColors.border-strong;
+    animate background { duration: 90ms; }
+
+    ta := TouchArea {
+        enabled: root.is-enabled;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        color: !root.is-enabled ? AppColors.disabled-text : ((root.primary || root.active) ? AppColors.on-accent : AppColors.text);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: root.small ? 12px : 13px;
+        font-weight: (root.primary || root.active) ? 600 : 500;
+    }
+}
+
+component PInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> is-enabled: true;
+    callback edited(string);
+
+    height: 32px;
+    border-radius: 5px;
+    background: root.is-enabled ? AppColors.input : AppColors.input-disabled;
+    border-width: 1px;
+    border-color: ti.has-focus ? AppColors.accent : AppColors.border-strong;
+
+    ti := TextInput {
+        x: 9px;
+        width: parent.width - 18px;
+        height: parent.height;
+        color: AppColors.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        enabled: root.is-enabled;
+        text <=> root.text;
+        edited => { root.edited(root.text); }
+    }
+    if root.text == "" : Text {
+        x: 9px;
+        width: parent.width - 18px;
+        height: parent.height;
+        text: root.placeholder;
+        color: AppColors.faint;
+        vertical-alignment: center;
+        font-size: 13px;
+    }
+}
+
+component PTextArea inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+
+    border-radius: 5px;
+    background: AppColors.input;
+    border-width: 1px;
+    border-color: te.has-focus ? AppColors.accent : AppColors.border-strong;
+
+    te := TextInput {
+        x: 9px;
+        y: 8px;
+        width: parent.width - 18px;
+        height: parent.height - 16px;
+        color: AppColors.text;
+        font-size: 13px;
+        text <=> root.text;
+        wrap: TextWrap.word-wrap;
+        single-line: false;
+    }
+    if root.text == "" : Text {
+        x: 9px;
+        y: 8px;
+        width: parent.width - 18px;
+        text: root.placeholder;
+        color: AppColors.faint;
+        font-size: 13px;
+        wrap: TextWrap.word-wrap;
+    }
+}
+
+component PCheck inherits HorizontalLayout {
+    in-out property <bool> checked;
+    in property <string> label;
+    spacing: 8px;
+    height: 26px;
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        background: root.checked ? AppColors.accent : AppColors.input;
+        border-width: 1px;
+        border-color: root.checked ? AppColors.accent : AppColors.border-strong;
+        if root.checked : Text {
+            text: "✓";
+            color: AppColors.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 12px;
+            font-weight: 700;
+        }
+        TouchArea { clicked => { root.checked = !root.checked; } }
+    }
+    Text {
+        text: root.label;
+        color: AppColors.text;
+        vertical-alignment: center;
+        font-size: 13px;
+    }
+}
+
+component FieldLabel inherits Text {
+    color: AppColors.muted;
+    font-size: 12px;
+    height: 16px;
+    vertical-alignment: center;
+}
+
+component SectionTitle inherits Text {
+    color: AppColors.text;
+    font-size: 14px;
+    font-weight: 600;
+    height: 22px;
+    vertical-alignment: center;
+}
+
+component Icon inherits Path {
+    in property <bool> filled: false;
+    in property <color> tint: AppColors.muted;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: root.tint;
+    stroke-width: 1.4px;
+    fill: root.filled ? root.tint : transparent;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> filled-icon: false;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 5px;
+    background: root.selected ? AppColors.nav-selected : (ta.has-hover ? AppColors.hover : transparent);
+    animate background { duration: 90ms; }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - 16px) / 2;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: AppColors.accent;
+        visible: root.selected;
+    }
+    // Fixed positions (no layout) so the 16px glyph is exactly centered on the
+    // 36px row and pixel-aligned with the text instead of drifting to the top.
+    Icon {
+        x: 12px;
+        y: (parent.height - 16px) / 2;
+        commands: root.icon;
+        filled: root.filled-icon;
+        tint: root.selected ? AppColors.text : AppColors.muted;
+    }
+    Text {
+        x: 38px;
+        y: 0px;
+        width: parent.width - 46px;
+        height: parent.height;
+        text: root.label;
+        color: root.selected ? AppColors.text : AppColors.muted;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// ---------------------------------------------------------------------------
+// Main window
+// ---------------------------------------------------------------------------
+
+export component AppWindow inherits Window {
+    title: "Wallpaper AI";
+    width: 1120px;
+    height: 664px;
+    background: AppColors.bg;
+    default-font-family: "Segoe UI";
+
+    // ---------------- shared state ----------------
+    in-out property <int> current-page: 0;
+    in-out property <color> status-color: #9D5D00;
+    in-out property <string> status-text: "Connecting to service…";
+    in-out property <string> toast: "";
+    in-out property <bool> busy: false;
+    in-out property <bool> first-run: false;
+
+    // Generate form
+    in-out property <string> prompt;
+    in-out property <string> negative-prompt;
+    in-out property <string> width-text: "512";
+    in-out property <string> height-text: "512";
+    in-out property <string> steps-text: "20";
+    in-out property <string> cfg-text: "7.0";
+    in-out property <string> seed-text: "-1";
+    in-out property <string> sampler: "auto";
+    in-out property <string> backend: "auto";
+    in-out property <bool> quiet: false;
+    in-out property <bool> adv-open: false;
+
+    in-out property <bool> has-active-job: false;
+    in-out property <string> active-job-title;
+    in-out property <float> active-progress: 0.0;
+    in-out property <string> active-job-detail;
+
+    // Preview
+    in-out property <image> preview;
+    in-out property <bool> has-preview: false;
+    in-out property <string> preview-title;
+    in-out property <string> preview-meta;
+    in-out property <string> preview-path;
+    in-out property <string> preview-prompt;
+
+    // Lists
+    in-out property <[JobRow]> jobs;
+    in-out property <[HistoryRow]> history;
+    in-out property <[ScheduleRow]> schedules;
+    in-out property <[ModelRow]> models;
+    in-out property <[MonitorRow]> monitors;
+    in-out property <[ToggleRow]> categories;
+    in-out property <string> models-dir;
+    in-out property <string> default-model-name: "none";
+    in-out property <string> history-search;
+
+    // Schedule form
+    in-out property <string> editing-schedule-id: "";
+    in-out property <string> sch-name;
+    in-out property <string> sch-mode: "daily";
+    in-out property <string> sch-prompt;
+    in-out property <string> sch-negative;
+    in-out property <string> sch-time: "09:00";
+    in-out property <string> sch-date;
+    in-out property <string> sch-interval: "1440";
+    in-out property <string> sch-season: "auto";
+    in-out property <string> sch-width;
+    in-out property <string> sch-height;
+    in-out property <string> sch-steps;
+    in-out property <bool> sch-mon: true;
+    in-out property <bool> sch-tue: true;
+    in-out property <bool> sch-wed: true;
+    in-out property <bool> sch-thu: true;
+    in-out property <bool> sch-fri: true;
+    in-out property <bool> sch-sat: true;
+    in-out property <bool> sch-sun: true;
+    in-out property <bool> sch-quiet: true;
+    in-out property <bool> sch-apply: true;
+    in-out property <bool> sch-enabled: true;
+    in-out property <bool> scheduler-paused: false;
+
+    // Settings form
+    in-out property <bool> settings-loaded: false;
+    in-out property <string> theme: "system";
+    in-out property <string> set-prompt;
+    in-out property <string> set-negative;
+    in-out property <string> set-width: "512";
+    in-out property <string> set-height: "512";
+    in-out property <string> set-steps: "20";
+    in-out property <string> set-cfg: "7.0";
+    in-out property <string> set-seed: "-1";
+    in-out property <string> set-backend: "auto";
+    in-out property <string> set-device;
+    in-out property <string> set-threads: "0";
+    in-out property <string> set-cpu-cores;
+    in-out property <string> set-vae;
+    in-out property <string> set-sampler: "auto";
+    in-out property <string> set-scheduler: "auto";
+    in-out property <string> set-fit: "fill";
+    in-out property <string> set-monitor;
+    in-out property <string> set-device-list;
+    in-out property <string> set-device-summary;
+    in-out property <bool> set-rotation-enabled: false;
+    in-out property <string> set-rotation-interval: "30";
+    in-out property <bool> set-apply-manual: false;
+    in-out property <bool> set-apply-scheduled: true;
+    in-out property <bool> set-quiet-mode: false;
+    in-out property <string> set-quiet-threads: "2";
+    in-out property <bool> set-quiet-low-prio: true;
+    in-out property <string> set-quiet-mem: "2048";
+    in-out property <string> set-quiet-gpu: "3072";
+    in-out property <string> set-away-minutes: "5";
+    in-out property <bool> set-idle-enabled: false;
+    in-out property <string> set-idle-cpu: "20";
+    in-out property <string> set-idle-minutes: "10";
+    in-out property <string> set-idle-ram: "1024";
+    in-out property <bool> set-pause-battery: true;
+    in-out property <bool> set-notifications: true;
+    in-out property <bool> set-close-tray: true;
+    in-out property <bool> set-low-priority: false;
+    in-out property <string> set-hemisphere: "north";
+    in-out property <string> set-season-override: "auto";
+
+    // Status page
+    in-out property <string> status-info;
+    in-out property <string> metrics-text;
+    in-out property <[string]> log-lines;
+
+    // ---------------- callbacks ----------------
+    callback generate();
+    callback cancel-active();
+    callback retry-job(string);
+    callback remove-job(string);
+    callback apply-preview();
+    callback copy-prompt();
+    callback save-image();
+    callback copy-image();
+    callback view-details();
+    callback regenerate();
+    callback open-images-folder();
+    callback select-history(string);
+    callback apply-history(string);
+    callback delete-history(string);
+    callback search-history(string);
+    callback new-schedule();
+    callback save-schedule();
+    callback edit-schedule(string);
+    callback run-schedule(string);
+    callback delete-schedule(string);
+    callback toggle-category(string);
+    callback toggle-pause();
+    callback import-model();
+    callback set-default-model(string);
+    callback probe-model(string);
+    callback remove-model(string);
+    callback save-settings();
+    callback reload-settings();
+    callback refresh-all();
+    callback restart-worker();
+    callback restore-wallpaper();
+    callback open-models-folder();
+    callback quit-app();
+    callback close-to-tray();
+
+    // =====================================================================
+    HorizontalLayout {
+        spacing: 0px;
+
+        // ------------------------- navigation pane -------------------------
+        Rectangle {
+            width: 200px;
+            height: parent.height;
+            background: AppColors.sidebar;
+            border-width: 1px;
+            border-color: AppColors.border;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 14px;
+                padding-bottom: 12px;
+                spacing: 2px;
+
+                HorizontalLayout {
+                    height: 38px;
+                    spacing: 10px;
+                    padding-left: 6px;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: AppColors.accent;
+                        Text {
+                            text: "W";
+                            color: AppColors.on-accent;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Wallpaper AI";
+                        color: AppColors.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 10px; background: transparent; }
+
+                NavItem {
+                    label: "Generate";
+                    icon: "M8 1.6 L9.9 6.1 L14.4 8 L9.9 9.9 L8 14.4 L6.1 9.9 L1.6 8 L6.1 6.1 Z";
+                    filled-icon: true;
+                    selected: root.current-page == 0;
+                    clicked => { root.current-page = 0; }
+                }
+                NavItem {
+                    label: "Schedules";
+                    icon: "M8 2 C11.3 2 14 4.7 14 8 C14 11.3 11.3 14 8 14 C4.7 14 2 11.3 2 8 C2 4.7 4.7 2 8 2 Z M8 4.6 L8 8 L10.6 9.6";
+                    selected: root.current-page == 1;
+                    clicked => { root.current-page = 1; }
+                }
+                NavItem {
+                    label: "History";
+                    icon: "M3 4.5 H13 M3 8 H13 M3 11.5 H9.5";
+                    selected: root.current-page == 2;
+                    clicked => { root.current-page = 2; }
+                }
+                NavItem {
+                    label: "Settings";
+                    icon: "M3 4.5 H13 M3 8 H13 M3 11.5 H13 M6.2 2.8 V6.2 M10 6.2 V9.8 M5.4 9.8 V13.2";
+                    selected: root.current-page == 3;
+                    clicked => { root.current-page = 3; }
+                }
+                NavItem {
+                    label: "Status & Logs";
+                    icon: "M1.2 8 H4.2 L6.2 3.6 L9.2 12.4 L11.2 8 H14.8";
+                    selected: root.current-page == 4;
+                    clicked => { root.current-page = 4; }
+                }
+                NavItem {
+                    label: "Weather";
+                    icon: "M4.2 12.5 H12 C13.4 12.5 14.5 11.4 14.5 10 C14.5 8.7 13.5 7.6 12.2 7.5 C11.7 5.4 9.9 4 7.7 4 C5.2 4 3.2 5.9 3.1 8.4 C1.9 8.7 1 9.8 1 11 C1 11.9 1.6 12.5 4.2 12.5 Z";
+                    filled-icon: true;
+                    selected: root.current-page == 6;
+                    clicked => { root.current-page = 6; }
+                }
+                if root.first-run : NavItem {
+                    label: "Setup";
+                    icon: "M8 2 L13.5 5.2 V10.8 L8 14 L2.5 10.8 V5.2 Z M2.5 5.2 L8 8.4 L13.5 5.2 M8 8.4 V14";
+                    selected: root.current-page == 5;
+                    clicked => { root.current-page = 5; }
+                }
+
+                Rectangle { vertical-stretch: 1; background: transparent; }
+
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 8px;
+                    padding-left: 6px;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.status-color;
+                    }
+                    Text {
+                        text: root.status-text;
+                        color: AppColors.muted;
+                        font-size: 11.5px;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+                PButton { label: "Quit"; subtle: true; clicked => { root.quit-app(); } }
+                Text { text: "Version 1.0.0"; color: AppColors.faint; font-size: 11px; height: 16px; vertical-alignment: center; }
+            }
+        }
+
+        // ------------------------- content -------------------------
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            padding-left: 26px;
+            padding-right: 26px;
+            padding-top: 18px;
+            padding-bottom: 10px;
+
+            // ======================= PAGE 0: GENERATE =======================
+            if root.current-page == 0 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+
+                    // Header
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text { text: "Generate"; color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        Text { text: "Model: " + root.default-model-name; color: AppColors.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        PButton { label: "Change"; small: true; subtle: true; clicked => { root.current-page = 3; } }
+                    }
+
+                    // Image preview
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 150px;
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        clip: true;
+
+                        if root.has-preview : Image {
+                            x: 10px;
+                            y: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height - 20px - (root.has-active-job ? 46px : 0px);
+                            source: root.preview;
+                            image-fit: contain;
+                        }
+                        if !root.has-preview : VerticalLayout {
+                            spacing: 6px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                height: 30px;
+                                Icon {
+                                    commands: "M8 1.6 L9.9 6.1 L14.4 8 L9.9 9.9 L8 14.4 L6.1 9.9 L1.6 8 L6.1 6.1 Z";
+                                    filled: true;
+                                    tint: AppColors.faint;
+                                    width: 28px;
+                                    height: 28px;
+                                }
+                            }
+                            Text { text: "Your wallpaper will appear here"; color: AppColors.text; font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+                            Text { text: "Describe what you want below and press Generate"; color: AppColors.muted; font-size: 12px; horizontal-alignment: center; }
+                        }
+
+                        // Active job progress overlay
+                        if root.has-active-job : Rectangle {
+                            x: 1px;
+                            y: parent.height - 46px;
+                            width: parent.width - 2px;
+                            height: 45px;
+                            background: AppColors.panel2;
+                            border-width: 1px;
+                            border-color: AppColors.border;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 5px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    HorizontalLayout {
+                                        height: 15px;
+                                        spacing: 8px;
+                                        Text { text: root.active-job-title; color: AppColors.text; font-size: 12px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                        Text { text: root.active-job-detail; color: AppColors.muted; font-size: 11px; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: AppColors.border;
+                                        Rectangle {
+                                            x: 0px;
+                                            y: 0px;
+                                            height: parent.height;
+                                            width: parent.width * clamp(root.active-progress, 0.0, 1.0);
+                                            border-radius: 2px;
+                                            background: AppColors.accent;
+                                        }
+                                    }
+                                }
+                                PButton { label: "Cancel"; small: true; is-enabled: root.has-active-job; clicked => { root.cancel-active(); } }
+                            }
+                        }
+                    }
+
+                    // Preview info + actions
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 6px;
+                        if root.has-preview : Text {
+                            text: root.preview-title;
+                            color: AppColors.text;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if !root.has-preview : Text {
+                            text: "No image yet";
+                            color: AppColors.faint;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.has-preview : PButton { label: "Apply as wallpaper"; small: true; primary: true; min-w: 124px; clicked => { root.apply-preview(); } }
+                        if root.has-preview : PButton { label: "Regenerate"; small: true; is-enabled: !root.busy; clicked => { root.regenerate(); } }
+                        if root.has-preview : PButton { label: "Save"; small: true; subtle: true; clicked => { root.save-image(); } }
+                        if root.has-preview : PButton { label: "Copy image"; small: true; subtle: true; clicked => { root.copy-image(); } }
+                        PButton { label: "Open folder"; small: true; subtle: true; clicked => { root.open-images-folder(); } }
+                        if root.has-preview : PButton { label: "Details"; small: true; subtle: true; clicked => { root.view-details(); } }
+                    }
+
+                    // Prompt editor card
+                    Rectangle {
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+
+                            PTextArea {
+                                height: 58px;
+                                text <=> root.prompt;
+                                placeholder: "Describe the wallpaper you want…";
+                            }
+
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 8px;
+                                Text { text: "Negative prompt"; color: AppColors.muted; font-size: 12px; width: 98px; vertical-alignment: center; }
+                                PInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.negative-prompt;
+                                    placeholder: "blurry, low quality, watermark…";
+                                }
+                            }
+
+                            // Quick settings directly under the prompt
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 6px;
+                                Text { text: "Size"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 52px; text <=> root.width-text; placeholder: "512"; }
+                                Text { text: "×"; color: AppColors.faint; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 52px; text <=> root.height-text; placeholder: "512"; }
+                                Rectangle { width: 4px; background: transparent; }
+                                Text { text: "Steps"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 44px; text <=> root.steps-text; placeholder: "20"; }
+                                Rectangle { width: 4px; background: transparent; }
+                                Text { text: "CFG"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 46px; text <=> root.cfg-text; placeholder: "7.0"; }
+                                Rectangle { width: 4px; background: transparent; }
+                                Text { text: "Seed"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 62px; text <=> root.seed-text; placeholder: "-1"; }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                PButton {
+                                    label: root.adv-open ? "Advanced ▴" : "Advanced ▾";
+                                    subtle: true;
+                                    active: root.adv-open;
+                                    min-w: 98px;
+                                    clicked => { root.adv-open = !root.adv-open; }
+                                }
+                                PButton {
+                                    label: "Generate";
+                                    primary: true;
+                                    min-w: 116px;
+                                    is-enabled: !root.busy;
+                                    clicked => { root.generate(); }
+                                }
+                            }
+
+                            // Collapsible advanced options
+                            if root.adv-open : Rectangle { height: 1px; background: AppColors.border; }
+                            if root.adv-open : HorizontalLayout {
+                                height: 28px;
+                                spacing: 6px;
+                                Text { text: "Backend"; color: AppColors.muted; font-size: 12px; width: 54px; vertical-alignment: center; }
+                                for b in [{ k: "auto", l: "Auto" }, { k: "cuda", l: "CUDA" }, { k: "vulkan", l: "Vulkan" }, { k: "cpu", l: "CPU" }] : PButton {
+                                    label: b.l;
+                                    small: true;
+                                    active: root.backend == b.k;
+                                    clicked => { root.backend = b.k; }
+                                }
+                                Rectangle { width: 10px; background: transparent; }
+                                PCheck { label: "Quiet mode"; checked <=> root.quiet; width: 112px; }
+                            }
+                            if root.adv-open : HorizontalLayout {
+                                height: 28px;
+                                spacing: 6px;
+                                Text { text: "Sampler"; color: AppColors.muted; font-size: 12px; width: 54px; vertical-alignment: center; }
+                                for sm in [{ k: "auto", l: "Auto" }, { k: "euler", l: "Euler" }, { k: "euler_a", l: "Euler a" }, { k: "dpm++2m", l: "DPM++ 2M" }, { k: "heun", l: "Heun" }, { k: "lcm", l: "LCM" }] : PButton {
+                                    label: sm.l;
+                                    small: true;
+                                    active: root.sampler == sm.k;
+                                    clicked => { root.sampler = sm.k; }
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                PButton { label: "Model & device…"; small: true; subtle: true; clicked => { root.current-page = 3; } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======================= PAGE 1: SCHEDULES =======================
+            if root.current-page == 1 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text { text: "Schedules"; color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.scheduler-paused ? AppColors.warn : AppColors.ok; }
+                        Text { text: root.scheduler-paused ? "Scheduler paused" : "Scheduler active"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                        PButton { label: root.scheduler-paused ? "Resume" : "Pause"; small: true; clicked => { root.toggle-pause(); } }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 18px;
+                        vertical-stretch: 1;
+
+                        // Schedule list
+                        VerticalLayout {
+                            width: 360px;
+                            spacing: 8px;
+                            ScrollView {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    for s in root.schedules : Rectangle {
+                                        height: 88px;
+                                        border-radius: 8px;
+                                        background: AppColors.panel;
+                                        border-width: 1px;
+                                        border-color: root.editing-schedule-id == s.id ? AppColors.accent : AppColors.border;
+                                        VerticalLayout {
+                                            padding: 10px;
+                                            spacing: 2px;
+                                            HorizontalLayout {
+                                                height: 20px;
+                                                spacing: 8px;
+                                                Text { text: s.name; color: s.enabled ? AppColors.text : AppColors.muted; font-size: 13px; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                                                Text { text: s.enabled ? s.mode : s.mode + " · off"; color: AppColors.faint; font-size: 11px; vertical-alignment: center; }
+                                            }
+                                            Text { text: s.summary; color: AppColors.muted; font-size: 11.5px; overflow: elide; height: 16px; }
+                                            HorizontalLayout {
+                                                height: 28px;
+                                                spacing: 4px;
+                                                Text { text: "Next: " + s.next; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                                PButton { label: "Edit"; small: true; clicked => { root.edit-schedule(s.id); } }
+                                                PButton { label: "Run"; small: true; clicked => { root.run-schedule(s.id); } }
+                                                PButton { label: "Delete"; small: true; clicked => { root.delete-schedule(s.id); } }
+                                            }
+                                        }
+                                    }
+                                    if root.schedules.length == 0 : Text { text: "No schedules yet."; color: AppColors.faint; font-size: 12px; }
+                                }
+                            }
+                            PButton { label: "New schedule"; clicked => { root.new-schedule(); } }
+                        }
+
+                        // Schedule form
+                        ScrollView {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                spacing: 8px;
+                                padding-right: 10px;
+                                SectionTitle { text: root.editing-schedule-id == "" ? "New schedule" : "Edit schedule"; }
+
+                                FieldLabel { text: "Name"; }
+                                PInput { text <=> root.sch-name; placeholder: "Morning landscape"; }
+
+                                FieldLabel { text: "Mode"; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    height: 28px;
+                                    for m in [{ k: "once", l: "Once" }, { k: "daily", l: "Daily" }, { k: "weekly", l: "Weekly" }, { k: "seasonal", l: "Seasonal" }, { k: "random", l: "Random" }, { k: "interval", l: "Interval" }] : PButton {
+                                        label: m.l;
+                                        small: true;
+                                        active: root.sch-mode == m.k;
+                                        clicked => { root.sch-mode = m.k; }
+                                    }
+                                }
+
+                                if root.sch-mode == "once" || root.sch-mode == "daily" || root.sch-mode == "weekly" : HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { width: 110px; spacing: 3px; FieldLabel { text: "Time (HH:MM)"; } PInput { text <=> root.sch-time; placeholder: "09:00"; } }
+                                    if root.sch-mode == "once" : VerticalLayout { width: 140px; spacing: 3px; FieldLabel { text: "Date (YYYY-MM-DD)"; } PInput { text <=> root.sch-date; placeholder: "2026-12-31"; } }
+                                }
+                                if root.sch-mode == "random" || root.sch-mode == "interval" : HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { width: 150px; spacing: 3px; FieldLabel { text: "Every N minutes"; } PInput { text <=> root.sch-interval; placeholder: "1440"; } }
+                                }
+                                if root.sch-mode == "weekly" : VerticalLayout {
+                                    spacing: 3px;
+                                    FieldLabel { text: "Weekdays"; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        height: 26px;
+                                        PCheck { label: "Mo"; checked <=> root.sch-mon; width: 46px; }
+                                        PCheck { label: "Tu"; checked <=> root.sch-tue; width: 46px; }
+                                        PCheck { label: "We"; checked <=> root.sch-wed; width: 46px; }
+                                        PCheck { label: "Th"; checked <=> root.sch-thu; width: 46px; }
+                                        PCheck { label: "Fr"; checked <=> root.sch-fri; width: 46px; }
+                                        PCheck { label: "Sa"; checked <=> root.sch-sat; width: 46px; }
+                                        PCheck { label: "Su"; checked <=> root.sch-sun; width: 46px; }
+                                    }
+                                }
+                                if root.sch-mode == "seasonal" : VerticalLayout {
+                                    spacing: 3px;
+                                    FieldLabel { text: "Season (Auto follows the calendar and hemisphere)"; }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        height: 28px;
+                                        for s in [{ k: "auto", l: "Auto" }, { k: "spring", l: "Spring" }, { k: "summer", l: "Summer" }, { k: "autumn", l: "Autumn" }, { k: "winter", l: "Winter" }] : PButton {
+                                            label: s.l;
+                                            small: true;
+                                            active: root.sch-season == s.k;
+                                            clicked => { root.sch-season = s.k; }
+                                        }
+                                    }
+                                }
+
+                                FieldLabel { text: root.sch-mode == "random" ? "Prompt (optional; empty picks a random category prompt)" : (root.sch-mode == "seasonal" ? "Prompt (optional; empty uses the built-in seasonal prompt)" : "Prompt"); }
+                                PInput { text <=> root.sch-prompt; placeholder: root.sch-mode == "random" ? "Fixed prompt for every run" : "Describe the wallpaper"; }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; FieldLabel { text: "Negative prompt (optional)"; } PInput { text <=> root.sch-negative; placeholder: "Default"; } }
+                                    VerticalLayout { width: 68px; spacing: 3px; FieldLabel { text: "Width"; } PInput { text <=> root.sch-width; placeholder: "Default"; } }
+                                    VerticalLayout { width: 68px; spacing: 3px; FieldLabel { text: "Height"; } PInput { text <=> root.sch-height; placeholder: "Default"; } }
+                                    VerticalLayout { width: 58px; spacing: 3px; FieldLabel { text: "Steps"; } PInput { text <=> root.sch-steps; placeholder: "Default"; } }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    height: 26px;
+                                    PCheck { label: "Quiet mode"; checked <=> root.sch-quiet; width: 112px; }
+                                    PCheck { label: "Apply as wallpaper"; checked <=> root.sch-apply; width: 162px; }
+                                    PCheck { label: "Enabled"; checked <=> root.sch-enabled; width: 92px; }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 34px;
+                                    PButton { label: root.editing-schedule-id == "" ? "Create schedule" : "Save changes"; primary: true; clicked => { root.save-schedule(); } }
+                                    PButton { label: "New"; clicked => { root.new-schedule(); } }
+                                }
+                                Rectangle { height: 8px; background: transparent; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======================= PAGE 2: HISTORY =======================
+            if root.current-page == 2 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text { text: "History"; color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; horizontal-alignment: left; }
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        PInput { width: 250px; text <=> root.history-search; placeholder: "Search prompts…"; edited(t) => { root.search-history(t); } }
+                        PButton { label: "Open folder"; small: true; clicked => { root.open-images-folder(); } }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 8px;
+                            for h in root.history : Rectangle {
+                                height: 86px;
+                                border-radius: 8px;
+                                background: AppColors.panel;
+                                border-width: 1px;
+                                border-color: AppColors.border;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 68px;
+                                        height: 68px;
+                                        border-radius: 5px;
+                                        background: AppColors.panel2;
+                                        clip: true;
+                                        Image { width: parent.width; height: parent.height; source: h.thumb; image-fit: cover; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: h.prompt; color: AppColors.text; font-size: 13px; overflow: elide; height: 18px; }
+                                        Text { text: h.meta; color: AppColors.muted; font-size: 11px; overflow: elide; height: 16px; }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            height: 28px;
+                                            PButton { label: "Apply"; small: true; primary: true; clicked => { root.apply-history(h.id); } }
+                                            PButton { label: "Show"; small: true; clicked => { root.select-history(h.id); } }
+                                            Rectangle { horizontal-stretch: 1; background: transparent; }
+                                            PButton { label: "Delete"; small: true; subtle: true; clicked => { root.delete-history(h.id); } }
+                                        }
+                                    }
+                                }
+                            }
+                            if root.history.length == 0 : Text { text: "No generated wallpapers yet."; color: AppColors.faint; font-size: 12px; }
+                        }
+                    }
+                }
+            }
+
+            // ======================= PAGE 3: SETTINGS =======================
+            if root.current-page == 3 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text { text: "Settings"; color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        PButton { label: "Reload"; clicked => { root.reload-settings(); } }
+                        PButton { label: "Save settings"; primary: true; clicked => { root.save-settings(); } }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 16px;
+                            padding-right: 10px;
+
+                            // ---- Appearance ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Appearance"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Theme"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 72px; }
+                                    for t in [{ k: "system", l: "System" }, { k: "light", l: "Light" }, { k: "dark", l: "Dark" }] : PButton {
+                                        label: t.l;
+                                        small: true;
+                                        active: root.theme == t.k;
+                                        clicked => { root.theme = t.k; }
+                                    }
+                                    Rectangle { width: 8px; background: transparent; }
+                                    Text { text: "System follows the Windows light/dark mode"; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- Models ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Models"; }
+                                if root.models.length == 0 : Text { text: "No models imported yet. Import a .gguf model file to start generating."; color: AppColors.faint; font-size: 12px; height: 20px; }
+                                for m in root.models : Rectangle {
+                                    height: 44px;
+                                    border-radius: 6px;
+                                    background: AppColors.panel;
+                                    border-width: 1px;
+                                    border-color: m.is-default ? AppColors.accent : AppColors.border;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        Text { text: m.name; color: AppColors.text; font-size: 13px; width: 220px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: m.size; color: AppColors.muted; font-size: 12px; width: 70px; vertical-alignment: center; }
+                                        Text { text: m.status; color: m.status == "ready" ? AppColors.ok : ((m.status == "unsupported" || m.status == "missing") ? AppColors.danger : AppColors.warn); font-size: 12px; width: 86px; vertical-alignment: center; }
+                                        Text { text: m.message; color: AppColors.muted; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                        PButton { label: m.is-default ? "Default" : "Use"; small: true; active: m.is-default; clicked => { root.set-default-model(m.id); } }
+                                        PButton { label: "Validate"; small: true; clicked => { root.probe-model(m.id); } }
+                                        PButton { label: "Remove"; small: true; clicked => { root.remove-model(m.id); } }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 34px;
+                                    PButton { label: "Import model…"; min-w: 112px; primary: true; clicked => { root.import-model(); } }
+                                    PButton { label: "Open models folder"; clicked => { root.open-models-folder(); } }
+                                    Text { text: root.models-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                }
+                                Text { text: "Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."; color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- Generation defaults ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Generation defaults"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Backend"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    for b in [{ k: "auto", l: "Auto" }, { k: "cuda", l: "CUDA" }, { k: "vulkan", l: "Vulkan" }, { k: "cpu", l: "CPU" }] : PButton { label: b.l; small: true; active: root.set-backend == b.k; clicked => { root.set-backend = b.k; } }
+                                    Text { text: "Device: " + root.set-device-summary; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; FieldLabel { text: "Default prompt"; } PInput { text <=> root.set-prompt; } }
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; FieldLabel { text: "Default negative prompt"; } PInput { text <=> root.set-negative; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { width: 66px; spacing: 3px; FieldLabel { text: "Width"; } PInput { text <=> root.set-width; } }
+                                    VerticalLayout { width: 66px; spacing: 3px; FieldLabel { text: "Height"; } PInput { text <=> root.set-height; } }
+                                    VerticalLayout { width: 56px; spacing: 3px; FieldLabel { text: "Steps"; } PInput { text <=> root.set-steps; } }
+                                    VerticalLayout { width: 56px; spacing: 3px; FieldLabel { text: "CFG"; } PInput { text <=> root.set-cfg; } }
+                                    VerticalLayout { width: 90px; spacing: 3px; FieldLabel { text: "Seed (-1 rand)"; } PInput { text <=> root.set-seed; } }
+                                    VerticalLayout { width: 72px; spacing: 3px; FieldLabel { text: "Threads"; } PInput { text <=> root.set-threads; placeholder: "0=auto"; } }
+                                    VerticalLayout { width: 118px; spacing: 3px; FieldLabel { text: "CPU cores (0,2-5)"; } PInput { text <=> root.set-cpu-cores; placeholder: "all"; } }
+                                    VerticalLayout { width: 100px; spacing: 3px; FieldLabel { text: "Device"; } PInput { text <=> root.set-device; placeholder: "auto"; } }
+                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; FieldLabel { text: "VAE path (optional)"; } PInput { text <=> root.set-vae; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Sampler"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    for s in [{ k: "auto", l: "Auto" }, { k: "euler", l: "Euler" }, { k: "euler_a", l: "Euler a" }, { k: "dpm++2m", l: "DPM++ 2M" }, { k: "dpm++2s_a", l: "DPM++ 2S a" }, { k: "heun", l: "Heun" }, { k: "lcm", l: "LCM" }] : PButton { label: s.l; small: true; active: root.set-sampler == s.k; clicked => { root.set-sampler = s.k; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Scheduler"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    for s in [{ k: "auto", l: "Auto" }, { k: "discrete", l: "Discrete" }, { k: "karras", l: "Karras" }, { k: "exponential", l: "Exponential" }, { k: "ays", l: "AYS" }, { k: "sgm_uniform", l: "SGM uniform" }, { k: "simple", l: "Simple" }, { k: "beta", l: "Beta" }] : PButton { label: s.l; small: true; active: root.set-scheduler == s.k; clicked => { root.set-scheduler = s.k; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    height: 26px;
+                                    PCheck { label: "Low priority for manual runs"; checked <=> root.set-low-priority; width: 196px; }
+                                    PCheck { label: "Apply after manual generation"; checked <=> root.set-apply-manual; width: 208px; }
+                                    PCheck { label: "Apply after scheduled generation"; checked <=> root.set-apply-scheduled; width: 218px; }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- Wallpaper ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Wallpaper"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Position"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    for f in [{ k: "fill", l: "Fill" }, { k: "fit", l: "Fit" }, { k: "stretch", l: "Stretch" }, { k: "center", l: "Center" }, { k: "tile", l: "Tile" }, { k: "span", l: "Span" }] : PButton { label: f.l; small: true; active: root.set-fit == f.k; clicked => { root.set-fit = f.k; } }
+                                    Rectangle { width: 8px; background: transparent; }
+                                    Text { text: "Monitor"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 54px; }
+                                    PButton { label: "All"; small: true; active: root.set-monitor == ""; clicked => { root.set-monitor = ""; } }
+                                    for m in root.monitors : PButton { label: m.name; small: true; active: root.set-monitor == m.id; clicked => { root.set-monitor = m.id; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 34px;
+                                    PCheck { label: "Rotate wallpapers from history"; checked <=> root.set-rotation-enabled; width: 222px; }
+                                    PInput { width: 64px; text <=> root.set-rotation-interval; placeholder: "30"; }
+                                    Text { text: "minutes"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 48px; }
+                                    PButton { label: "Restore previous wallpaper"; small: true; clicked => { root.restore-wallpaper(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    height: 26px;
+                                    PCheck { label: "Show notifications"; checked <=> root.set-notifications; width: 158px; }
+                                    PCheck { label: "Close button hides to tray"; checked <=> root.set-close-tray; width: 196px; }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- Quiet, idle & power ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Quiet mode, idle generation & power"; }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    height: 26px;
+                                    PCheck { label: "Always use quiet mode for background jobs"; checked <=> root.set-quiet-mode; width: 280px; }
+                                    PCheck { label: "Lower priority in quiet mode"; checked <=> root.set-quiet-low-prio; width: 196px; }
+                                    PCheck { label: "Pause schedules on battery"; checked <=> root.set-pause-battery; width: 192px; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { width: 110px; spacing: 3px; FieldLabel { text: "Quiet threads"; } PInput { text <=> root.set-quiet-threads; } }
+                                    VerticalLayout { width: 170px; spacing: 3px; FieldLabel { text: "Memory budget (MB)"; } PInput { text <=> root.set-quiet-mem; } }
+                                    VerticalLayout { width: 170px; spacing: 3px; FieldLabel { text: "Quiet GPU cap (MB)"; } PInput { text <=> root.set-quiet-gpu; placeholder: "0=auto"; } }
+                                    VerticalLayout { width: 150px; spacing: 3px; FieldLabel { text: "Away after (min)"; } PInput { text <=> root.set-away-minutes; } }
+                                }
+                                Text { text: "While you are active, background jobs use quiet limits (fewer CPU cores, lower priority, tiled VAE, GPU memory cap). When the desktop is locked or you are away, background jobs use full power - after passing the RAM/VRAM/battery checks. When another user signs in, the previous user's background jobs are cancelled and the scheduler serves only the current interactive user."; color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    PCheck { label: "Generate automatically when idle"; checked <=> root.set-idle-enabled; width: 230px; }
+                                    VerticalLayout { width: 100px; spacing: 3px; FieldLabel { text: "Idle minutes"; } PInput { text <=> root.set-idle-minutes; } }
+                                    VerticalLayout { width: 100px; spacing: 3px; FieldLabel { text: "CPU below %"; } PInput { text <=> root.set-idle-cpu; } }
+                                    VerticalLayout { width: 120px; spacing: 3px; FieldLabel { text: "Free RAM min (MB)"; } PInput { text <=> root.set-idle-ram; } }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- Random prompts & seasons ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "Random prompts & seasons"; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    height: 30px;
+                                    Text { text: "Categories"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 76px; }
+                                    for c in root.categories : PButton { label: c.label; small: true; active: c.on; clicked => { root.toggle-category(c.key); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 30px;
+                                    Text { text: "Hemisphere"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 76px; }
+                                    for h in [{ k: "north", l: "Northern" }, { k: "south", l: "Southern" }] : PButton { label: h.l; small: true; active: root.set-hemisphere == h.k; clicked => { root.set-hemisphere = h.k; } }
+                                    Rectangle { width: 12px; background: transparent; }
+                                    Text { text: "Season"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 46px; }
+                                    for h in [{ k: "auto", l: "Auto" }, { k: "spring", l: "Spring" }, { k: "summer", l: "Summer" }, { k: "autumn", l: "Autumn" }, { k: "winter", l: "Winter" }] : PButton { label: h.l; small: true; active: root.set-season-override == h.k; clicked => { root.set-season-override = h.k; } }
+                                }
+                                Rectangle { height: 8px; background: transparent; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======================= PAGE 4: STATUS & LOGS =======================
+            if root.current-page == 4 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        Text { text: "Status & logs"; color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        PButton { label: "Restart worker"; clicked => { root.restart-worker(); } }
+                        PButton { label: "Refresh"; clicked => { root.refresh-all(); } }
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            Text { text: root.status-info; color: AppColors.text; font-size: 12px; wrap: TextWrap.word-wrap; }
+                        }
+                    }
+
+                    Text { text: root.metrics-text; color: AppColors.muted; font-size: 12px; height: 18px; vertical-alignment: center; overflow: elide; }
+
+                    // Queue / recent jobs
+                    SectionTitle { text: "Queue & recent jobs"; }
+                    Rectangle {
+                        height: 138px;
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        ScrollView {
+                            x: 8px;
+                            y: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                for j in root.jobs : Rectangle {
+                                    height: 40px;
+                                    border-radius: 6px;
+                                    background: AppColors.panel2;
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 6px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: j.status;
+                                            color: j.status == "completed" ? AppColors.ok : ((j.status == "failed" || j.status == "interrupted") ? AppColors.danger : (j.status == "running" ? AppColors.accent : AppColors.muted));
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            width: 74px;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 0px;
+                                            Text { text: j.title; color: AppColors.text; font-size: 12.5px; overflow: elide; height: 17px; }
+                                            Text { text: j.detail; color: AppColors.muted; font-size: 11px; overflow: elide; height: 15px; }
+                                        }
+                                        if j.can-cancel : PButton { label: "Cancel"; small: true; clicked => { root.cancel-active(); } }
+                                        if j.can-retry : PButton { label: "Retry"; small: true; clicked => { root.retry-job(j.id); } }
+                                        if j.can-remove : PButton { label: "Remove"; small: true; clicked => { root.remove-job(j.id); } }
+                                    }
+                                }
+                                if root.jobs.length == 0 : Text { text: "No jobs yet."; color: AppColors.faint; font-size: 12px; height: 22px; }
+                            }
+                        }
+                    }
+
+                    SectionTitle { text: "Service log"; }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        ScrollView {
+                            x: 10px;
+                            y: 8px;
+                            width: parent.width - 20px;
+                            height: parent.height - 16px;
+                            VerticalLayout {
+                                spacing: 1px;
+                                for line in root.log-lines : Text { text: line; color: AppColors.muted; font-size: 11px; font-family: "Consolas"; wrap: no-wrap; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======================= PAGE 5: FIRST RUN =======================
+            if root.current-page == 5 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    padding-left: 120px;
+                    padding-right: 120px;
+                    Text { text: "Welcome to Wallpaper AI"; color: AppColors.text; font-size: 26px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: "Generate wallpapers on this PC. No account, no cloud; after the model is on disk, no internet connection is needed."; color: AppColors.muted; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        height: 36px;
+                        PButton { label: "Import model…"; primary: true; clicked => { root.import-model(); } }
+                        PButton { label: "Open Settings"; clicked => { root.current-page = 3; } }
+                    }
+                    Text { text: "1. Import a compatible model (.gguf). It is copied into your models folder and validated by loading it."; color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "2. Choose the backend for your hardware in Settings. CUDA and Vulkan are much faster than CPU."; color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "3. Write a prompt, press Generate, then apply the result as your wallpaper."; color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                }
+            }
+
+            // ======================= PAGE 6: WEATHER (PLACEHOLDER) =======================
+            if root.current-page == 6 : Rectangle {
+                background: transparent;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Text { text: "Weather"; color: AppColors.text; font-size: 24px; font-weight: 600; height: 32px; vertical-alignment: center; }
+                    Rectangle {
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            Text { text: "Placeholder. Weather-driven wallpapers are not part of version 1.0."; color: AppColors.text; font-size: 13px; font-weight: 600; }
+                            Text { text: "This page is reserved for choosing wallpapers by weather condition (clear, cloudy, rain, snow, fog). Wallpaper AI 1.0 is fully offline: it does not fetch, store or display weather data. The scheduler and prompt engine do not depend on the UI, so a weather source can be added later without changing the backend."; color: AppColors.muted; font-size: 13px; wrap: TextWrap.word-wrap; }
+                            Text { text: "Until then, use Schedules → Random or Seasonal to rotate wallpapers automatically."; color: AppColors.faint; font-size: 12px; }
+                        }
+                    }
+                }
+            }
+
+            // ------------------------- global toast line -------------------------
+            Text {
+                text: root.toast;
+                color: AppColors.muted;
+                font-size: 12px;
+                height: 16px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
