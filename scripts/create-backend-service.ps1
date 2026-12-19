@@ -12,6 +12,9 @@
         "Wallpaper AI Background Service")
       * LocalSystem account, delayed automatic start
       * recovery actions: restart after 5 s, 15 s, 60 s (counter reset after 24 h)
+      * Windows Event Log source "WallpaperAIService" in the Application log
+        (the service writes every INFO/WARN/ERROR record there as well as to
+        its rotating log file and the console)
       * machine-wide HKLM Run entries (they start for every interactive user at
         every logon, including user accounts created after installation):
           - WallpaperAIUserAgent = "<dir>\WallpaperAIUserAgent.exe"
@@ -102,6 +105,17 @@ if (-not $created) { throw "sc.exe create failed after retries (the service may 
 & sc.exe failureflag $ServiceName 1 | Out-Null
 & sc.exe config $ServiceName start= delayed-auto | Out-Null
 Write-Host "Service '$ServiceName' registered (LocalSystem, delayed automatic start, restart on failure)."
+
+# ---- 1b. Windows Event Log source (Application log) ----
+# EventMessageFile points at the .NET Framework generic message table, whose
+# message for every event id is simply the inserted string. This lets the
+# service write arbitrary tracing lines with ReportEventW and have Event Viewer
+# / Get-WinEvent display them as normal messages.
+$eventKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ServiceName"
+New-Item -Path $eventKey -Force | Out-Null
+New-ItemProperty -Path $eventKey -Name 'EventMessageFile' -Value '%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll' -PropertyType ExpandString -Force | Out-Null
+New-ItemProperty -Path $eventKey -Name 'TypesSupported' -Value 7 -PropertyType DWord -Force | Out-Null
+Write-Host "Event Log source '$ServiceName' registered (Application log)."
 
 # ---- 2. Data folders + permissions ----
 if (-not $NoDirectories) {

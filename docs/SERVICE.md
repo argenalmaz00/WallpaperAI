@@ -12,16 +12,20 @@
 | Start type | Automatic (delayed start), `sc config ... start= delayed-auto` |
 | Recovery | `restart/5000`, `restart/15000`, `restart/60000`; counter reset `86400` s; `failureflag 1` |
 | IPC | Named pipe `\\.\pipe\WallpaperAI` (local only) |
+| Event Log | Application log source `WallpaperAIService` (`HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\WallpaperAIService`; `EventMessageFile` = `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll`, `TypesSupported` = 7 DWORD) |
 
 Registration is performed by:
 
-- the installer (`installer/WallpaperAI.iss`, `InstallService` procedure),
+- the installer (`installer/WallpaperAI.iss` `[Registry]` + `[Code]`),
+- `scripts/install-app.ps1` (copies the staged app without models, shortcuts,
+  then calls `create-backend-service.ps1`), or
 - `scripts/create-backend-service.ps1` (elevated PowerShell; the dedicated script
-  that creates the backend service and client auto-start entries), or
+  that creates the backend service, Event Log source and client auto-start
+  entries), or
 - `scripts/install-service.ps1` (thin compatibility wrapper around
   `create-backend-service.ps1`).
 
-Both run the equivalent of:
+They run the equivalent of:
 
 ```powershell
 sc.exe create WallpaperAIService binPath= "<dir>\WallpaperAIService.exe" start= delayed-auto DisplayName= "Wallpaper AI Background Service" obj= LocalSystem
@@ -35,6 +39,13 @@ sc.exe start WallpaperAIService
 `AUTO_START (DELAYED)`). The service is not marked as running until `main` has
 created the IPC pipe and registered the SCM status handler (`service.rs`).
 
+The Event Log source is a registry key with `EventMessageFile` (REG_EXPAND_SZ)
+pointing at the .NET Framework 4.x generic message table and `TypesSupported=7`
+(DWORD). The generic DLL makes Windows render the service's inserted string as
+the event message for any event ID. Both `create-backend-service.ps1` and the
+Inno installer create the key before starting the service and remove it on
+uninstall (`uninsdeletekey`).
+
 ## Console mode (development)
 
 ```powershell
@@ -44,9 +55,14 @@ $env:RUST_LOG = 'info'
 .\target\release\WallpaperAIService.exe --console
 ```
 
-`--console` runs the same core without the SCM dispatcher and logs to stderr as
-well as the log file. Only one process can own the pipe; stop any installed
-service or other console instance first.
+`--console` runs the same core without the SCM dispatcher. Its formatted log
+lines go to the **console (stdout)**, the per-user rotating log file
+(`%LocalAppData%\WallpaperAI\logs\service.log` or `WALLPAPER_AI_LOG_FILE`), and
+the Windows Application Event Log (source `WallpaperAIService`). Only one
+process can own the pipe; stop any installed service or other console instance
+first. The SCM service writes to `%ProgramData%\WallpaperAI\logs\service.log`
+and the Event Log; session 0 has no attached console, so stdout simply has no
+reader there.
 
 ## Process lifecycle
 
@@ -54,7 +70,7 @@ service or other console instance first.
    threads) is created after reporting `SERVICE_START_PENDING`.
 2. `AppState` is loaded: settings, SQLite database, model directory, monitor
    cache, worker metadata. Logs go to `%ProgramData%\WallpaperAI\logs\service.log`
-   (rotating) and to `tracing`.
+   (rotating), stdout and the Windows Application Event Log (`WallpaperAIService`).
 3. The named-pipe accept loop starts; the scheduler/idle/rotation background
    loop starts; the service reports `SERVICE_RUNNING`.
 4. On `SERVICE_CONTROL_STOP`/`SHUTDOWN`, the service signals the worker to
@@ -191,15 +207,33 @@ tests only.
 
 ## Logs and diagnostics
 
-- Service log: `%ProgramData%\WallpaperAI\logs\service.log` (rotated at 5 MB;
-  the previous file is kept as `service.log.1`), also visible in the GUI
-  Status & Logs page via `GetLogs`.
+Every backend `tracing` record is written to three sinks (see
+`crates\wallpaper-service\src\logfile.rs`):
+
+| Sink | Where | Levels | Notes |
+| --- | --- | --- | --- |
+| Rotating file | `%ProgramData%\WallpaperAI\logs\service.log` (SCM) or `%LocalAppData%\WallpaperAI\logs\service.log` / `WALLPAPER_AI_LOG_FILE` (`--console`) | all enabled by `RUST_LOG` (default `info`) | rotated at 5 MB, previous file `service.log.1`; also shown in GUI Status & Logs via `GetLogs` |
+| Console (stdout) | attached terminal in `--console` | all enabled | no reader when running as an SCM service |
+| Windows Event Log | Application log, source `WallpaperAIService` | `INFO`, `WARN`, `ERROR` | Event ID 1001 Information, 1002 Warning, 1003 Error; message is the formatted log line; one event per record |
+
+The Event Log sink is optional: if the source registry key is missing or
+`ReportEventW` fails, the service disables that sink for the process and writes
+one "Event Log sink disabled" note to the file/console log; logging itself is
+never blocked and does not recurse. Event messages are capped at 30 000
+characters (the Event Log per-string limit is 32 766).
+
+Other diagnostics:
+
 - Worker stderr is captured line-by-line into the service log with a
   `[worker]` prefix.
+- `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='WallpaperAIService'}`
+  (or Event Viewer → Windows Logs → Application) shows the service events.
 - `sc.exe query WallpaperAIService`, `sc.exe qc WallpaperAIService` and
   `Get-WinEvent -LogName System` (Service Control Manager events 7036/7031/7034)
   show SCM state and recovery restarts.
-- `wai-cli status`, `wai-cli logs --lines 200`, `wai-cli metrics`.
+- `wai-cli status`, `wai-cli logs --lines 200`, `wai-cli metrics`,
+  `wai-cli raw build\req_app_metrics.json` (`{"cmd":"GET_APP_METRICS"}`) for the
+  backend-only monitor values.
 - Per-job policy line in the service log, e.g.
   `Job <id> policy: mode=quiet (User active ...) threads=1 cores=0x1 ...` or
   `mode=full (boosted: Desktop locked ...) threads=10 cores=0x3ff ...`, shows
@@ -207,13 +241,16 @@ tests only.
 
 ## Uninstall
 
-The Inno Setup uninstaller or `scripts/uninstall-service.ps1`:
+The Inno Setup uninstaller, `scripts\uninstall-app.ps1` (program folder +
+`uninstall-service.ps1`) or `scripts\uninstall-service.ps1` directly:
 
 1. stops the service and waits for it to stop,
 2. deletes the service registration (retrying while it is marked for deletion),
-3. removes the `WallpaperAIUserAgent` and `WallpaperAI` Run values,
-4. terminates running `WallpaperAIUserAgent.exe` and `WallpaperAI.exe`
+3. removes the Application Event Log source key `WallpaperAIService`,
+4. removes the `WallpaperAIUserAgent` and `WallpaperAI` Run values,
+5. terminates running `WallpaperAIUserAgent.exe` and `WallpaperAI.exe`
    processes,
-5. removes installed binaries and the install directory (the installer keeps
-   user data and the data directories; delete `%LocalAppData%\WallpaperAI` and
-   `%ProgramData%\WallpaperAI` manually if a clean wipe is wanted).
+6. removes installed binaries and (for `uninstall-app.ps1` / installer) the
+   install directory and shortcuts; user data and the data directories are kept
+   (delete `%LocalAppData%\WallpaperAI` and `%ProgramData%\WallpaperAI`
+   manually if a clean wipe is wanted).

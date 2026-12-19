@@ -73,6 +73,12 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; Windows Event Log source for the backend. EventLogMessages.dll is the .NET
+; Framework generic message table: each event's message is its inserted string,
+; so the service can log arbitrary tracing lines with ReportEventW. The key is
+; removed on uninstall.
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\EventLog\Application\{#MyServiceName}"; ValueType: expandsz; ValueName: "EventMessageFile"; ValueData: "%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\EventLog\Application\{#MyServiceName}"; ValueType: dword; ValueName: "TypesSupported"; ValueData: "7"
 ; Desktop clients start at every interactive logon for every user (including
 ; accounts created after installation): the tray agent and the hidden GUI.
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WallpaperAIUserAgent"; ValueData: """{app}\WallpaperAIUserAgent.exe"""; Flags: uninsdeletevalue

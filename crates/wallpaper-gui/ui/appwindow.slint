@@ -28,6 +28,7 @@ export global AppColors {
     in-out property <color> accent-soft: #E1EEF8;
     in-out property <color> on-accent: #FFFFFF;
     in-out property <color> danger: #C42B1C;
+    in-out property <color> danger-soft: #FDECEA;
     in-out property <color> ok: #0F7B0F;
     in-out property <color> warn: #9D5D00;
 }
@@ -308,6 +309,11 @@ export component AppWindow inherits Window {
     in-out property <string> toast: "";
     in-out property <bool> busy: false;
     in-out property <bool> first-run: false;
+    // True once the background service answered; when false the window stays
+    // open and shows a prominent "Service unavailable" card with a cross icon.
+    in-out property <bool> service-available: false;
+    // Bottom strip: the backend application's own resource usage.
+    in-out property <string> app-monitor-text: "Waiting for backend metrics…";
 
     // Generate form
     in-out property <string> prompt;
@@ -1381,6 +1387,100 @@ export component AppWindow inherits Window {
                             Text { text: "This page is reserved for choosing wallpapers by weather condition (clear, cloudy, rain, snow, fog). Wallpaper AI 1.0 is fully offline: it does not fetch, store or display weather data. The scheduler and prompt engine do not depend on the UI, so a weather source can be added later without changing the backend."; color: AppColors.muted; font-size: 13px; wrap: TextWrap.word-wrap; }
                             Text { text: "Until then, use Schedules → Random or Seasonal to rotate wallpapers automatically."; color: AppColors.faint; font-size: 12px; }
                         }
+                    }
+                }
+            }
+
+            // ------------------- service-unavailable card -------------------
+            // The GUI opens even when the background service is stopped or
+            // missing; it keeps retrying in the background while showing this.
+            if !root.service-available : Rectangle {
+                height: 56px;
+                border-radius: 8px;
+                background: AppColors.danger-soft;
+                border-width: 1px;
+                border-color: AppColors.danger;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
+                            border-radius: 17px;
+                            background: AppColors.panel;
+                            border-width: 1px;
+                            border-color: AppColors.danger;
+                            Icon {
+                                x: 3px;
+                                y: 3px;
+                                width: 28px;
+                                height: 28px;
+                                commands: "M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5";
+                                tint: AppColors.danger;
+                                stroke-width: 2.2px;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 1px;
+                        Text {
+                            text: "Service unavailable";
+                            color: AppColors.danger;
+                            font-size: 14px;
+                            font-weight: 700;
+                            height: 19px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "Wallpaper AI background service (WallpaperAIService) cannot be reached. The window stays open and reconnects automatically.";
+                            color: AppColors.muted;
+                            font-size: 11.5px;
+                            height: 16px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            // ------------------- backend monitor strip -------------------
+            // Resource usage of the Wallpaper AI backend processes themselves
+            // (service + inference worker), sampled by the service.
+            Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: AppColors.panel;
+                border-width: 1px;
+                border-color: AppColors.border;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.service-available ? AppColors.accent : AppColors.faint;
+                    }
+                    Text {
+                        text: "Backend monitor";
+                        color: AppColors.text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.app-monitor-text;
+                        color: AppColors.muted;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
                     }
                 }
             }

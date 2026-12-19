@@ -46,7 +46,8 @@ Two local-only protocols exist. Neither binds a network socket.
 | `RESTORE_PREVIOUS_WALLPAPER` | — | `OK` |
 | `RESTART_WORKER` | — | `OK` (or `ERROR` while a job is active) |
 | `GET_LOGS` | optional `lines` | `LOGS { lines }` |
-| `GET_SYSTEM_METRICS` | — | `METRICS { metrics }` |
+| `GET_SYSTEM_METRICS` | — | `METRICS { metrics }` (whole-PC CPU/RAM/disk) |
+| `GET_APP_METRICS` | — | `APP_METRICS { metrics: AppMetrics }` (backend service + worker only) |
 | `AGENT_POLL` | `poll: AgentPoll` (`user`, `session_id`, `monitors`, optional `ack`, `ping_only`, `idle_secs`, `session_locked`) | `AGENT_ACTIONS { actions, scheduler_paused }` |
 | `PROBE_MODEL` | `model_id` | `PROBE_RESULT { ok, model_name, message }` |
 | `GET_MONITORS` | — | `MONITORS { monitors }` |
@@ -77,6 +78,18 @@ wallpaper actions while another session owns the interactive desktop.
 `ServiceStatus` (returned by `STATUS`) additionally includes `active_user`,
 `active_session`, `session_locked`, `full_power_background` and
 `presence_detail` (all optional/defaulted for backwards compatibility).
+
+`AppMetrics` (returned by `GET_APP_METRICS`, shown in the GUI bottom
+"Backend monitor" strip) contains: `service_pid`, `worker_pid` (optional),
+`cpu_percent` (sum of service+worker CPU time over all logical CPUs, 0–100),
+`ram_used_mb` (working set), `ram_private_mb`, `disk_used_mb` (size of the
+installed program folder plus the per-user data folder, cached ~10 s),
+`disk_read_kbps`, `disk_write_kbps` (process I/O transfer counters), optional
+`gpu_percent` (sum of Windows "GPU Engine" utilization for the two PIDs, 0–100;
+`null` when the counter cannot be read), `gpu_note`, `backend` (effective
+engine backend name, e.g. `cpu`) and `sampled_at`. The first call returns 0 CPU
+and I/O rates because rates need two samples. `GET_SYSTEM_METRICS` remains the
+separate whole-PC sampler used on the Status page.
 
 ### Diagnostic CLI
 

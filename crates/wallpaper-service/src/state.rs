@@ -17,6 +17,7 @@ pub struct AppState {
     pub job_tx: mpsc::UnboundedSender<JobCommand>,
     pub user_data: PathBuf,
     pub sys: Mutex<sysinfo::SystemSampler>,
+    pub app_metrics: Mutex<crate::appmetrics::AppMetricsSampler>,
 }
 
 #[derive(Default)]
@@ -124,6 +125,7 @@ impl AppState {
         if recovered > 0 {
             tracing::warn!("Marked {recovered} interrupted job(s) from a previous run");
         }
+        let app_metrics = crate::appmetrics::AppMetricsSampler::new(vec![app_home.clone(), user_data.clone()]);
         let state = Arc::new(Self {
             started: Instant::now(),
             app_home,
@@ -133,6 +135,7 @@ impl AppState {
             job_tx,
             user_data: user_data.clone(),
             sys: Mutex::new(sysinfo::SystemSampler::new()),
+            app_metrics: Mutex::new(app_metrics),
         });
         // Register model files that are present on disk but not in the DB yet.
         state.scan_models_dir(&user_data.join("models"));

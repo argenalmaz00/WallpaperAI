@@ -71,6 +71,29 @@ inference, or cloud API is part of the product.
 - **Idle loop**: optional automatic generation when CPU usage, free RAM and
   the interactive user's idle time thresholds are met (boolean `has_user`
   required; in session 0 the local idle timer is not used).
+- **Logging** (`logfile.rs`): every `tracing` record is formatted once
+  (UTC timestamp, level, target, message) and teed to three best-effort sinks
+  by a custom `MakeWriter`: the size-rotating log file (5 MB, `.log.1`
+  backup; `%ProgramData%\WallpaperAI\logs\service.log` for the SCM service,
+  `%LocalAppData%\WallpaperAI\logs\service.log` or `WALLPAPER_AI_LOG_FILE` for
+  `--console`), stdout (visible in `--console`), and the Windows Application
+  event log under source `WallpaperAIService` via `RegisterEventSourceW` /
+  `ReportEventW` (`INFO`→Event ID 1001 information, `WARN`→1002 warning,
+  `ERROR`→1003 error; `DEBUG`/`TRACE` stay in file/console). A missing event
+  source or a failed `ReportEventW` disables only the Event Log sink and leaves
+  a one-time note in the file/console log; it never recurses into logging or
+  blocks the service.
+- **Backend monitor** (`appmetrics.rs`, `GetAppMetrics`): samples only the
+  service process and the current inference worker PID (not the whole PC):
+  CPU from `GetProcessTimes` deltas normalised by all logical CPUs, RAM from
+  `K32GetProcessMemoryInfo` (working set and private bytes), disk I/O from
+  `GetProcessIoCounters` transfer deltas, on-disk size of `app_home` +
+  `user_data` (recursive, cached ~10 s), and GPU utilization for the same PIDs
+  from the PDH `\GPU Engine(*)\Utilization Percentage` English counter
+  (`PdhAddEnglishCounterW`). PDH values are filtered by the `pid_<n>_` prefix
+  of the instance name and clamped to 0–100; an unavailable counter yields
+  `gpu_percent = null` and a diagnostic `gpu_note` instead of failing the
+  request. The sampler lives behind a `Mutex` in `AppState`.
 - **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
   `RestoreWallpaper`) are queued in state and fetched by `AgentPoll`; the agent
   reports online status, wallpaper result and scheduler-pause state.
@@ -159,6 +182,18 @@ inference, or cloud API is part of the product.
   all go through `\\.\pipe\WallpaperAI`. It does not spawn inference. Closing
   the window hides to the tray/background if `close_to_tray` is enabled; the
   service keeps working either way.
+- **Offline tolerance**: if the service is stopped, missing or unreachable the
+  window still opens and stays interactive. `handle_offline` sets
+  `service-available = false`, shows the red-X "Service unavailable" card
+  (`danger-soft` background, `Icon` drawn with Slint path commands) with the
+  reason, sets the bottom strip to "backend offline — CPU/RAM/disk/GPU metrics
+  unavailable", and the backend loop keeps retrying; the first successful
+  status response sets `service-available = true`, removes the banner and
+  refreshes the strip without restarting the GUI.
+- **Backend monitor strip**: a 30 px bar above the toast line on every page
+  shows `format_app_metrics()` of `GetAppMetrics` — service/worker PIDs, CPU %,
+  RAM working set and private MB, on-disk GB/MB, read/write KB/s and GPU % with
+  the effective backend (e.g. `[cpu]`) — refreshed every 1.2 s tick.
 - Single instance via named mutex `Local\WallpaperAI.Gui`; activation events
   `Local\WallpaperAI.GuiShow` / `Local\WallpaperAI.GuiQuit`.
 - Auto-start mode: `WallpaperAI.exe --autostart` (aliases `--minimized`,

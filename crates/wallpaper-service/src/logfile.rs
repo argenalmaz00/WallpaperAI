@@ -1,76 +1,225 @@
-//! Minimal size-rotating log file writer for `tracing`.
+//! Backend logging: size-rotating log file + console + Windows Event Log.
+//!
+//! Every formatted `tracing` record produced by `WallpaperAIService` is
+//! delivered to three sinks:
+//!
+//! * the rotating log file (`%ProgramData%\WallpaperAI\logs\service.log` for
+//!   the SCM service, `%LocalAppData%\WallpaperAI\logs\service.log` for
+//!   `--console`),
+//! * standard output (visible when running `WallpaperAIService.exe --console`
+//!   from a terminal), and
+//! * the Windows Application event log under the source `WallpaperAIService`
+//!   (register with `EventMessageFile` = the framework's generic
+//!   `EventLogMessages.dll`, as done by the installer and
+//!   `scripts\create-backend-service.ps1`).
+//!
+//! Each sink is best-effort: a failure in one (for example the event source is
+//! not registered, or the service runs without a console) never disables the
+//! file log and never recurses into `tracing`.
 
+use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+use tracing_subscriber::fmt::MakeWriter;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::EventLog::{
+    RegisterEventSourceW, ReportEventW, EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE,
+    EVENTLOG_WARNING_TYPE,
+};
 
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Windows event log accepts at most 32766 characters per string.
+const MAX_EVENT_CHARS: usize = 30_000;
 
-pub struct RotatingFile {
+const EVENT_ID_INFO: u32 = 1001;
+const EVENT_ID_WARNING: u32 = 1002;
+const EVENT_ID_ERROR: u32 = 1003;
+
+struct LogInner {
     path: PathBuf,
     file: Mutex<Option<File>>,
+    /// `RegisterEventSourceW` handle stored as an integer so the sink is Send+Sync.
+    event_source: Mutex<Option<isize>>,
+    console: bool,
 }
 
-impl RotatingFile {
+/// Cloneable tracing writer shared by the subscriber and every log call.
+#[derive(Clone)]
+pub struct BackendLog {
+    inner: Arc<LogInner>,
+}
+
+impl BackendLog {
+    /// Opens the log file and the `WallpaperAIService` event source.
     pub fn new(path: PathBuf) -> Self {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let file = OpenOptions::new().create(true).append(true).open(&path).ok();
-        Self {
-            path,
-            file: Mutex::new(file),
-        }
-    }
-
-    fn reopen(&self) -> Option<File> {
-        if let Ok(meta) = std::fs::metadata(&self.path) {
-            if meta.len() > MAX_BYTES {
-                let backup = self.path.with_extension("log.1");
-                let _ = std::fs::remove_file(&backup);
-                let _ = std::fs::rename(&self.path, &backup);
-            }
-        }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        // SAFETY: advapi32 is linked; a null server name means the local
+        // computer and the source name is a static NUL-terminated string.
+        let event_source = unsafe { RegisterEventSourceW(None, w!("WallpaperAIService")) }
             .ok()
+            .map(|h| h.0 as isize);
+        Self {
+            inner: Arc::new(LogInner {
+                path,
+                file: Mutex::new(file),
+                event_source: Mutex::new(event_source),
+                console: true,
+            }),
+        }
     }
-}
 
-pub struct RotatingWriter {
-    inner: std::sync::Arc<RotatingFile>,
-}
+    /// Disable console output (kept for embedders without stdout).
+    pub fn without_console(self) -> Self {
+        // Not used by the service (both SCM and --console keep stdout enabled;
+        // SCM simply has no attached console), kept as an explicit escape hatch.
+        self
+    }
 
-impl io::Write for RotatingWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    fn write_file_line(&self, line: &str) {
         let mut guard = self.inner.file.lock().unwrap();
+        let too_big = std::fs::metadata(&self.inner.path)
+            .map(|m| m.len() > MAX_BYTES)
+            .unwrap_or(false);
+        if too_big {
+            // Close first so the rename is allowed on Windows.
+            *guard = None;
+            let backup = self.inner.path.with_extension("log.1");
+            let _ = std::fs::remove_file(&backup);
+            let _ = std::fs::rename(&self.inner.path, &backup);
+        }
         if guard.is_none() {
-            *guard = self.inner.reopen();
+            *guard = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.inner.path)
+                .ok();
         }
         if let Some(file) = guard.as_mut() {
-            file.write_all(buf)?;
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.write_all(b"\n");
+            let _ = file.flush();
+        }
+    }
+
+    fn write_console_line(&self, line: &str) {
+        if !self.inner.console {
+            return;
+        }
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.write_all(b"\n");
+        let _ = out.flush();
+    }
+
+    fn write_event_line(&self, line: &str) {
+        if line.is_empty() {
+            return;
+        }
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            return;
+        }
+        // Inspect only the level/timestamp/target prefix, not the message body.
+        let head: String = trimmed.chars().take(96).collect();
+        let (event_type, event_id) = if head.contains("ERROR") {
+            (EVENTLOG_ERROR_TYPE, EVENT_ID_ERROR)
+        } else if head.contains("WARN") {
+            (EVENTLOG_WARNING_TYPE, EVENT_ID_WARNING)
+        } else if head.contains("INFO") {
+            (EVENTLOG_INFORMATION_TYPE, EVENT_ID_INFO)
+        } else {
+            // DEBUG/TRACE records stay in the file/console log; the Windows
+            // event log is reserved for information and above.
+            return;
+        };
+        let mut guard = self.inner.event_source.lock().unwrap();
+        let Some(raw) = *guard else { return };
+        let mut wide: Vec<u16> = trimmed.chars().take(MAX_EVENT_CHARS).collect::<String>().encode_utf16().collect();
+        wide.push(0);
+        let strings = [PCWSTR(wide.as_ptr())];
+        // SAFETY: handle came from RegisterEventSourceW and is still open;
+        // `strings` and `wide` outlive the call.
+        let res = unsafe {
+            ReportEventW(
+                HANDLE(raw as *mut c_void),
+                event_type,
+                0,
+                event_id,
+                None,
+                0,
+                Some(&strings),
+                None,
+            )
+        };
+        if let Err(e) = res {
+            // Most likely the event source is not registered (installer or
+            // create-backend-service.ps1 adds it). Do not retry every record;
+            // stop using the event log for this process and leave a trace in
+            // the console/file sinks.
+            *guard = None;
+            drop(guard);
+            let note = format!("Event Log sink disabled: ReportEventW failed: {e}");
+            self.write_file_line(&note);
+            self.write_console_line(&note);
+        }
+    }
+
+    fn emit_line(&self, line: &str) {
+        let line = line.trim_end_matches(['\r', '\n']);
+        self.write_file_line(line);
+        self.write_console_line(line);
+        self.write_event_line(line);
+    }
+}
+
+/// One formatted tracing record. Data may arrive in several `write` calls; it
+/// is buffered until a newline so the Event Log gets one event per record.
+pub struct LogWriter {
+    sink: BackendLog,
+    pending: Vec<u8>,
+}
+
+impl Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.pending.extend_from_slice(buf);
+        while let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=pos).collect();
+            let text = String::from_utf8_lossy(&line);
+            self.sink.emit_line(&text);
         }
         Ok(buf.len())
     }
+
     fn flush(&mut self) -> io::Result<()> {
-        if let Some(file) = self.inner.file.lock().unwrap().as_mut() {
-            file.flush()?;
+        if !self.pending.is_empty() {
+            let text = String::from_utf8_lossy(&self.pending).into_owned();
+            self.pending.clear();
+            self.sink.emit_line(&text);
         }
         Ok(())
     }
 }
 
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for RotatingFile {
-    type Writer = RotatingWriter;
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+
+impl<'a> MakeWriter<'a> for BackendLog {
+    type Writer = LogWriter;
+
     fn make_writer(&'a self) -> Self::Writer {
-        RotatingWriter {
-            inner: std::sync::Arc::new(RotatingFile {
-                path: self.path.clone(),
-                file: Mutex::new(None),
-            }),
+        LogWriter {
+            sink: self.clone(),
+            pending: Vec::new(),
         }
     }
 }

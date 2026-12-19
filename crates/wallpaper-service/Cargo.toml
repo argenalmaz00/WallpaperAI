@@ -24,3 +24,4 @@ chrono.workspace = true
 uuid.workspace = true
 rand.workspace = true
 windows-service.workspace = true
+windows = { workspace = true, features = ["Win32_System_EventLog", "Win32_Foundation", "Win32_Security"] }

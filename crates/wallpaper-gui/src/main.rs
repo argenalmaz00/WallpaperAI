@@ -397,6 +397,7 @@ fn apply_theme(ui: &AppWindow, dark: bool, accent: Option<Rgb>) {
     c.set_accent_soft(rgb(p.accent_soft));
     c.set_on_accent(rgb(p.on_accent));
     c.set_danger(rgb(p.danger));
+    c.set_danger_soft(rgb(if dark { (0x3A, 0x24, 0x22) } else { (0xFD, 0xEC, 0xEA) }));
     c.set_ok(rgb(p.ok));
     c.set_warn(rgb(p.warn));
 }
@@ -428,6 +429,32 @@ fn fmt_size(bytes: u64) -> String {
     } else {
         format!("{:.0} MB", bytes as f64 / MB)
     }
+}
+
+/// One-line bottom-strip summary of the backend's own resource usage.
+fn format_app_metrics(m: &AppMetrics) -> String {
+    let procs = match m.worker_pid {
+        Some(w) if w != m.service_pid => format!("svc #{} + worker #{}", m.service_pid, w),
+        _ => format!("svc #{} (worker idle)", m.service_pid),
+    };
+    let disk = if m.disk_used_mb >= 1024 {
+        format!("{:.2} GB", m.disk_used_mb as f64 / 1024.0)
+    } else {
+        format!("{} MB", m.disk_used_mb)
+    };
+    let gpu = match m.gpu_percent {
+        Some(v) => format!("{v:.1}%"),
+        None => "n/a".to_string(),
+    };
+    let backend = if m.backend.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", m.backend)
+    };
+    format!(
+        "{procs}  ·  CPU {:.1}%  ·  RAM {} MB (priv {})  ·  Disk {disk}, I/O {:.0}/R {:.0}/W KB/s  ·  GPU {gpu}{backend}",
+        m.cpu_percent, m.ram_used_mb, m.ram_private_mb, m.disk_read_kbps, m.disk_write_kbps
+    )
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -840,6 +867,7 @@ impl Backend {
         self.tick_count = self.tick_count.wrapping_add(1);
         self.refresh_jobs().await;
         self.fetch_metrics().await;
+        self.fetch_app_metrics().await;
         if self.tick_count % 3 == 0 {
             self.fetch_logs().await;
         }
@@ -863,11 +891,13 @@ impl Backend {
         self.last_jobs_sig.clear();
         let info = "Service status: OFFLINE\n\nThe Wallpaper AI background service (WallpaperAIService) is not reachable over the local control pipe. The GUI keeps trying to reconnect automatically. If the service is not installed or stopped, start it from Services (services.msc) or run \"WallpaperAIService.exe --console\" for diagnostics.";
         ui_call(&self.ui, move |ui| {
+            ui.set_service_available(false);
             ui.set_status_color(rgb(COLOR_ERR));
-            ui.set_status_text("Service: offline".into());
+            ui.set_status_text("Service: unavailable".into());
             ui.set_has_active_job(false);
             ui.set_busy(false);
             ui.set_status_info(info.into());
+            ui.set_app_monitor_text("backend offline — CPU/RAM/disk/GPU metrics unavailable".into());
         });
         self.maybe_start_service().await;
     }
@@ -1015,6 +1045,7 @@ impl Backend {
         let sched_paused = status.scheduler_paused;
 
         ui_call(&self.ui, move |ui| {
+            ui.set_service_available(true);
             ui.set_status_color(rgb(col));
             ui.set_status_text(text.into());
             ui.set_scheduler_paused(sched_paused);
@@ -1222,6 +1253,15 @@ impl Backend {
                 }
             );
             ui_call(&self.ui, move |ui| ui.set_metrics_text(text.into()));
+        }
+    }
+
+    async fn fetch_app_metrics(&mut self) {
+        if let Ok(Response::AppMetrics { metrics }) = svc(Request::GetAppMetrics).await {
+            let text = format_app_metrics(&metrics);
+            ui_call(&self.ui, move |ui| {
+                ui.set_app_monitor_text(text.into());
+            });
         }
     }
 

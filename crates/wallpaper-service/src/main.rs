@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "console")]
 
+mod appmetrics;
 mod logfile;
 mod loops;
 mod runner;
@@ -82,15 +83,16 @@ pub fn init_logging(path: PathBuf) {
         let _ = std::fs::create_dir_all(parent);
     }
     std::env::set_var("WALLPAPER_AI_LOG_FILE", &path);
-    let writer = logfile::RotatingFile::new(path);
+    let logger = logfile::BackendLog::new(path);
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .with_ansi(false)
-        .with_writer(writer)
+        .with_writer(logger)
         .try_init();
+    tracing::info!("Logging active: file + console + Windows Event Log (source WallpaperAIService)");
 }
 
 /// Shared async core used by both the SCM service and `--console`.

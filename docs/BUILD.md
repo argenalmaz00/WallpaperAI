@@ -150,15 +150,19 @@ The Inno Setup script is `installer\WallpaperAI.iss`. It:
   present in `dist\WallpaperAI`),
 - creates `%ProgramData%\WallpaperAI\logs` and per-user
   `%LocalAppData%\WallpaperAI\{models,images,logs,tmp}`,
+- registers the Windows Event Log source `WallpaperAIService` in the
+  Application log (`[Registry]`; removed on uninstall),
 - registers `WallpaperAIService` with `sc.exe` (display name
   "Wallpaper AI Background Service", `start= delayed-auto`, `obj= LocalSystem`)
   and configures recovery actions `restart/5000/restart/15000/restart/60000`,
   `reset= 86400`, `failureflag 1`, then starts the service,
-- registers the per-user agent autostart under
-  `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` value
-  `WallpaperAIUserAgent`,
+- registers the per-user agent and hidden GUI autostart under
+  `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` values
+  `WallpaperAIUserAgent` and `WallpaperAI` (`--autostart`),
 - creates Start Menu shortcuts (and an optional desktop shortcut),
-- does **not** download models and does **not** start any generation job.
+- does **not** include, download or import models (`models\*` is never in
+  `[Files]`; `dist\WallpaperAI` staging contains no model files) and does
+  **not** start any generation job.
 
 Compile it manually after staging `dist\WallpaperAI`:
 
@@ -167,17 +171,27 @@ Compile it manually after staging `dist\WallpaperAI`:
 # -> dist\WallpaperAI-Setup.exe
 ```
 
-Uninstall stops and deletes the service, removes the agent Run entry, kills
-running agent/GUI processes, removes installed files, and keeps user data
-(models, images, history, logs) and the data directories.
+Uninstall stops and deletes the service, removes the Event Log source key and
+the agent/GUI Run entries, kills running agent/GUI processes, removes installed
+files and shortcuts, and keeps user data (models, images, history, settings,
+logs) and the data directories.
 
-Alternative manual/service scripts (also run elevated):
+Alternative setup scripts (run elevated; they do not need Inno Setup):
 
 ```powershell
-.\scripts\install-service.ps1                              # register HKLM Run + service, start
-.\scripts\install-service.ps1 -InstallDir "C:\Program Files\WallpaperAI" -NoStart
-.\scripts\uninstall-service.ps1                            # stop/delete service, remove Run entry
+.\scripts\install-app.ps1                                  # copy dist\WallpaperAI -> %ProgramFiles%\WallpaperAI, shortcuts, service, Event Log source, HKLM Run, start; never copies models
+.\scripts\install-app.ps1 -SourceDir D:\builds\WallpaperAI -InstallDir "C:\Program Files\WallpaperAI" -NoStart -NoAutostart -NoShortcuts
+.\scripts\uninstall-app.ps1                                # stop/delete service, Event Log source, Run entries, processes, shortcuts and the install folder (keeps user data/logs)
+.\scripts\uninstall-service.ps1                            # stop/delete service + Event Log source + Run entries only
+.\scripts\install-service.ps1                              # wrapper around create-backend-service.ps1 (service registration only)
 ```
+
+`install-app.ps1` checks that the four executables and
+`engines\cpu\stable-diffusion.dll` exist in the source folder, stops running
+clients/service before replacing files, copies `engines\` and `tools\` and
+delegates service/Event Log/autostart registration to
+`create-backend-service.ps1`. The user imports a compatible model after first
+launch (`Import model...`); the setup never includes one.
 
 The status of CUDA/Vulkan engine builds is recorded in `docs\LIMITATIONS.md`
 and `docs\TEST_RESULTS.md`.

@@ -496,6 +496,48 @@ pub struct SystemMetrics {
     pub logical_cpus: u32,
 }
 
+/// Resource usage of the Wallpaper AI backend itself (the service process and
+/// the inference worker), not whole-PC load. Used by the bottom monitor bar.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct AppMetrics {
+    /// Service process id.
+    #[serde(default)]
+    pub service_pid: u32,
+    /// Inference worker process id while running.
+    #[serde(default)]
+    pub worker_pid: Option<u32>,
+    /// CPU usage of the backend processes, percent of total machine CPU capacity.
+    #[serde(default)]
+    pub cpu_percent: f32,
+    /// Working set (RAM) of the backend processes, MB.
+    #[serde(default)]
+    pub ram_used_mb: u64,
+    /// Private/commit memory of the backend processes, MB.
+    #[serde(default)]
+    pub ram_private_mb: u64,
+    /// Size of the application data directory (models, images, logs, DB), MB.
+    #[serde(default)]
+    pub disk_used_mb: u64,
+    /// Disk read rate of the backend processes, KB/s.
+    #[serde(default)]
+    pub disk_read_kbps: f64,
+    /// Disk write rate of the backend processes, KB/s.
+    #[serde(default)]
+    pub disk_write_kbps: f64,
+    /// GPU utilization of the backend processes from Windows GPU Engine
+    /// performance counters, percent; None when the counters are unavailable.
+    #[serde(default)]
+    pub gpu_percent: Option<f32>,
+    /// Short note about the GPU measurement (e.g. "unavailable").
+    #[serde(default)]
+    pub gpu_note: String,
+    /// Effective inference backend, e.g. "cpu".
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub sampled_at: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct MonitorInfo {
     pub id: String,

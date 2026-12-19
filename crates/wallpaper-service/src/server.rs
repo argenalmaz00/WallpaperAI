@@ -71,6 +71,12 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             let metrics = state.sys.lock().unwrap().sample();
             Response::Metrics { metrics }
         }
+        Request::GetAppMetrics => {
+            let worker_pid = state.inner.lock().unwrap().worker.pid;
+            let backend = state.resolve_backend(&state.settings_snapshot(), None).0;
+            let metrics = state.app_metrics.lock().unwrap().sample(worker_pid, &backend);
+            Response::AppMetrics { metrics }
+        }
         Request::GetModels => Response::Models {
             models: state.db.list_models(),
             models_dir: state.models_dir().to_string_lossy().to_string(),

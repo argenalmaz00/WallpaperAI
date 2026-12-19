@@ -39,10 +39,23 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 Write-Host "Service '$ServiceName' removed (or was not installed)."
 
+$eventKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$ServiceName"
+if (Test-Path $eventKey) {
+    Remove-Item -Path $eventKey -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "Event Log source '$ServiceName' removed."
+}
+
 if (-not $KeepProcesses) {
     foreach ($name in @('WallpaperAIUserAgent.exe', 'WallpaperAI.exe')) {
-        Get-Process -Name ($name -replace '\.exe$', '') -ErrorAction SilentlyContinue | ForEach-Object {
+        $procName = $name -replace '\.exe$', ''
+        Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object {
             try { $_.Kill() } catch { }
+        }
+        # Wait until the process is gone so its executable files are unlocked
+        # before callers remove or replace the install folder.
+        for ($i = 0; $i -lt 25; $i++) {
+            if (-not (Get-Process -Name $procName -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 200
         }
     }
 }

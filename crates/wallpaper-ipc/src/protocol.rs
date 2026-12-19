@@ -54,6 +54,9 @@ pub enum Request {
     },
     RestorePreviousWallpaper,
     RestartWorker,
+    /// Resource usage of the backend processes (service + worker) for the
+    /// bottom monitor bar; not whole-PC metrics.
+    GetAppMetrics,
     GetLogs {
         #[serde(default)]
         lines: Option<u32>,
@@ -81,6 +84,7 @@ pub enum Response {
     Schedules { schedules: Vec<Schedule> },
     Logs { lines: Vec<String> },
     Metrics { metrics: SystemMetrics },
+    AppMetrics { metrics: AppMetrics },
     AgentActions { actions: Vec<WallpaperAction>, scheduler_paused: bool },
     Monitors { monitors: Vec<MonitorInfo> },
     ProbeResult { ok: bool, model_name: String, message: String },

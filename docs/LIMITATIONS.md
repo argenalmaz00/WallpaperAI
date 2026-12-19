@@ -129,6 +129,44 @@ claims of failure or success.
 - The GUI follows the Windows "app mode" (`AppsUseLightTheme`), not the
   separate "Windows mode" (`SystemUsesLightTheme`) setting.
 
+## Logging and backend monitoring
+
+- **Event Log source registration is required for Event Log output.** Both the
+  Inno installer and `scripts\create-backend-service.ps1` create
+  `HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\WallpaperAIService`
+  with `EventMessageFile` pointing at the .NET Framework 4.x
+  `EventLogMessages.dll` (the generic message table that displays the inserted
+  string as the message). If that framework file is missing or the key is not
+  registered, the service's file and console logging keep working; the Event
+  Log sink disables itself with a note in the log file. Event Viewer rendering
+  relies on the .NET Framework message DLL present on the tested Windows 11
+  installation. `ReportEventW` accepts one string; messages are truncated to
+  30 000 characters. `DEBUG`/`TRACE` records go to the file/console only.
+- The SCM service has no attached console; console output is observable with
+  `WallpaperAIService.exe --console` (stdout). The GUI does not read the Event
+  Log; it shows the rotating file via `GetLogs`.
+- **Backend monitor metrics cover only the application's own processes and
+  folders:** `WallpaperAIService.exe` and the current worker PID, plus the
+  recursive size of the install folder and the per-user data folder (the
+  `%ProgramData%\WallpaperAI` logs folder is not included; sizes are refreshed
+  at most every 10 s). CPU % is cumulative process CPU time divided by elapsed
+  wall time and the number of logical CPUs, so it is a share of the whole
+  machine's capacity rather than "percent of one core"; the first sample after
+  service start returns 0 for CPU and I/O rates.
+- **GPU monitoring** uses the PDH counter `\GPU Engine(*)\Utilization
+  Percentage`, filtered by instance names `pid_<service or worker pid>_...`
+  and summed/clamped to 0–100. On the CPU-only test machine it returned 0.0%
+  (CPU engine does no GPU work) and occasionally failed to read an instance
+  (`0xC0000BBA`, counter instance disappeared between collection and read),
+  in which case `gpu_percent` is `null` (`n/a` in the strip). GPU utilization
+  during a real CUDA/Vulkan inference job was NOT TESTED because those engines
+  are not built; the Windows counter names are English-only by design
+  (`PdhAddEnglishCounterW`).
+- The strip is a 30 px bar above the toast line; long values are elided on
+  narrow windows. Disk I/O rates are process transfer counters and include
+  pagefile-backed/file I/O attributed to the service/worker (e.g. model load
+  read spikes and log writes).
+
 ## Features explicitly out of scope or placeholder
 
 - **Weather page** is a placeholder. Wallpaper AI 1.0 does not fetch or display
@@ -168,6 +206,11 @@ claims of failure or success.
   constants in the script. The installer writes machine-wide files/service/Run
   entries; per-user directories are created by the service/agent at runtime,
   and the warning does not affect silent install/uninstall, which were tested.
+- Script-based install/uninstall (`scripts\install-app.ps1`,
+  `scripts\uninstall-app.ps1`) uses the same staging layout and
+  `create-backend-service.ps1`; see `docs\TEST_RESULTS.md` for the lifecycle
+  test executed on this machine. Neither the installer nor the scripts ever
+  copy model files.
 - The first-run setup wizard on a completely fresh user profile was not tested
   end-to-end in the final installed build (the test user's data directory
   already contained an imported model and `first_run_done=true`).

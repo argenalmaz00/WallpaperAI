@@ -31,6 +31,11 @@
 | 9 | Quiet-режим | **PASS** (GPU VRAM и батарея — NOT TESTED) | Аффинность/приоритет/память/политика quiet и boosted, выбор ядер, проверка бюджета RAM, одноядерная quiet-генерация 128×128 (136 с, 1 поток, `affinity=0x1`, `BelowNormal`, пик private 1901 МБ), симуляция смены пользователя, трей и меню |
 | 10 | Работа без сети | **PASS** (метод: брандмауэр; физическое отключение сети — NOT TESTED) | 4 исходящих правила Block для всех exe, задача `085e22c2…` завершена за 6465 мс, правила удалены |
 
+Дополнительные функции (журналирование в файл/консоль/Windows Event Log,
+офлайн-баннер GUI и переподключение без перезапуска, нижняя полоса монитора
+ресурсов самого приложения, скрипты установки/удаления без модели) проверены
+19.12.2026 на финальной сборке — см. §8.
+
 ## 2. Сборка и артефакты
 
 - `cargo build --release --workspace --bins` — успешно
@@ -564,3 +569,205 @@
 - Журналы службы: `C:\ProgramData\WallpaperAI\logs\service.log`;
   dev-журналы/БД: `build\test_data\logs\service.log`,
   `build\test_data\wallpaper.db`.
+
+## 8. Дополнение от 19.12.2026: журналирование, монитор бэкенда, офлайн-GUI, установка скриптами
+
+### 8.1. Сборка и артефакты (финальная пересборка)
+
+- `cargo build --workspace --release` и `scripts\build.ps1 -SkipEngine -SkipTests`
+  выполнены успешно (`build\feat_build*.log`, `build\feat_stage.log`); ISCC
+  собрал установщик. Модель в установщик и в `dist\WallpaperAI` не входит.
+- Итоговые файлы (`dist\WallpaperAI\` — 17 файлов, 0 моделей
+  `*.gguf/*.safetensors/*.ckpt`; `dist\WallpaperAI-Setup.exe`):
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `WallpaperAI.exe` | 20 013 056 | `77ACF2A5C8D211E80B7D751C06F44694922C42655B3E57ACBE9261DEA80CC267` |
+| `WallpaperAIService.exe` | 4 965 888 | `E0946F979EA55CD6EB6BDCF7FD45C40C4FF2F55B17A0D3D1F1A231759B0E55E3` |
+| `WallpaperAIUserAgent.exe` | 2 161 152 | `F4CF37A1D5515D9512D24BA851FB210C6C720FEC0086285217B380F046184212` |
+| `WallpaperAIInferenceWorker.exe` | 1 557 504 | `90E5D2C500C50C01576B9A8B68174A22E56990659F2B123AA20328165B5F0828` |
+| `dist\WallpaperAI-Setup.exe` | 21 539 554 | `3E8F6113DA68E5A4BF5C6ACD7E0017AA6D1D7427D20EC82357C501DF0320448E` |
+
+- Установленные в `C:\Program Files\WallpaperAI` четыре exe совпадают с
+  `dist\WallpaperAI` по SHA-256.
+- Модульные тесты: `cargo test --workspace --lib` — **14/14 PASS**
+  (4 `wallpaper-core`, 10 `wallpaper-scheduler`; `build\feat_tests_lib3.log`);
+  `cargo test -p wallpaper-service --bin WallpaperAIService` — **2/2 PASS**
+  (`gpu_instance_pid_matching`, `dir_size_counts_files`;
+  `build\feat_tests_service.log`).
+  Примечание: первоначальный запуск `cargo test` дал ошибку линковки
+  `LNK1181: cannot open input file "wtsapi32.lib"` из-за выбранного Windows SDK
+  `10.0.28000.0` без `um\x64\WtsApi32.Lib`; запуск с добавленными LIB-путями
+  установленного SDK `10.0.26100.0` (`build\feat_run_lib_tests.bat`) прошёл.
+
+### 8.2. Журналирование: файл + консоль + Windows Event Log — PASS
+
+- Каждая запись `INFO`/`WARN`/`ERROR` службы пишется одновременно в
+  ротируемый файл (5 МБ, `.log.1`), stdout (в `--console`) и журнал Application
+  Windows Event Log (источник `WallpaperAIService`; `INFO` → ID 1001,
+  `WARN` → ID 1002, `ERROR` → ID 1003; текст события — отформатированная
+  строка лога). `DEBUG`/`TRACE` — только файл и консоль.
+- Источник Event Log регистрируется в
+  `HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Application\WallpaperAIService`:
+  `EventMessageFile` = `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\EventLogMessages.dll`,
+  `TypesSupported` = 7. Подтверждено после установки установщиком
+  (`build\feat_install.log`, `build\feat_reinstall_result.txt`), после
+  `scripts\install-app.ps1` (`build\feat_scripts_cycle_result.txt`) и после
+  финального цикла (`build\feat_final_install_result.txt`).
+- Реальная установленная служба записала в Event Log события ID 1001:
+  старт 09:35:50–51, останов 09:37:16, старт 09:37:48, старт финальной
+  установки 09:52:35–36 (`WallpaperAIService 1.0.0 starting`, `Logging active:
+  file + console + Windows Event Log (source WallpaperAIService)`,
+  `WallpaperAIService is running`, `Interactive user: user (session 1)`).
+- Во время реальной задачи `ae024214…` в Event Log записано 13 событий ID 1001,
+  включая `worker started pid 2568` (09:38:34), строку политики задачи и
+  `job completed … 313321 ms` (09:43:47).
+- Консольный режим (`build\feat_console_test.ps1`,
+  `build\feat_console_result.txt`, `build\feat_console_stdout.log`,
+  `build\feat_console_service.log`, `build\feat_console_stderr.log`):
+  `WallpaperAIService.exe --console` (pid 10212) ответил `pong 1.0.0` и вернул
+  `APP_METRICS`; 4 стартовые строки INFO (06:45:15–16Z) совпали в stdout,
+  `WALLPAPER_AI_LOG_FILE` и Event Log; stderr пуст (0 байт).
+- Ветка WARN (`build\feat_console_warn_test.ps1`,
+  `build\feat_console_warn_result.txt`, `build\feat_console_warn.log`,
+  `build\feat_console_warn_stdout.log`): с подменённым `home` и испорченной
+  `engines\cpu\stable-diffusion.dll` запрос `GET_DEVICES` вернул пустой список;
+  две строки WARN `Device probe failed for cpu: Failed to load … LoadLibraryExW
+  failed` попали в stdout, файл и Event Log как ID 1002 уровня «Предупреждение»
+  (09:45:41 и 09:45:44).
+- Ветка ERROR (`build\feat_console_error.log`,
+  `build\feat_console_error_stdout.log`, `build\feat_console_error_event.txt`):
+  `WALLPAPER_AI_DATA_DIR` указан на существующий файл
+  (`build\feat_console_result.txt`); служба завершилась с кодом 1, строка
+  `ERROR … Service core failed: create data dir: … (os error 183)` записана в
+  stdout, файл и Event Log как ID 1003 уровня «Ошибка» (09:52:08).
+- Ограничения: `DEBUG`/`TRACE` в Event Log не пишутся (по устройству);
+  отображение текста события зависит от наличия `EventLogMessages.dll` из
+  .NET Framework 4.x (на тестовой Windows 11 присутствует); при отсутствии
+  ключа источник отключается с пометкой в файле/консоли, файл и консоль
+  продолжают работать; длина сообщения ограничена 30 000 символов. В
+  не-UTF-8 консоли PowerShell русский текст в выводе может отображаться
+  искажённо (в файле и Event Log текст корректен).
+
+### 8.3. Офлайн-режим GUI и автоматическое переподключение — PASS
+
+- Служба остановлена elevated-скриптом `build\feat_stop_service.ps1` при
+  открытом GUI (pid 8500). Окно осталось открытым; скриншот
+  `build\feat_offline_gui.png`: карточка с красным крестом в круге и заголовком
+  «Service unavailable» с пояснением, в боковой панели «Service: unavailable»,
+  нижняя полоса «backend offline — CPU/RAM/disk/GPU metrics unavailable»,
+  всплывающее сообщение «Connection to the service was lost — trying to
+  reconnect…».
+- После запуска службы (`build\feat_start_service.ps1`) тот же GUI без
+  перезапуска переподключился: `build\feat_reconnect_gui.png` — карточка
+  исчезла, полоса показывает `svc #8640 (worker idle) · CPU 0.0% · RAM 16 MB
+  (priv 8) · Disk 1.53 GB, I/O 1/R 19/W KB/s · GPU 0.0% [cpu]`.
+- На финальной сборке установщика проверено повторно: GUI pid 9756 запущен при
+  остановленной службе — `build\feat_fresh_offline_gui.png` (карточка
+  недоступности и офлайн-полоса); после запуска службы —
+  `build\feat_fresh_reconnect_gui.png` (онлайн, без перезапуска GUI).
+- GUI периодически (каждые 15 с) пытается запустить службу через `sc start`;
+  без прав администратора попытка безвредно отклоняется, переподключение
+  происходит при появлении именованного канала. Сценарий «запуск службы самим
+  GUI без прав администратора» — **NOT TESTED** (в тесте службу запускал
+  elevated-скрипт).
+
+### 8.4. Нижняя полоса «Backend monitor» — PASS (CPU-бэкенд); GPU-нагрузка реального GPU — NOT TESTED
+
+- Полоса показывает только ресурсы самого приложения (процессы службы и
+  worker, размер каталогов установки и данных пользователя, I/O процессов):
+  `GET_APP_METRICS` на финальной установленной службе (06:53:52Z):
+  `service_pid=360, worker_pid=null, cpu_percent=0.184, ram_used_mb=17,
+  ram_private_mb=8, disk_used_mb=1567, disk_read_kbps=0.72, disk_write_kbps=1.34,
+  gpu_percent=0.0, gpu_note="GPU Engine counter", backend="cpu"`.
+- Простой GUI (`build\feat_online_gui.png`): `svc #8204 (worker idle) · CPU
+  0.0% · RAM 17 MB (priv 8) · Disk 1.53 GB, I/O 16/R 34/W KB/s · GPU 0.0%
+  [cpu]`.
+- Реальная задача `ae024214-d70e-4b96-ae42-a23e585dfd7b` (192×192, 8 шагов,
+  seed 501, «a red apple on a wooden table, still life photo», источник CLI)
+  выполнялась 313 321 мс; политика full/boosted (пользователь отсутствовал
+  34 139 с). Worker pid 2568. Результат:
+  `C:\Users\user\AppData\Local\WallpaperAI\images\wallpaper-20261219-093834-20b39677.png`.
+- Скриншот `build\feat_busy_gui.png` (в GUI «Generating 63/309»): полоса
+  `svc #8640 + worker #2568 · CPU 9.0% · RAM 916 MB (priv 1579) · Disk 1.53 GB,
+  I/O 240221/R 21/W KB/s · GPU 0.0% [cpu]`.
+- Замеры `GET_APP_METRICS` за задачу (`build\feat_busy_metrics.csv`, 400
+  выборок; `build\feat_busy_result.txt`): пик CPU 100.0% (доля от всех
+  логических CPU машины), пик RAM used 1654 МБ (private 1906 МБ), пик чтения
+  диска 264 627 КБ/с во время загрузки модели (~1.5 ГБ), запись небольшая;
+  GPU 0.0% — CPU-движок не использует GPU (реальное значение счётчика, не
+  подделка). После задачи: RAM 1525 МБ, worker завершился/простаивает.
+- GPU: используется счётчик PDH `\GPU Engine(*)\Utilization Percentage`,
+  фильтр по `pid_<service|worker>_…`, сумма с ограничением 0–100. При чтении
+  массивов счётчика иногда возникал кратковременный сбой
+  (`gpu_note = "GPU counter read failed 0xC0000BBA"`, `gpu_percent = null`,
+  в полосе `GPU n/a`), следующие выборки снова давали 0.0%. Нагрузка GPU при
+  реальной CUDA/Vulkan-генерации **NOT TESTED** (движки не собраны).
+- Определение величин: `disk_used` = рекурсивный размер каталога установки и
+  каталога данных пользователя (логи `%ProgramData%\WallpaperAI` не входят),
+  пересчёт не чаще 1 раза в 10 с; первая выборка после старта службы даёт
+  нулевые скорости CPU/I/O (нет предыдущего замера); CPU% нормирован на все
+  логические CPU машины.
+
+### 8.5. Установка и удаление скриптами без модели — PASS
+
+- `dist\WallpaperAI` содержит 17 файлов, среди них 0 моделей
+  (`*.gguf/*.safetensors/*.ckpt`); установщик модель не включает и не копирует.
+- Цикл скриптов (`build\feat_scripts_cycle.ps1`,
+  `build\feat_scripts_cycle_result.txt`, elevated):
+  - `scripts\uninstall-app.ps1`: удалены каталог `C:\Program Files\WallpaperAI`,
+    служба, ключ источника Event Log, обе записи `HKLM\...\Run`, ярлык в меню
+    «Пуск»; модель в `%LOCALAPPDATA%\WallpaperAI\models`, БД
+    `wallpaper.db` и журналы сохранены; процессов WallpaperAI не осталось.
+  - `scripts\install-app.ps1 -SourceDir dist\WallpaperAI`: установлены 4 exe,
+    `engines\cpu\stable-diffusion.dll`, `tools\wai-cli.exe`, `README.md`;
+    моделей в каталоге установки 0; служба `WallpaperAIService` — LocalSystem,
+    `AUTO_START (DELAYED)`, восстановление 5/15/60 с; зарегистрированы источник
+    Event Log (`EventMessageFile=…\EventLogMessages.dll`, `TypesSupported=7`),
+    записи `HKLM\...\Run` (`WallpaperAIUserAgent`, `WallpaperAI --autostart`),
+    ярлык в меню «Пуск»; служба в состоянии Running и записала 5 событий ID 1001
+    в Event Log.
+- Первый прогон цикла выявил гонку блокировки файлов: служба/агент/GUI не
+  успевали освободить exe при остановке/завершении (elevated-запуск завершился
+  с кодом 1). Скрипты `install-app.ps1`, `uninstall-app.ps1`,
+  `uninstall-service.ps1` исправлены: ожидание остановки службы и выхода
+  процессов, повторные попытки удаления каталога; повторный прогон прошёл.
+- Финальный цикл (`build\feat_final_install.ps1`,
+  `build\feat_final_install_result.txt`, `build\feat_final_install_setup.log`,
+  `build\feat_install.log`): после `uninstall-app.ps1` выполнена тихая
+  установка `dist\WallpaperAI-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES
+  /NORESTART /LOG=…` — код выхода 0; служба Running; установлены 4 exe,
+  `engines\cpu\stable-diffusion.dll`, `README.md`, `unins000.exe`; моделей в
+  каталоге установки 0; ключ Event Log, записи `HKLM\...\Run` на месте; модель
+  и БД пользователя сохранены; служба записала 5 событий ID 1001.
+- После финальной установки вручную запущены агент (pid 10804) и GUI
+  (pid 10852): `agent_online=true`, GUI онлайн (`build\feat_final_delivery_gui.png`),
+  служба pid 360 в session 0.
+- Ограничения: `scripts\install-app.ps1` требует elevated PowerShell и
+  подготовленного каталога `dist\WallpaperAI` (собирается `scripts\build.ps1`);
+  модель никогда не копируется — пользователь импортирует её вручную.
+  Автозапуск GUI/агента при следующем входе пользователя в Windows после
+  установки скриптом/установщиком проверен по ключам реестра `Run`, но не
+  физическим перезаходом в систему (см. тест 8).
+
+### 8.6. Новые файлы доказательств
+
+- Сборка/тесты: `build\feat_build*.log`, `build\feat_stage.log`,
+  `build\feat_tests_lib3.log`, `build\feat_tests_service.log`,
+  `build\feat_run_lib_tests.bat`.
+- Журналирование: `build\feat_install.log`, `build\feat_reinstall_result.txt`,
+  `build\feat_console_result.txt`, `build\feat_console_stdout.log`,
+  `build\feat_console_service.log`, `build\feat_console_stderr.log`,
+  `build\feat_console_warn_result.txt`, `build\feat_console_warn.log`,
+  `build\feat_console_warn_stdout.log`, `build\feat_console_error.log`,
+  `build\feat_console_error_stdout.log`, `build\feat_console_error_event.txt`.
+- GUI/монитор: `build\feat_online_gui.png`, `build\feat_offline_gui.png`,
+  `build\feat_reconnect_gui.png`, `build\feat_busy_gui.png`,
+  `build\feat_busy_metrics.csv`, `build\feat_busy_result.txt`,
+  `build\feat_fresh_offline_gui.png`, `build\feat_fresh_reconnect_gui.png`,
+  `build\feat_final_delivery_gui.png`, `build\feat_console_test.ps1`,
+  `build\feat_console_warn_test.ps1`, `build\feat_busy_test.ps1`.
+- Установка скриптами: `build\feat_scripts_cycle.ps1`,
+  `build\feat_scripts_cycle_result.txt`, `build\feat_scriptinstall_online_gui.png`,
+  `build\feat_final_install.ps1`, `build\feat_final_install_result.txt`,
+  `build\feat_final_install_setup.log`.

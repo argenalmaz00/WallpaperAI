@@ -5079,6 +5079,7 @@ dependencies = [
  "wallpaper-inference",
  "wallpaper-ipc",
  "wallpaper-scheduler",
+ "windows 0.61.3",
  "windows-service",
 ]
 

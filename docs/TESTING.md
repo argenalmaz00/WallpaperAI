@@ -7,12 +7,21 @@ file explains how to run the tests yourself.
 
 ```powershell
 cargo test --workspace --lib
+cargo test -p wallpaper-service --bin WallpaperAIService
 ```
 
-Covers `wallpaper-core` (units for settings/defaults and the new resource
-fields, CPU core mask parsing/formatting, quiet core selection, loading old
-settings files) and `wallpaper-scheduler` (next-run computation,
-seasonal/random prompt selection, etc.).
+`wallpaper-core` covers settings/defaults and the resource fields, CPU core
+mask parsing/formatting, quiet core selection and loading old settings files;
+`wallpaper-scheduler` covers next-run computation, seasonal/random prompt
+selection, etc. (14 tests). The service binary tests cover backend-monitor
+helpers (GPU PDH instance-name PID matching and directory size counting; 2
+tests).
+
+On this machine `cargo test --workspace --lib` first failed with
+`LNK1181: cannot open input file "wtsapi32.lib"` because the selected Windows
+SDK `10.0.28000.0` lacked `um\x64\WtsApi32.Lib`; prepending the installed
+`10.0.26100.0` SDK `ucrt\x64` and `um\x64` LIB paths made the suite link and
+pass (see `docs/TEST_RESULTS.md` §8).
 
 ## 1b. Resource/presence policy checks
 
@@ -34,8 +43,24 @@ seasonal/random prompt selection, etc.).
   `Generate`, `Generate quiet`, `Exit`; `Exit` closes the GUI and the agent.
 - Client auto-start: HKLM Run values `WallpaperAIUserAgent` and `WallpaperAI`
   (with `--autostart`), written by `scripts\create-backend-service.ps1`, the
-  installer and `scripts\install-service.ps1`; the GUI starts hidden with
-  `--autostart` and can be shown by the tray/GuiShow event.
+  installer, `scripts\install-app.ps1` and `scripts\install-service.ps1`; the
+  GUI starts hidden with `--autostart` and can be shown by the tray/GuiShow
+  event.
+- Logging: `WallpaperAIService.exe --console` prints the same formatted lines
+  to stdout, its log file and the Application Event Log (source
+  `WallpaperAIService`; INFO=1001, WARN=1002, ERROR=1003). Check with
+  `Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='WallpaperAIService'}`.
+- Offline GUI: stop `WallpaperAIService`, launch `WallpaperAI.exe` — the window
+  opens with the red-X "Service unavailable" card and the bottom strip shows
+  "backend offline — CPU/RAM/disk/GPU metrics unavailable"; start the service
+  and the same window reconnects, removes the card and fills the strip.
+- Backend monitor: bottom "Backend monitor" strip driven by
+  `GET_APP_METRICS` (`wai-cli raw build\req_app_metrics.json` with
+  `{"cmd":"GET_APP_METRICS"}`) shows the service/worker PIDs, CPU %, RAM
+  (working set/private), disk usage and read/write KB/s, and GPU %.
+- Setup scripts: `scripts\install-app.ps1` (copies `dist\WallpaperAI` without
+  model files, shortcuts, service, Event Log source, HKLM Run) and
+  `scripts\uninstall-app.ps1`.
 
 ## 2. End-to-end smoke test (real CPU generation)
 
@@ -105,8 +130,9 @@ $env:WALLPAPER_AI_DATA_DIR = 'D:\opencode\WallpaperAI\build\test_data'
 ```
 
 Requires the service (installed or `--console`) to be running. The GUI is a
-pure client; if the service is stopped, status shows disconnected and the
-toast explains the error.
+pure client; if the service is stopped it still opens normally, shows the red-X
+"Service unavailable" banner and "backend offline" in the bottom monitor strip,
+and reconnects automatically when the service returns (no GUI restart needed).
 
 ## 5. Test matrix (INSTRUCTION §20)
 
