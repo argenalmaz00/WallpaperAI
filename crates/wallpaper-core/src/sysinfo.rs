@@ -197,6 +197,26 @@ pub fn quick_memory_mb() -> (u64, u64) {
     }
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn GetSystemMetrics(index: i32) -> i32;
+}
+
+/// Primary display dimensions in pixels of the calling process desktop.
+/// Used as a fallback desktop target when no interactive agent monitor list
+/// is available (e.g. console-mode service).
+pub fn primary_screen_size() -> Option<(u32, u32)> {
+    unsafe {
+        let w = GetSystemMetrics(0); // SM_CXSCREEN
+        let h = GetSystemMetrics(1); // SM_CYSCREEN
+        if w >= 64 && h >= 64 {
+            Some((w as u32, h as u32))
+        } else {
+            None
+        }
+    }
+}
+
 pub fn is_on_battery() -> bool {
     let mut ps = SystemPowerStatus::default();
     unsafe {

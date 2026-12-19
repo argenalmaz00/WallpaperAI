@@ -111,7 +111,7 @@ impl AppState {
         job_tx: mpsc::UnboundedSender<JobCommand>,
     ) -> Result<Arc<Self>, String> {
         std::fs::create_dir_all(&user_data).map_err(|e| format!("create data dir: {e}"))?;
-        for d in ["models", "images", "logs", "tmp"] {
+        for d in ["models", "loras", "images", "logs", "tmp"] {
             let _ = std::fs::create_dir_all(user_data.join(d));
         }
         let settings_path = user_data.join("settings.json");
@@ -141,6 +141,7 @@ impl AppState {
         });
         // Register model files that are present on disk but not in the DB yet.
         state.scan_models_dir(&user_data.join("models"));
+        state.scan_loras_dir(&user_data.join("loras"));
         state.ensure_default_model(&mut store);
         state.refresh_summaries();
         Ok(state)
@@ -148,6 +149,96 @@ impl AppState {
 
     pub fn models_dir(&self) -> PathBuf {
         self.user_data.join("models")
+    }
+
+    pub fn loras_dir(&self) -> PathBuf {
+        self.user_data.join("loras")
+    }
+
+    fn scan_loras_dir(&self, dir: &Path) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "safetensors" | "ckpt" | "pt" | "pth" | "gguf" | "bin") {
+                continue;
+            }
+            let p = path.to_string_lossy().to_string();
+            if self.db.get_lora_by_path(&p).is_none() {
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                let rec = LoraRecord {
+                    id: new_id(),
+                    name: path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "LoRA".into()),
+                    file_name: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string(),
+                    path: p,
+                    size_bytes: size,
+                    status: "unverified".into(),
+                    message: "Found in the loras folder; validated by the engine when used".into(),
+                    added_at: now_rfc3339(),
+                };
+                let _ = self.db.upsert_lora(&rec);
+            }
+        }
+    }
+
+    /// Resolve library references to absolute, existing LoRA files.
+    pub fn resolve_loras(&self, refs: &[LoraRef]) -> Result<Vec<LoraRef>, String> {
+        let mut out = Vec::with_capacity(refs.len());
+        for r in refs {
+            let mut r = r.clone();
+            let path = if !r.lora_id.trim().is_empty() {
+                match self.db.get_lora(r.lora_id.trim()) {
+                    Some(rec) => rec.path,
+                    None if !r.path.trim().is_empty() => r.path.trim().to_string(),
+                    None => {
+                        return Err(format!(
+                            "LoRA adapter '{}' is no longer in the library; import it again",
+                            r.lora_id
+                        ))
+                    }
+                }
+            } else {
+                r.path.trim().to_string()
+            };
+            if path.is_empty() || !Path::new(&path).is_file() {
+                return Err(format!(
+                    "LoRA file is missing: {} (import the adapter again on the Models page)",
+                    if path.is_empty() { r.lora_id.as_str() } else { path.as_str() }
+                ));
+            }
+            r.path = path;
+            out.push(r);
+        }
+        Ok(out)
+    }
+
+    /// Desktop resolution the "fit to desktop" post-process targets: the
+    /// primary monitor reported by the interactive agent, else the primary
+    /// screen of the current process desktop.
+    pub fn desktop_target_size(&self) -> Option<(u32, u32)> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if let Some(m) = inner
+                .monitors
+                .iter()
+                .find(|m| m.primary && m.width >= 64 && m.height >= 64)
+                .or_else(|| inner.monitors.iter().find(|m| m.width >= 64 && m.height >= 64))
+            {
+                return Some((m.width as u32, m.height as u32));
+            }
+        }
+        sysinfo::primary_screen_size()
     }
 
     pub fn images_dir(&self) -> PathBuf {
@@ -520,9 +611,13 @@ impl AppState {
 
     /// `(backend_key, engine_dir)`. `auto` prefers gpu builds when installed.
     pub fn resolve_backend(&self, settings: &Settings, override_backend: Option<&str>) -> (String, PathBuf) {
-        let want = override_backend
-            .filter(|s| !s.is_empty() && *s != "auto")
-            .unwrap_or(settings.backend.as_str());
+        // Explicit per-job override: "auto" means automatic engine preference
+        // (installed GPU build first); None/empty falls back to the global
+        // setting.
+        let want = match override_backend.map(str::trim) {
+            Some(s) if !s.is_empty() => s,
+            _ => settings.backend.as_str(),
+        };
         let mut keys: Vec<&str> = Vec::new();
         match want {
             "cpu" => keys.push("cpu"),
@@ -601,6 +696,16 @@ impl AppState {
         params.model_id = model.id.clone();
         if params.prompt.trim().is_empty() {
             params.prompt = settings.prompt.clone();
+        }
+        params.loras = self.resolve_loras(&params.loras)?;
+        if params.fit_to_desktop && (params.target_width < 64 || params.target_height < 64) {
+            let Some((w, h)) = self.desktop_target_size() else {
+                return Err(
+                    "Desktop fit was requested but the desktop resolution is unknown (no monitor has reported its size yet)".into(),
+                );
+            };
+            params.target_width = w.max(64);
+            params.target_height = h.max(64);
         }
         let (backend_key, engine_dir) = self.resolve_backend(&settings, params.backend.as_deref());
         if !engine_dir.join("stable-diffusion.dll").is_file() {

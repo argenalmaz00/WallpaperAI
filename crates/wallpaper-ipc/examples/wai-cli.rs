@@ -3,13 +3,17 @@
 //! Used for development, diagnostics and automated tests of the background
 //! service without the GUI:
 //!   wai-cli ping | status | settings | models | devices | jobs | history [text]
-//!           schedules | logs [n] | metrics | monitors
+//!           schedules | logs [n] | metrics | monitors | loras
 //!           generate <prompt> [--width N] [--height N] [--steps N] [--cfg F]
 //!                    [--seed N] [--sampler S] [--backend B] [--device D]
+//!                    [--negative T] [--model ID] [--lora ID[:W] ...]
+//!                    [--fit [--upscale] [--target-width N --target-height N]]
 //!                    [--quiet] [--apply]
 //!           cancel [job_id] | retry <job_id> | remove-job <job_id>
 //!           apply <path> | restore | pause <true|false>
 //!           import-model <path> | probe-model <model_id> | remove-model <id>
+//!           import-lora <path> | remove-lora <id>
+//!           create-schedule <file.json> | update-schedule <file.json>
 //!           run-schedule <id> | delete-schedule <id> | delete-history <id>
 //!           restart-worker | raw <request.json>
 
@@ -47,6 +51,11 @@ async fn main() {
         "logs" => Request::GetLogs { lines: flag("--lines").and_then(|v| v.parse().ok()).or(Some(80)) },
         "metrics" => Request::GetSystemMetrics,
         "monitors" => Request::GetMonitors,
+        "loras" => Request::GetLoras,
+        "import-lora" => Request::ImportLora { path: args.get(1).cloned().unwrap_or_default() },
+        "remove-lora" => Request::RemoveLora { lora_id: args.get(1).cloned().unwrap_or_default() },
+        "create-schedule" => Request::CreateSchedule { schedule: read_schedule_file(&args) },
+        "update-schedule" => Request::UpdateSchedule { schedule: read_schedule_file(&args) },
         "generate" => {
             let prompt = args
                 .get(1)
@@ -54,6 +63,24 @@ async fn main() {
                 .cloned()
                 .unwrap_or_default();
             let get = |n: &str| -> Option<String> { flag(n) };
+            let mut loras: Vec<LoraRef> = Vec::new();
+            let mut i = 0;
+            while i + 1 < args.len() {
+                if args[i] == "--lora" {
+                    let raw = &args[i + 1];
+                    let (target, weight) = match raw.rsplit_once(':') {
+                        Some((t, w)) if w.parse::<f32>().is_ok() => (t.to_string(), w.parse::<f32>().unwrap()),
+                        _ => (raw.clone(), 1.0),
+                    };
+                    let looks_like_path = target.contains('/') || target.contains('\\') || target.ends_with(".safetensors") || target.ends_with(".ckpt") || target.ends_with(".pt");
+                    loras.push(LoraRef {
+                        lora_id: if looks_like_path { String::new() } else { target.clone() },
+                        path: if looks_like_path { target } else { String::new() },
+                        weight,
+                    });
+                }
+                i += 1;
+            }
             let mut params = GenerationParams {
                 prompt,
                 negative_prompt: get("--negative").unwrap_or_default(),
@@ -71,6 +98,11 @@ async fn main() {
                 auto_apply: has("--apply"),
                 source: "cli".into(),
                 schedule_id: None,
+                loras,
+                fit_to_desktop: has("--fit"),
+                allow_upscale: has("--upscale"),
+                target_width: get("--target-width").and_then(|v| v.parse().ok()).unwrap_or(0),
+                target_height: get("--target-height").and_then(|v| v.parse().ok()).unwrap_or(0),
             };
             if params.negative_prompt.is_empty() {
                 params.negative_prompt = "blurry, distorted, low quality".into();
@@ -115,7 +147,9 @@ async fn main() {
     };
 
     let timeout = match &args[0] {
-        c if c == "import-model" || c == "probe-model" || c == "raw" => Duration::from_secs(900),
+        c if c == "import-model" || c == "probe-model" || c == "raw" || c == "import-lora" => {
+            Duration::from_secs(900)
+        }
         _ => Duration::from_secs(40),
     };
     match request_timeout(&req, timeout).await {
@@ -125,6 +159,18 @@ async fn main() {
             std::process::exit(1);
         }
     }
+}
+
+fn read_schedule_file(args: &[String]) -> Schedule {
+    let path = args.get(1).cloned().unwrap_or_default();
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        eprintln!("cannot read {path}: {e}");
+        std::process::exit(2);
+    });
+    serde_json::from_str::<Schedule>(&text).unwrap_or_else(|e| {
+        eprintln!("invalid schedule JSON: {e}");
+        std::process::exit(2);
+    })
 }
 
 fn print_response(resp: Response) {

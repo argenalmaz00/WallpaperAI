@@ -141,6 +141,10 @@ pub fn models_dir() -> PathBuf {
     user_data_dir().join("models")
 }
 
+pub fn loras_dir() -> PathBuf {
+    user_data_dir().join("loras")
+}
+
 pub fn images_dir() -> PathBuf {
     user_data_dir().join("images")
 }
@@ -174,6 +178,7 @@ pub fn ensure_dirs() {
     for dir in [
         user_data_dir(),
         models_dir(),
+        loras_dir(),
         images_dir(),
         user_logs_dir(),
         temp_dir(),

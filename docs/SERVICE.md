@@ -191,6 +191,18 @@ whether the user is present:
   enqueues while a current interactive user exists and serves the new user
   after a switch. Manual jobs from the old user are not cancelled, but their
   wallpaper is not applied to another user's desktop (`can_apply_for_job`).
+- **Background triggers**: the background loop evaluates pre-run conditions
+  before enqueueing anything. Idle generation fires when enabled, a user is
+  signed in, not paused, worker idle, battery policy allows it, `idle_secs >=
+  idle_minutes*60`, CPU ≤ `idle_cpu_below` and free RAM ≥
+  `idle_min_free_ram_mb` (checked for 30 s before enqueueing, 30-minute
+  spacing; `source = "idle"`). Lock generation (`lock_generation_enabled`)
+  fires on an unlocked→locked transition in the presence snapshot, after the
+  same checks except idle time, retries while locked, and has a 5-minute
+  cooldown (`source = "lock"`). Schedules additionally evaluate their own
+  `require_idle` / `min_idle_minutes` / `require_locked` / `max_cpu_percent` /
+  `min_free_ram_mb` conditions (see `docs/ARCHITECTURE.md` and
+  `docs/IPC_PROTOCOL.md`).
 - `ServiceStatus` exposes `active_user`, `active_session`, `session_locked`,
   `full_power_background` and `presence_detail`; the GUI Status page shows the
   interactive user and the current power policy in its status text.
@@ -202,8 +214,9 @@ whether the user is present:
 | `<install dir>` | binaries, `engines\<backend>\`, docs | installer |
 | `%ProgramData%\WallpaperAI\logs` | service log | installer / service |
 | `%LocalAppData%\WallpaperAI\settings.json` | settings | service/GUI (first use) |
-| `%LocalAppData%\WallpaperAI\wallpaper.db` | SQLite: jobs, history, schedules, models | service |
+| `%LocalAppData%\WallpaperAI\wallpaper.db` | SQLite: jobs, history, schedules, models, LoRA adapters | service |
 | `%LocalAppData%\WallpaperAI\models` | imported model files | installer / service |
+| `%LocalAppData%\WallpaperAI\loras` | imported LoRA adapter files | service (created/scanned at startup) |
 | `%LocalAppData%\WallpaperAI\images` | generated PNG wallpapers | service |
 | `%LocalAppData%\WallpaperAI\logs` | optional per-user logs | installer |
 | `%LocalAppData%\WallpaperAI\tmp` | temporary files | installer |

@@ -57,6 +57,10 @@ struct GenerateForm {
     sampler: String,
     backend: String,
     quiet: bool,
+    fit_desktop: bool,
+    allow_upscale: bool,
+    /// Attached LoRA adapters: (library id, weight text).
+    loras: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -99,6 +103,11 @@ struct SettingsForm {
     hemisphere: String,
     season_override: String,
     categories: Vec<String>,
+    auto_fit_desktop: bool,
+    upscale_to_desktop: bool,
+    lock_generation_enabled: bool,
+    /// Attached LoRA adapters: (library id, weight text).
+    default_loras: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -119,11 +128,22 @@ struct ScheduleForm {
     quiet: bool,
     apply: bool,
     enabled: bool,
+    backend: String,
+    model: String,
+    lora_default: bool,
+    /// Attached LoRA adapters when `lora_default` is false: (id, weight text).
+    loras: Vec<(String, String)>,
+    require_idle: bool,
+    min_idle: String,
+    require_locked: bool,
+    max_cpu: String,
+    min_ram: String,
 }
 
 enum FolderKind {
     Images,
     Models,
+    Loras,
 }
 
 /// Raw RGBA pixels. Kept as plain data so it can cross threads; converted to a
@@ -176,10 +196,19 @@ enum Msg {
     RefreshAll,
     RestartWorker,
     RestoreWallpaper,
+    ToggleGenLora(String),
+    SetGenLoraWeight(String, String),
+    ToggleSchLora(String),
+    SetSchLoraWeight(String, String),
+    ToggleLora(String),
+    SetLoraWeight(String, String),
+    ImportLora(String),
+    RemoveLora(String),
 
     // Internal completions of background tasks
     ImportFinished { ok: bool, message: String },
     ProbeFinished { ok: bool, message: String },
+    LoraOpFinished { ok: bool, message: String },
     PreviewReady {
         path: String,
         title: String,
@@ -636,6 +665,92 @@ fn parse_u64(v: &str, name: &str) -> Result<u64, String> {
 }
 
 // ===========================================================================
+// LoRA selections and desktop-size helpers
+// ===========================================================================
+
+fn fmt_weight(w: f32) -> String {
+    format!("{:.2}", w)
+}
+
+fn lora_sel_from_refs(refs: &[LoraRef]) -> Vec<(String, String)> {
+    refs.iter()
+        .filter(|r| !r.lora_id.trim().is_empty())
+        .map(|r| (r.lora_id.clone(), fmt_weight(r.weight)))
+        .collect()
+}
+
+fn toggle_lora_sel(sel: &mut Vec<(String, String)>, id: &str) {
+    if let Some(pos) = sel.iter().position(|(i, _)| i == id) {
+        sel.remove(pos);
+    } else if sel.len() < 16 {
+        sel.push((id.to_string(), fmt_weight(1.0)));
+    }
+}
+
+fn set_lora_sel_weight(sel: &mut [(String, String)], id: &str, weight: &str) {
+    if let Some((_, w)) = sel.iter_mut().find(|(i, _)| i == id) {
+        *w = weight.to_string();
+    }
+}
+
+fn lora_rows(library: &[LoraRecord], selected: &[(String, String)]) -> Vec<LoraRow> {
+    library
+        .iter()
+        .map(|r| {
+            let sel = selected.iter().find(|(id, _)| *id == r.id);
+            LoraRow {
+                id: r.id.clone().into(),
+                name: r.name.clone().into(),
+                weight: sel.map(|(_, w)| w.clone()).unwrap_or_else(|| fmt_weight(1.0)).into(),
+                active: sel.is_some(),
+                status: if r.status.is_empty() { "unverified".into() } else { r.status.clone() }.into(),
+                size: fmt_size(r.size_bytes).into(),
+            }
+        })
+        .collect()
+}
+
+fn collect_lora_rows(rows: &ModelRc<LoraRow>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for i in 0..rows.row_count() {
+        if let Some(r) = rows.row_data(i) {
+            if r.active {
+                out.push((r.id.to_string(), r.weight.to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn primary_desktop_dims(monitors: &[MonitorInfo]) -> Option<(u32, u32)> {
+    monitors
+        .iter()
+        .find(|m| m.primary && m.width >= 64 && m.height >= 64)
+        .or_else(|| monitors.iter().find(|m| m.width >= 64 && m.height >= 64))
+        .map(|m| (m.width as u32, m.height as u32))
+}
+
+fn round_to_8(v: u32) -> u32 {
+    ((((v as f32) / 8.0).round() as u32) * 8).clamp(64, 16384)
+}
+
+/// Desktop resolution rounded to the multiple-of-8 generation grid.
+fn desktop_gen_dims(monitors: &[MonitorInfo]) -> Option<(u32, u32)> {
+    primary_desktop_dims(monitors).map(|(w, h)| (round_to_8(w), round_to_8(h)))
+}
+
+/// Default Generate page size: desktop-matched when the saved settings are
+/// still at the untouched 512x512 defaults, otherwise the saved size.
+fn gen_default_dims(s: &Settings, desktop: Option<(u32, u32)>) -> (String, String) {
+    if s.width == 512 && s.height == 512 {
+        if let Some((w, h)) = desktop {
+            return (w.to_string(), h.to_string());
+        }
+    }
+    (s.width.to_string(), s.height.to_string())
+}
+
+// ===========================================================================
 // Building service requests from UI forms
 // ===========================================================================
 
@@ -649,6 +764,13 @@ fn build_generation_params(f: &GenerateForm, settings: &Settings) -> Result<Gene
     let steps = parse_u32(&f.steps, "Steps")?;
     let cfg_scale = parse_f32(&f.cfg, "CFG scale")?;
     let seed = if f.seed.trim().is_empty() { -1 } else { parse_i64(&f.seed, "Seed")? };
+    let mut loras = Vec::new();
+    for (id, w) in &f.loras {
+        let weight = if w.trim().is_empty() { 1.0 } else { parse_f32(w, "LoRA weight")? };
+        let l = LoraRef::new(id.clone(), weight);
+        l.validate()?;
+        loras.push(l);
+    }
     let params = GenerationParams {
         prompt,
         negative_prompt: f.negative_prompt.trim().to_string(),
@@ -660,12 +782,17 @@ fn build_generation_params(f: &GenerateForm, settings: &Settings) -> Result<Gene
         seed,
         sampler: if f.sampler.trim().is_empty() { "auto".into() } else { f.sampler.clone() },
         scheduler: settings.scheduler.clone(),
-        backend: if f.backend == "auto" || f.backend.is_empty() { None } else { Some(f.backend.clone()) },
+        backend: if f.backend.trim().is_empty() { None } else { Some(f.backend.clone()) },
         device: None,
         quiet: f.quiet,
         auto_apply: settings.apply_after_manual,
         source: "manual".into(),
         schedule_id: None,
+        loras,
+        fit_to_desktop: f.fit_desktop,
+        allow_upscale: f.allow_upscale,
+        target_width: 0,
+        target_height: 0,
     };
     params.validate()?;
     Ok(params)
@@ -716,6 +843,17 @@ fn merge_settings_form(base: &Settings, f: &SettingsForm, has_models: bool) -> R
     if !f.categories.is_empty() {
         s.random_categories = f.categories.clone();
     }
+    s.auto_fit_desktop = f.auto_fit_desktop;
+    s.upscale_to_desktop = f.upscale_to_desktop;
+    s.lock_generation_enabled = f.lock_generation_enabled;
+    let mut default_loras = Vec::new();
+    for (id, w) in &f.default_loras {
+        let weight = if w.trim().is_empty() { 1.0 } else { parse_f32(w, "LoRA weight")? };
+        let l = LoraRef::new(id.clone(), weight);
+        l.validate()?;
+        default_loras.push(l);
+    }
+    s.default_loras = default_loras;
     if has_models {
         s.first_run_done = true;
     }
@@ -739,6 +877,14 @@ struct Backend {
     settings: Settings,
     models: Vec<ModelRecord>,
     models_dir: String,
+    loras: Vec<LoraRecord>,
+    loras_dir: String,
+    /// Settings page LoRA selection (attached ids + raw weight text).
+    default_loras_sel: Vec<(String, String)>,
+    /// Generate page LoRA selection for the next manual generation.
+    gen_loras: Vec<(String, String)>,
+    /// Schedule form LoRA selection.
+    sch_loras: Vec<(String, String)>,
     devices: Vec<DeviceInfo>,
     monitors: Vec<MonitorInfo>,
     schedules: Vec<Schedule>,
@@ -779,6 +925,11 @@ impl Backend {
             settings: Settings::default(),
             models: Vec::new(),
             models_dir: String::new(),
+            loras: Vec::new(),
+            loras_dir: String::new(),
+            default_loras_sel: Vec::new(),
+            gen_loras: Vec::new(),
+            sch_loras: Vec::new(),
             devices: Vec::new(),
             monitors: Vec::new(),
             schedules: Vec::new(),
@@ -876,9 +1027,10 @@ impl Backend {
             self.fetch_schedules().await;
         }
         if self.tick_count % 20 == 0 {
-            // Periodically re-scan the model library folder in case files
-            // were added or removed outside the app.
+            // Periodically re-scan the model and LoRA library folders in case
+            // files were added or removed outside the app.
             self.fetch_models().await;
+            self.fetch_loras().await;
         }
     }
 
@@ -949,6 +1101,7 @@ impl Backend {
     async fn initial_load(&mut self) {
         self.fetch_settings().await;
         self.fetch_models().await;
+        self.fetch_loras().await;
         self.fetch_devices().await;
         self.fetch_monitors().await;
         self.fetch_schedules().await;
@@ -1144,27 +1297,72 @@ impl Backend {
         }
     }
 
-    fn push_settings_ui(&self) {
+    fn push_settings_ui(&mut self) {
+        self.default_loras_sel = lora_sel_from_refs(&self.settings.default_loras);
+        self.gen_loras = lora_sel_from_refs(&self.settings.default_loras);
         let s = self.settings.clone();
         let devices = self.devices.clone();
         let monitors = self.monitors.clone();
         let cats: Vec<String> = RANDOM_CATEGORIES.iter().map(|c| c.to_string()).collect();
         let selected = self.selected_categories.clone();
-        let backend = s.backend.clone();
         let quiet = s.quiet_mode;
+        let desktop = desktop_gen_dims(&monitors);
+        let (wtext, htext) = gen_default_dims(&s, desktop);
+        let (dwidth, dheight) = match desktop {
+            Some((w, h)) => (w.to_string(), h.to_string()),
+            None => (String::new(), String::new()),
+        };
+        let fit = s.auto_fit_desktop;
+        let upscale = s.upscale_to_desktop;
+        let set_rows = lora_rows(&self.loras, &self.default_loras_sel);
+        let gen_rows = lora_rows(&self.loras, &self.gen_loras);
+        let sch_rows = lora_rows(&self.loras, &self.sch_loras);
+        let loras_dir = self.loras_dir.clone();
         ui_call(&self.ui, move |ui| {
             apply_settings_to_ui(ui, &s, &devices, &monitors, &cats, &selected);
             // Generate page defaults.
             ui.set_prompt(s.prompt.clone().into());
             ui.set_negative_prompt(s.negative_prompt.clone().into());
-            ui.set_width_text(s.width.to_string().into());
-            ui.set_height_text(s.height.to_string().into());
+            ui.set_width_text(wtext.into());
+            ui.set_height_text(htext.into());
             ui.set_steps_text(s.steps.to_string().into());
             ui.set_cfg_text(format!("{:.1}", s.cfg_scale).into());
             ui.set_seed_text(s.seed.to_string().into());
             ui.set_sampler(s.sampler.clone().into());
-            ui.set_backend(backend.into());
+            ui.set_backend(s.backend.clone().into());
             ui.set_quiet(quiet);
+            ui.set_fit_desktop(fit);
+            ui.set_upscale(upscale);
+            ui.set_desktop_width_text(dwidth.into());
+            ui.set_desktop_height_text(dheight.into());
+            // LoRA library and selections.
+            ui.set_loras(ModelRc::new(VecModel::from(set_rows)));
+            ui.set_gen_loras(ModelRc::new(VecModel::from(gen_rows)));
+            ui.set_sch_loras(ModelRc::new(VecModel::from(sch_rows)));
+            ui.set_loras_dir(loras_dir.into());
+        });
+    }
+
+    async fn fetch_loras(&mut self) {
+        if let Ok(Response::Loras { loras, loras_dir }) = svc(Request::GetLoras).await {
+            self.loras = loras;
+            self.loras_dir = loras_dir;
+            self.publish_loras_ui();
+        }
+    }
+
+    /// Push the LoRA library rows for the Settings, Generate and Schedules
+    /// forms without touching any other form fields.
+    fn publish_loras_ui(&self) {
+        let set_rows = lora_rows(&self.loras, &self.default_loras_sel);
+        let gen_rows = lora_rows(&self.loras, &self.gen_loras);
+        let sch_rows = lora_rows(&self.loras, &self.sch_loras);
+        let loras_dir = self.loras_dir.clone();
+        ui_call(&self.ui, move |ui| {
+            ui.set_loras(ModelRc::new(VecModel::from(set_rows)));
+            ui.set_gen_loras(ModelRc::new(VecModel::from(gen_rows)));
+            ui.set_sch_loras(ModelRc::new(VecModel::from(sch_rows)));
+            ui.set_loras_dir(loras_dir.into());
         });
     }
 
@@ -1228,8 +1426,25 @@ impl Backend {
                     .iter()
                     .map(|m| MonitorRow { id: m.id.clone().into(), name: m.name.clone().into() })
                     .collect();
+                let desktop = desktop_gen_dims(&self.monitors);
+                let (dwidth, dheight) = match desktop {
+                    Some((w, h)) => (w.to_string(), h.to_string()),
+                    None => (String::new(), String::new()),
+                };
+                let has_default_size = self.settings.width == 512 && self.settings.height == 512;
                 ui_call(&self.ui, move |ui| {
                     ui.set_monitors(ModelRc::new(VecModel::from(rows)));
+                    ui.set_desktop_width_text(dwidth.clone().into());
+                    ui.set_desktop_height_text(dheight.clone().into());
+                    if has_default_size && !dwidth.is_empty() {
+                        // Untouched default size: keep the Generate page matched
+                        // to the current desktop resolution.
+                        let auto = ui.get_width_text() == "512" && ui.get_height_text() == "512";
+                        if auto {
+                            ui.set_width_text(dwidth.into());
+                            ui.set_height_text(dheight.into());
+                        }
+                    }
                 });
             }
         }
@@ -1609,6 +1824,13 @@ impl Backend {
                             PathBuf::from(&self.models_dir)
                         }
                     }
+                    FolderKind::Loras => {
+                        if self.loras_dir.is_empty() {
+                            paths::loras_dir()
+                        } else {
+                            PathBuf::from(&self.loras_dir)
+                        }
+                    }
                 };
                 let _ = std::fs::create_dir_all(&dir);
                 match std::process::Command::new("explorer.exe").arg(&dir).spawn() {
@@ -1652,7 +1874,9 @@ impl Backend {
             }
             Msg::NewSchedule => {
                 self.edit_schedule_id.clear();
+                self.sch_loras = lora_sel_from_refs(&self.settings.default_loras);
                 ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
+                self.publish_loras_ui();
             }
             Msg::EditSchedule(id) => {
                 if self.schedules.iter().all(|s| s.id != id) {
@@ -1660,7 +1884,14 @@ impl Backend {
                 }
                 if let Some(s) = self.schedules.iter().find(|s| s.id == id).cloned() {
                     self.edit_schedule_id = s.id.clone();
-                    ui_call(&self.ui, move |ui| apply_schedule_to_form(ui, &s));
+                    let sel = match &s.params.loras {
+                        Some(list) => lora_sel_from_refs(list),
+                        None => lora_sel_from_refs(&self.settings.default_loras),
+                    };
+                    self.sch_loras = sel;
+                    let s2 = s.clone();
+                    ui_call(&self.ui, move |ui| apply_schedule_to_form(ui, &s2));
+                    self.publish_loras_ui();
                 } else {
                     self.toast("Schedule not found");
                 }
@@ -1762,6 +1993,7 @@ impl Backend {
             Msg::SaveSettings(form) => self.save_settings(form).await,
             Msg::ReloadSettings => {
                 self.fetch_settings().await;
+                self.fetch_loras().await;
                 self.push_settings_ui();
                 self.push_categories_ui();
                 self.publish_models();
@@ -1784,6 +2016,51 @@ impl Backend {
                 Ok(_) => self.toast("Previous wallpaper restore requested"),
                 Err(e) => self.toast(e),
             },
+            Msg::ToggleGenLora(id) => {
+                toggle_lora_sel(&mut self.gen_loras, &id);
+                self.publish_loras_ui();
+            }
+            Msg::SetGenLoraWeight(id, w) => {
+                set_lora_sel_weight(&mut self.gen_loras, &id, &w);
+            }
+            Msg::ToggleSchLora(id) => {
+                toggle_lora_sel(&mut self.sch_loras, &id);
+                self.publish_loras_ui();
+            }
+            Msg::SetSchLoraWeight(id, w) => {
+                set_lora_sel_weight(&mut self.sch_loras, &id, &w);
+            }
+            Msg::ToggleLora(id) => {
+                toggle_lora_sel(&mut self.default_loras_sel, &id);
+                self.publish_loras_ui();
+            }
+            Msg::SetLoraWeight(id, w) => {
+                set_lora_sel_weight(&mut self.default_loras_sel, &id, &w);
+            }
+            Msg::ImportLora(path) => self.start_import_lora(path),
+            Msg::RemoveLora(id) => match svc(Request::RemoveLora { lora_id: id.clone() }).await {
+                Ok(Response::Loras { loras, loras_dir }) => {
+                    self.loras = loras;
+                    self.loras_dir = loras_dir;
+                    self.fetch_settings().await;
+                    self.gen_loras.retain(|(i, _)| *i != id);
+                    self.sch_loras.retain(|(i, _)| *i != id);
+                    self.push_settings_ui();
+                    self.fetch_schedules().await;
+                    self.fetch_loras().await;
+                    self.toast("LoRA adapter removed");
+                }
+                Ok(_) => self.toast("Unexpected response from the service"),
+                Err(e) => self.toast(e),
+            },
+            Msg::LoraOpFinished { ok, message } => {
+                self.fetch_loras().await;
+                if ok {
+                    self.toast(format!("LoRA imported: {message}"));
+                } else {
+                    self.toast(format!("LoRA import failed: {message}"));
+                }
+            }
             Msg::PreviewReady {
                 path,
                 title,
@@ -1818,6 +2095,10 @@ impl Backend {
     }
 
     async fn handle_generate(&mut self, form: GenerateForm) {
+        // LoRA weights typed by the user live in the raw selection; the Slint
+        // row model is not mutated by text edits, so use the raw selection.
+        let mut form = form;
+        form.loras = self.gen_loras.clone();
         let params = match build_generation_params(&form, &self.settings) {
             Ok(p) => p,
             Err(e) => {
@@ -1842,6 +2123,8 @@ impl Backend {
     }
 
     async fn save_settings(&mut self, form: SettingsForm) {
+        let mut form = form;
+        form.default_loras = self.default_loras_sel.clone();
         let has_models = !self.models.is_empty();
         let new_settings = match merge_settings_form(&self.settings, &form, has_models) {
             Ok(s) => s,
@@ -1885,6 +2168,8 @@ impl Backend {
     }
 
     async fn save_schedule(&mut self, form: ScheduleForm) {
+        let mut form = form;
+        form.loras = self.sch_loras.clone();
         let mode = form.mode.clone();
         let interval = if form.interval.trim().is_empty() { 1440 } else { match parse_u32(&form.interval, "Interval") { Ok(v) => v, Err(e) => { self.toast(e); return; } } };
         let width = match parse_opt_u32(&form.width, "Width") { Ok(v) => v, Err(e) => { self.toast(e); return; } };
@@ -1902,6 +2187,82 @@ impl Backend {
         params.width = width;
         params.height = height;
         params.steps = steps;
+        params.backend = {
+            let b = form.backend.trim().to_ascii_lowercase();
+            if b.is_empty() {
+                None
+            } else {
+                Some(b)
+            }
+        };
+        params.model_id = {
+            let m = form.model.trim().to_string();
+            if m.is_empty() {
+                None
+            } else {
+                Some(m)
+            }
+        };
+        params.loras = if form.lora_default {
+            None
+        } else {
+            let mut list = Vec::new();
+            for (id, w) in &form.loras {
+                let weight = if w.trim().is_empty() {
+                    1.0
+                } else {
+                    match parse_f32(w, "LoRA weight") {
+                        Ok(v) => v,
+                        Err(e) => {
+                            self.toast(e);
+                            return;
+                        }
+                    }
+                };
+                let l = LoraRef::new(id.clone(), weight);
+                if let Err(e) = l.validate() {
+                    self.toast(e);
+                    return;
+                }
+                list.push(l);
+            }
+            Some(list)
+        };
+        params.require_idle = form.require_idle;
+        params.min_idle_minutes = if form.require_idle && !form.min_idle.trim().is_empty() {
+            match parse_u32(&form.min_idle, "Minimum idle minutes") {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    self.toast(e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        params.require_locked = form.require_locked;
+        params.max_cpu_percent = if form.max_cpu.trim().is_empty() {
+            0.0
+        } else {
+            match parse_f32(&form.max_cpu, "Max CPU %") {
+                Ok(v) => v,
+                Err(e) => {
+                    self.toast(e);
+                    return;
+                }
+            }
+        };
+        params.min_free_ram_mb = if form.min_ram.trim().is_empty() {
+            0
+        } else {
+            match parse_u64(&form.min_ram, "Minimum free RAM MB") {
+                Ok(v) => v,
+                Err(e) => {
+                    self.toast(e);
+                    return;
+                }
+            }
+        };
 
         let (schedule_prompt, custom_prompt) = if mode == "random" {
             (
@@ -1940,7 +2301,9 @@ impl Backend {
                 self.schedules = schedules;
                 self.push_schedules_ui();
                 self.edit_schedule_id.clear();
+                self.sch_loras = lora_sel_from_refs(&self.settings.default_loras);
                 ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
+                self.publish_loras_ui();
                 self.toast(if creating { "Schedule created" } else { "Schedule updated" });
             }
             Ok(_) => self.toast("Unexpected response from the service"),
@@ -1965,6 +2328,26 @@ impl Backend {
                 Err(e) => (false, e),
             };
             let _ = tx.send(Msg::ImportFinished { ok, message });
+        });
+    }
+
+    fn start_import_lora(&mut self, path: String) {
+        let tx = self.tx.clone();
+        self.toast("Importing LoRA adapter…");
+        tokio::spawn(async move {
+            let res = svc_timeout(Request::ImportLora { path }, Duration::from_secs(300)).await;
+            let (ok, message) = match res {
+                Ok(Response::Loras { loras, .. }) => {
+                    let name = loras
+                        .last()
+                        .map(|l| format!("{} ({})", l.name, if l.status.is_empty() { "unverified" } else { &l.status }))
+                        .unwrap_or_else(|| "LoRA adapter".to_string());
+                    (true, name)
+                }
+                Ok(_) => (true, "LoRA adapter registered".to_string()),
+                Err(e) => (false, e),
+            };
+            let _ = tx.send(Msg::LoraOpFinished { ok, message });
         });
     }
 
@@ -2129,9 +2512,24 @@ fn schedule_summary(s: &Schedule) -> String {
         _ => s.prompt.clone(),
     };
     let flags = format!(
-        "{}{}",
+        "{}{}{}{}{}{}{}",
         if p.quiet { " • quiet" } else { "" },
-        if p.apply_wallpaper { " • apply" } else { "" }
+        if p.apply_wallpaper { " • apply" } else { "" },
+        p.backend
+            .as_ref()
+            .map(|b| format!(" • backend {}", b))
+            .unwrap_or_default(),
+        if p.model_id.is_some() { " • custom model" } else { "" },
+        if p.loras.is_some() { " • custom LoRA" } else { "" },
+        if p.require_idle {
+            format!(
+                " • idle {}m",
+                p.min_idle_minutes.map(|v| v.to_string()).unwrap_or_else(|| "global".into())
+            )
+        } else {
+            String::new()
+        },
+        if p.require_locked { " • locked" } else { "" }
     );
     format!("{} • {}{} • {}", s.mode, when, flags, truncate(&prompt, 60))
 }
@@ -2194,6 +2592,9 @@ fn apply_settings_to_ui(
     ui.set_set_low_priority(s.low_priority);
     ui.set_set_hemisphere(s.hemisphere.clone().into());
     ui.set_set_season_override(s.season_override.clone().into());
+    ui.set_set_auto_fit(s.auto_fit_desktop);
+    ui.set_set_upscale(s.upscale_to_desktop);
+    ui.set_set_lock_generation(s.lock_generation_enabled);
     ui.set_set_device_list(device_list(devices).into());
     ui.set_settings_loaded(true);
 
@@ -2238,6 +2639,14 @@ fn apply_schedule_form_new(ui: &AppWindow) {
     ui.set_sch_quiet(true);
     ui.set_sch_apply(true);
     ui.set_sch_enabled(true);
+    ui.set_sch_backend("".into());
+    ui.set_sch_model("".into());
+    ui.set_sch_lora_default(true);
+    ui.set_sch_require_idle(false);
+    ui.set_sch_min_idle("".into());
+    ui.set_sch_require_locked(false);
+    ui.set_sch_max_cpu("".into());
+    ui.set_sch_min_ram("".into());
 }
 
 fn apply_schedule_to_form(ui: &AppWindow, s: &Schedule) {
@@ -2270,6 +2679,28 @@ fn apply_schedule_to_form(ui: &AppWindow, s: &Schedule) {
     ui.set_sch_quiet(p.quiet);
     ui.set_sch_apply(p.apply_wallpaper);
     ui.set_sch_enabled(s.enabled);
+    ui.set_sch_backend(p.backend.clone().unwrap_or_default().into());
+    ui.set_sch_model(p.model_id.clone().unwrap_or_default().into());
+    ui.set_sch_lora_default(p.loras.is_none());
+    ui.set_sch_require_idle(p.require_idle);
+    ui.set_sch_min_idle(p.min_idle_minutes.map(|v| v.to_string()).unwrap_or_default().into());
+    ui.set_sch_require_locked(p.require_locked);
+    ui.set_sch_max_cpu(
+        if p.max_cpu_percent > 0.0 {
+            format!("{:.0}", p.max_cpu_percent)
+        } else {
+            String::new()
+        }
+        .into(),
+    );
+    ui.set_sch_min_ram(
+        if p.min_free_ram_mb > 0 {
+            p.min_free_ram_mb.to_string()
+        } else {
+            String::new()
+        }
+        .into(),
+    );
 }
 
 fn collect_generate_form(ui: &AppWindow) -> GenerateForm {
@@ -2284,6 +2715,9 @@ fn collect_generate_form(ui: &AppWindow) -> GenerateForm {
         sampler: ui.get_sampler().to_string(),
         backend: ui.get_backend().to_string(),
         quiet: ui.get_quiet(),
+        fit_desktop: ui.get_fit_desktop(),
+        allow_upscale: ui.get_upscale(),
+        loras: collect_lora_rows(&ui.get_gen_loras()),
     }
 }
 
@@ -2336,6 +2770,10 @@ fn collect_settings_form(ui: &AppWindow) -> SettingsForm {
         hemisphere: ui.get_set_hemisphere().to_string(),
         season_override: ui.get_set_season_override().to_string(),
         categories,
+        auto_fit_desktop: ui.get_set_auto_fit(),
+        upscale_to_desktop: ui.get_set_upscale(),
+        lock_generation_enabled: ui.get_set_lock_generation(),
+        default_loras: collect_lora_rows(&ui.get_loras()),
     }
 }
 
@@ -2379,6 +2817,15 @@ fn collect_schedule_form(ui: &AppWindow) -> ScheduleForm {
         quiet: ui.get_sch_quiet(),
         apply: ui.get_sch_apply(),
         enabled: ui.get_sch_enabled(),
+        backend: ui.get_sch_backend().to_string(),
+        model: ui.get_sch_model().to_string(),
+        lora_default: ui.get_sch_lora_default(),
+        loras: collect_lora_rows(&ui.get_sch_loras()),
+        require_idle: ui.get_sch_require_idle(),
+        min_idle: ui.get_sch_min_idle().to_string(),
+        require_locked: ui.get_sch_require_locked(),
+        max_cpu: ui.get_sch_max_cpu().to_string(),
+        min_ram: ui.get_sch_min_ram().to_string(),
     }
 }
 
@@ -2751,6 +3198,82 @@ fn main() {
         });
     }
     {
+        let w = ui.as_weak();
+        ui.on_match_desktop_size(move || {
+            if let Some(ui) = w.upgrade() {
+                let dw = ui.get_desktop_width_text();
+                let dh = ui.get_desktop_height_text();
+                if !dw.is_empty() && !dh.is_empty() {
+                    ui.set_width_text(dw);
+                    ui.set_height_text(dh);
+                }
+            }
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_toggle_gen_lora(move |id| {
+            let _ = tx.send(Msg::ToggleGenLora(id.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_set_gen_lora_weight(move |id, weight| {
+            let _ = tx.send(Msg::SetGenLoraWeight(id.to_string(), weight.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_toggle_sch_lora(move |id| {
+            let _ = tx.send(Msg::ToggleSchLora(id.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_set_sch_lora_weight(move |id, weight| {
+            let _ = tx.send(Msg::SetSchLoraWeight(id.to_string(), weight.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_toggle_lora(move |id| {
+            let _ = tx.send(Msg::ToggleLora(id.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_set_lora_weight(move |id, weight| {
+            let _ = tx.send(Msg::SetLoraWeight(id.to_string(), weight.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_import_lora(move || {
+            let file = rfd::FileDialog::new()
+                .set_title("Import a LoRA adapter")
+                .add_filter(
+                    "LoRA adapters (*.safetensors, *.ckpt, *.pt, *.pth, *.gguf, *.bin)",
+                    &["safetensors", "ckpt", "pt", "pth", "gguf", "bin"],
+                )
+                .pick_file();
+            if let Some(p) = file {
+                let _ = tx.send(Msg::ImportLora(p.to_string_lossy().to_string()));
+            }
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_remove_lora(move |id| {
+            let _ = tx.send(Msg::RemoveLora(id.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_open_loras_folder(move || {
+            let _ = tx.send(Msg::OpenFolder(FolderKind::Loras));
+        });
+    }
+    {
         ui.on_quit_app(move || {
             let _ = slint::quit_event_loop();
         });
@@ -2789,5 +3312,123 @@ fn main() {
     if let Err(e) = run_result {
         eprintln!("Wallpaper AI UI error: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_lora(id: &str) -> LoraRecord {
+        LoraRecord {
+            id: id.into(),
+            name: format!("lora-{id}"),
+            file_name: format!("{id}.safetensors"),
+            path: format!("C:\\loras\\{id}.safetensors"),
+            size_bytes: 2048,
+            status: "unverified".into(),
+            message: String::new(),
+            added_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn lora_selection_toggle_and_weight_text_roundtrip() {
+        let mut sel = lora_sel_from_refs(&[LoraRef::new("a", 0.75), LoraRef::new("b", 1.0)]);
+        assert_eq!(sel.len(), 2);
+        assert_eq!(sel[0], ("a".to_string(), "0.75".to_string()));
+        toggle_lora_sel(&mut sel, "a");
+        assert_eq!(sel.len(), 1);
+        assert_eq!(sel[0].0, "b");
+        toggle_lora_sel(&mut sel, "a");
+        assert_eq!(sel.len(), 2);
+        assert_eq!(sel[1], ("a".to_string(), "1.00".to_string()));
+        set_lora_sel_weight(&mut sel, "a", "0.5");
+        assert_eq!(sel[1], ("a".to_string(), "0.5".to_string()));
+    }
+
+    #[test]
+    fn lora_rows_mark_attached_and_keep_weight_text() {
+        let lib = vec![sample_lora("a"), sample_lora("b")];
+        let rows = lora_rows(&lib, &[("b".to_string(), "0.70".to_string())]);
+        assert_eq!(rows.len(), 2);
+        assert!(!rows[0].active);
+        assert_eq!(rows[0].weight.as_str(), "1.00");
+        assert!(rows[1].active);
+        assert_eq!(rows[1].weight.as_str(), "0.70");
+        assert_eq!(rows[1].name.as_str(), "lora-b");
+    }
+
+    #[test]
+    fn generate_defaults_match_desktop_for_untouched_settings() {
+        let mut s = Settings::default();
+        assert_eq!((s.width, s.height), (512, 512));
+        assert_eq!(
+            gen_default_dims(&s, Some((1368, 768))),
+            ("1368".to_string(), "768".to_string())
+        );
+        s.width = 768;
+        s.height = 432;
+        assert_eq!(
+            gen_default_dims(&s, Some((1368, 768))),
+            ("768".to_string(), "432".to_string())
+        );
+        assert_eq!(
+            gen_default_dims(&Settings::default(), None),
+            ("512".to_string(), "512".to_string())
+        );
+    }
+
+    #[test]
+    fn desktop_dims_round_to_generation_grid() {
+        let monitors = vec![MonitorInfo {
+            id: "m".into(),
+            name: "Display".into(),
+            width: 1366,
+            height: 768,
+            primary: true,
+        }];
+        assert_eq!(desktop_gen_dims(&monitors), Some((1368, 768)));
+        let monitors = vec![MonitorInfo {
+            id: "m".into(),
+            name: "Display".into(),
+            width: 1920,
+            height: 1080,
+            primary: true,
+        }];
+        assert_eq!(desktop_gen_dims(&monitors), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn manual_generation_carries_loras_and_desktop_fit() {
+        let settings = Settings::default();
+        let form = GenerateForm {
+            prompt: "a lake".into(),
+            negative_prompt: String::new(),
+            width: "1368".into(),
+            height: "768".into(),
+            steps: "20".into(),
+            cfg: "7.0".into(),
+            seed: "-1".into(),
+            sampler: "auto".into(),
+            backend: "vulkan".into(),
+            quiet: false,
+            fit_desktop: true,
+            allow_upscale: true,
+            loras: vec![("l1".to_string(), "0.8".to_string())],
+        };
+        let p = build_generation_params(&form, &settings).expect("valid params");
+        assert!(p.fit_to_desktop);
+        assert!(p.allow_upscale);
+        assert_eq!(p.loras.len(), 1);
+        assert_eq!(p.loras[0].lora_id, "l1");
+        assert_eq!(p.loras[0].weight, 0.8);
+        assert_eq!(p.backend.as_deref(), Some("vulkan"));
+
+        let bad = GenerateForm {
+            loras: vec![("l1".to_string(), "9".to_string())],
+            ..form
+        };
+        assert!(build_generation_params(&bad, &settings).is_err());
     }
 }

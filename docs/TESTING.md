@@ -8,14 +8,20 @@ file explains how to run the tests yourself.
 ```powershell
 cargo test --workspace --lib
 cargo test -p wallpaper-service --bin WallpaperAIService
+cargo test -p wallpaper-gui --bin WallpaperAI
 ```
 
 `wallpaper-core` covers settings/defaults and the resource fields, CPU core
-mask parsing/formatting, quiet core selection and loading old settings files;
+mask parsing/formatting, quiet core selection, loading old settings files,
+`default_loras` sanitisation, LoRA CRUD in SQLite and old schedule params;
+`wallpaper-inference` covers `plan_fit` (downscale, native crop without
+upscaling, no upscale for larger sources) and the Lanczos3 desktop fit;
 `wallpaper-scheduler` covers next-run computation, seasonal/random prompt
-selection, etc. (14 tests). The service binary tests cover backend-monitor
-helpers (GPU PDH instance-name PID matching and directory size counting; 2
-tests).
+selection and `evaluate_conditions` (14 tests); the service binary tests cover
+backend-monitor helpers (2 tests) and `schedule_params` per-schedule
+backend/model/LoRA/condition overrides + schedule validation (3 tests); the GUI
+binary tests cover LoRA selection/weight helpers, desktop-matched generation
+defaults and generate-form parameter building (5 tests).
 
 On this machine `cargo test --workspace --lib` first failed with
 `LNK1181: cannot open input file "wtsapi32.lib"` because the selected Windows
@@ -203,3 +209,82 @@ a GPU job with a clear error instead of silently using the CPU (verify with a
 SYSTEM scheduled task running
 `WallpaperAIInferenceWorker.exe --probe <model> --engine-dir <install>\engines\vulkan`,
 which should exit 1 with `No vulkan device is available in this process session`).
+
+## 7. LoRA, desktop fit, schedule backend/LoRA overrides and pre-run conditions
+
+`build\feat2_live_test.ps1` runs a live console service in an isolated data
+directory (`build\feat2_data`, model hard-linked) and checks, with real
+generations:
+
+1. LoRA library API: `GET_LORAS`, invalid imports rejected (`not_found`,
+   unsupported extension, < 4 KB), `IMPORT_LORA` copies the file into
+   `<data>\loras`, re-import does not duplicate, `REMOVE_LORA` deletes the file
+   and strips references; unknown/removed LoRA ids are rejected before
+   enqueueing; `settings.default_loras` applies to a scheduled job that does
+   not override the adapters (GUI/agent manual jobs also start from it) and is
+   cleaned up on removal.
+2. Real Vulkan generations (512×512, 8 steps, fixed seed): baseline, one LoRA
+   (`--lora <id>:1.0`), two LoRAs (`--lora <id>:0.5 --lora <id2>:0.35`). The
+   outputs with LoRA(s) must differ from the baseline at the same seed; the
+   used records become `ready`; job params carry the resolved absolute paths and
+   weights. The test adapters are supplied from
+   `C:\Users\user\AppData\Local\Temp\opencode\lcm-lora-sdv1-5.safetensors`
+   (LCM-LoRA for SD 1.5 from huggingface.co; not shipped).
+3. Desktop fit: `--fit --upscale --target-width 1280 --target-height 720` →
+   PNG exactly 1280×720; `--fit --upscale` without target → exactly the
+   service's desktop resolution (1366×768 on the test VM); `--fit` without
+   upscale → native 512×288 centre crop; a larger source with `--fit` is
+   downscaled to the exact target.
+4. Scheduler: interval schedules created via `create-schedule` fire from the
+   real service loop; one with `backend: "cpu"` and `loras: []` runs on CPU
+   (while the global setting prefers Vulkan) with no adapters; one with
+   `backend: "vulkan"` and a LoRA override runs on Vulkan with that LoRA and
+   weight; a `require_locked: true` schedule on the unlocked desktop enqueues
+   nothing and logs the deferral reason; an overdue schedule (next_run backdated
+   in `wallpaper.db` to 20 minutes ago) with an impossible free-RAM condition
+   is skipped after the grace window with a warning log and no job.
+5. Not covered live: the physical locked→unlocked desktop transition (lock
+   trigger and `require_locked` passing) — see `docs/LIMITATIONS.md`.
+
+## 8. Installed-service verification and GUI checks
+
+Prerequisites: build `dist` with `scripts\build.ps1 -Backends @('cpu','vulkan')
+-SkipEngine` in a shell with `VULKAN_SDK=D:\opencode\vulkan\sdk_final`, and for
+the isolated console run make sure no installed `WallpaperAI*` service, agent,
+GUI or worker is running (they would own `\\.\pipe\WallpaperAI`; stop the
+installed service with an elevated `Stop-Service WallpaperAIService` and kill
+leftover `WallpaperAI.exe`/`WallpaperAIUserAgent.exe`).
+
+1. Reinstall elevated: `build\feat2_install.ps1` (via `build\elev_run.ps1`)
+   runs `uninstall-app.ps1`, installs `dist\WallpaperAI-Setup.exe` silently and
+   checks service state/session, binary hashes against `dist`, no model/LoRA
+   files in the install dir, Event Log source, `Run` entries and that the user
+   model/DB are preserved (`build\feat2_install_result.txt`).
+2. Start installed clients in the interactive session: run
+   `build\feat2_start_clients.ps1` (non-elevated) — the agent and GUI start in
+   session 1 and `\\pipe` clients poll the service concurrently.
+3. `build\feat2_installed_verify.ps1` (non-elevated; uses the built
+   `target\release\examples\wai-cli.exe`, the same binary shipped as
+   `dist\WallpaperAI\tools\wai-cli.exe`) imports
+   the test LoRA twice, runs baseline / one-LoRA / two-LoRA / LoRA+fit+upscale
+   jobs through the installed LocalSystem service while sampling `nvidia-smi`
+   and the worker process (session 1, service as parent), checks distinct image
+   hashes, exact 1366×768 fit output, the ProgramData log line about the
+   interactive-session worker, and finally removes the test adapters and
+   restores settings (`build\feat2_installed_verify.txt`). Thresholds: GPU
+   utilization > 0 % and observed VRAM > 2000 MB for every job.
+4. GUI screenshots: `build\feat2_gui_shot.ps1 -Out build\<name>.png
+   [-Clicks "x,y;..."] [-Wheel "x,y,delta;..."]` pins the installed window to
+   20,10, optionally clicks/scrolls inside the client area and captures
+   1136×703. Inspect the PNGs for the Generate page (prompt, negative prompt
+   second, collapsed/expanded “Size & settings”), Schedules form (backend,
+   model, LoRA override, pre-run conditions), Settings LoRA/Generation
+   defaults/Quiet mode sections, and an end-to-end GUI Generate job
+   (`build\feat2_gui_*.png`, `build\feat2_gui_jobs.json`,
+   `build\feat2_gui_history.json`).
+5. IPC client transport: `crates\wallpaper-ipc\src\transport.rs` retries
+   `ERROR_PIPE_BUSY` (231) every 20 ms for up to 3 s. Verify by having the
+   installed agent and GUI polling while running repeated `wai-cli status` /
+   verify calls; there must be no spurious `os error 231` or “service
+   unavailable” failures (lived through the installed verification and GUI
+   generation above).

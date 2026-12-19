@@ -276,6 +276,77 @@ pub fn category_prompts(category: &str) -> Option<&'static [&'static str]> {
     Some(list)
 }
 
+/// Conditions that must be satisfied before a background/scheduled job may be
+/// started. All checks are evaluated *before* anything is enqueued or any
+/// GPU/RAM budget is consumed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunConditions {
+    /// Require the interactive desktop to be idle for `min_idle_secs`.
+    pub require_idle: bool,
+    pub min_idle_secs: u64,
+    /// Require the desktop session to be locked.
+    pub require_locked: bool,
+    /// Maximum CPU usage percent (0 = no CPU check).
+    pub max_cpu_percent: f32,
+    /// Minimum free physical RAM in MB (0 = no RAM check).
+    pub min_free_ram_mb: u64,
+}
+
+/// Snapshot of the machine / user state used by [`evaluate_conditions`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConditionInput {
+    pub has_user: bool,
+    pub scheduler_paused: bool,
+    /// True while another job is running or queued.
+    pub busy: bool,
+    pub locked: bool,
+    pub idle_secs: u64,
+    pub on_battery: bool,
+    pub pause_on_battery: bool,
+    pub cpu_percent: f32,
+    pub avail_ram_mb: u64,
+}
+
+/// Check every pre-run condition. `Ok(())` means the background job may run;
+/// `Err(reason)` explains which condition was not met (the schedule is then
+/// postponed and retried later instead of being skipped or started blindly).
+pub fn evaluate_conditions(req: &RunConditions, input: &ConditionInput) -> Result<(), String> {
+    if !input.has_user {
+        return Err("no interactive user is signed in".into());
+    }
+    if input.scheduler_paused {
+        return Err("scheduler is paused".into());
+    }
+    if input.busy {
+        return Err("another generation job is running or queued".into());
+    }
+    if input.on_battery && input.pause_on_battery {
+        return Err("running on battery power (schedules paused on battery)".into());
+    }
+    if req.require_locked && !input.locked {
+        return Err("desktop is not locked".into());
+    }
+    if req.require_idle && input.idle_secs < req.min_idle_secs {
+        return Err(format!(
+            "desktop idle {}s, requires at least {}s",
+            input.idle_secs, req.min_idle_secs
+        ));
+    }
+    if req.max_cpu_percent > 0.0 && input.cpu_percent > req.max_cpu_percent {
+        return Err(format!(
+            "CPU load {:.1}% is above the {:.1}% limit",
+            input.cpu_percent, req.max_cpu_percent
+        ));
+    }
+    if req.min_free_ram_mb > 0 && input.avail_ram_mb < req.min_free_ram_mb {
+        return Err(format!(
+            "free RAM {} MB is below the required {} MB",
+            input.avail_ram_mb, req.min_free_ram_mb
+        ));
+    }
+    Ok(())
+}
+
 /// Weekday helper for the GUI (1 = Monday).
 pub fn weekday_number(w: Weekday) -> u32 {
     w.number_from_monday()
@@ -401,5 +472,80 @@ mod tests {
             seasonal_prompt("winter", "north"),
             seasonal_prompt("winter", "south")
         );
+    }
+
+    fn ok_input() -> ConditionInput {
+        ConditionInput {
+            has_user: true,
+            scheduler_paused: false,
+            busy: false,
+            locked: false,
+            idle_secs: 0,
+            on_battery: false,
+            pause_on_battery: true,
+            cpu_percent: 5.0,
+            avail_ram_mb: 4096,
+        }
+    }
+
+    #[test]
+    fn conditions_allow_when_everything_is_clear() {
+        assert!(evaluate_conditions(&RunConditions::default(), &ok_input()).is_ok());
+    }
+
+    #[test]
+    fn conditions_reject_no_user_paused_busy_battery() {
+        let req = RunConditions::default();
+        let mut i = ok_input();
+        i.has_user = false;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("user"));
+        i = ok_input();
+        i.scheduler_paused = true;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("paused"));
+        i = ok_input();
+        i.busy = true;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("running or queued"));
+        i = ok_input();
+        i.on_battery = true;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("battery"));
+        i.pause_on_battery = false;
+        assert!(evaluate_conditions(&req, &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_enforce_idle_and_locked() {
+        let req = RunConditions {
+            require_idle: true,
+            min_idle_secs: 600,
+            require_locked: true,
+            ..Default::default()
+        };
+        let mut i = ok_input();
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("not locked"));
+        i.locked = true;
+        i.idle_secs = 599;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("idle 599s"));
+        i.idle_secs = 600;
+        assert!(evaluate_conditions(&req, &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_enforce_cpu_and_ram_limits() {
+        let req = RunConditions {
+            max_cpu_percent: 20.0,
+            min_free_ram_mb: 1024,
+            ..Default::default()
+        };
+        let mut i = ok_input();
+        i.cpu_percent = 55.0;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("CPU load 55.0%"));
+        i.cpu_percent = 20.0;
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        i.avail_ram_mb = 512;
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("free RAM 512 MB"));
+        // Limits of 0 disable the respective check.
+        i.cpu_percent = 99.0;
+        i.avail_ram_mb = 1;
+        assert!(evaluate_conditions(&RunConditions::default(), &i).is_ok());
     }
 }

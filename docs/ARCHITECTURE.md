@@ -251,14 +251,46 @@ inference, or cloud API is part of the product.
 - `RunScheduleNow` enqueues immediately without changing the next scheduled
   run. `PauseScheduling` stops automatic enqueueing while manual generation and
   manual run-now still work.
-- Battery-aware: if `pause_schedules_on_battery` is set, schedules are skipped
-  while the system is on battery power.
+- Per-schedule overrides: `params.backend` (`None` = global setting,
+  `"auto"` = CUDA → Vulkan → CPU among installed engines, or an explicit
+  `cpu`/`vulkan`/`cuda`), `params.model_id` (falls back to the global default
+  model), `params.loras` (`None` = `settings.default_loras`, `Some(list)` = the
+  schedule's own adapters/weights). Desktop fit and upscaling follow the global
+  `auto_fit_desktop` / `upscale_to_desktop` settings for every job source.
+- Pre-run conditions: `wallpaper_scheduler::evaluate_conditions` is a pure
+  function over `RunConditions` (require idle + minutes, require locked, max
+  CPU %, min free RAM MB) and `ConditionInput` (user signed in, paused, busy,
+  locked, idle seconds, battery, CPU %, free RAM). The scheduler loop calls it
+  before every automatic enqueue. A failed condition defers the run (retry
+  every 30 s, logged); after the 15-minute grace window the occurrence is
+  skipped, `last_run_at` updated and the next run computed (once-schedules are
+  disabled); `require_locked` schedules wait for the lock while a user is
+  signed in. Battery policy postpones by 10 minutes as before.
+- Background triggers (idle and lock) live in `loops.rs` and go through the
+  same evaluator before `enqueue_job`. The lock trigger fires on a real
+  unlocked→locked transition (`presence.has_user && presence.locked`) when
+  `settings.lock_generation_enabled` is on, checks paused/busy/battery/CPU/RAM,
+  retries while locked, and has a 5-minute cooldown; `source = "lock"` jobs
+  are background jobs (boosted to full power while locked and cancelled on a
+  user switch). Idle generation (`source = "idle"`) keeps its existing 30-min
+  spacing and full-power boost while away.
+- Desktop fit target: `AppState::desktop_target_size()` uses the primary
+  monitor reported by the agent, else `GetSystemMetrics(SM_CXSCREEN/SM_CYSCREEN)`
+  of the service process; `enqueue_job` fills `target_width/height` when
+  `fit_to_desktop` is set and the caller did not pass explicit target
+  dimensions. The worker applies `plan_fit`/`fit_to_desktop` to the decoded
+  image and reports the final dimensions in `Done`.
 
 ## Persistence
 
 - SQLite (`wallpaper.db`) via bundled `rusqlite`: jobs, history, schedules,
-  model records. Settings are in `settings.json`; compatibility is handled by
-  `#[serde(default)]` fields.
+  model records, and LoRA adapter records (`loras` table: id, name, file_name,
+  path, size_bytes, status `unverified`/`ready`, message, added_at). Adapter
+  files live in `%LocalAppData%\WallpaperAI\loras`; files dropped there
+  manually are picked up by the startup scan. Settings are in `settings.json`;
+  compatibility is handled by `#[serde(default)]` fields (including new
+  `default_loras`, `auto_fit_desktop`, `upscale_to_desktop`,
+  `lock_generation_enabled`).
 - History records store prompt, negative prompt, parameters, output path,
   status, backend, elapsed time and timestamps. Deleting history can optionally
   delete the image file; models are never downloaded automatically.

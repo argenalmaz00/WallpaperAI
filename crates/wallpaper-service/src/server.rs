@@ -239,6 +239,12 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::GetMonitors => Response::Monitors {
             monitors: state.inner.lock().unwrap().monitors.clone(),
         },
+        Request::GetLoras => loras_response(state),
+        Request::ImportLora { path } => import_lora(state, &path).await,
+        Request::RemoveLora { lora_id } => match remove_lora(state, &lora_id) {
+            Ok(()) => loras_response(state),
+            Err(e) => Response::error("lora", e),
+        },
         Request::GetLogs { lines } => {
             let path = std::env::var("WALLPAPER_AI_LOG_FILE")
                 .map(std::path::PathBuf::from)
@@ -315,6 +321,155 @@ fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monit
         fit: fit.unwrap_or(settings.wallpaper_fit),
     });
     Response::Ok
+}
+
+fn loras_response(state: &Arc<AppState>) -> Response {
+    Response::Loras {
+        loras: state.db.list_loras(),
+        loras_dir: state.loras_dir().to_string_lossy().to_string(),
+    }
+}
+
+fn lora_extension_ok(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "safetensors" | "ckpt" | "pt" | "pth" | "gguf" | "bin")
+}
+
+async fn import_lora(state: &Arc<AppState>, src_path: &str) -> Response {
+    let src = Path::new(src_path);
+    let Ok(meta) = std::fs::metadata(src) else {
+        return Response::error("not_found", "LoRA file not found");
+    };
+    if !meta.is_file() {
+        return Response::error("invalid_request", "The selected path is not a file");
+    }
+    if meta.len() < 4096 {
+        return Response::error(
+            "invalid_request",
+            "The selected file is too small to be a LoRA adapter (minimum 4 KB)",
+        );
+    }
+    if !lora_extension_ok(src) {
+        return Response::error(
+            "invalid_request",
+            "Unsupported LoRA format. Use .safetensors (recommended), .ckpt, .pt, .pth, .gguf or .bin",
+        );
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("safetensors")
+        .to_ascii_lowercase();
+    let loras_dir = state.loras_dir();
+    let _ = std::fs::create_dir_all(&loras_dir);
+    let src_canon = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let dir_canon = std::fs::canonicalize(&loras_dir).unwrap_or_else(|_| loras_dir.clone());
+    let dest = if src_canon.parent() == Some(dir_canon.as_path()) {
+        src.to_path_buf()
+    } else {
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "lora".into());
+        let mut dest = loras_dir.join(format!("{stem}.{ext}"));
+        let mut n = 1;
+        while dest.exists() {
+            dest = loras_dir.join(format!("{stem}-{n}.{ext}"));
+            n += 1;
+        }
+        let src_owned = src.to_path_buf();
+        let dest_clone = dest.clone();
+        let copy = tokio::task::spawn_blocking(move || std::fs::copy(&src_owned, &dest_clone)).await;
+        match copy {
+            Ok(Ok(_)) => dest,
+            Ok(Err(e)) => {
+                return Response::error("io", format!("Failed to copy LoRA into the library: {e}"))
+            }
+            Err(e) => return Response::error("io", format!("Failed to copy LoRA: {e}")),
+        }
+    };
+    let dest_str = dest.to_string_lossy().to_string();
+    // Dedupe by canonical path too, so importing a file that already lives in
+    // the loras folder (or the same source twice) never creates a second record.
+    let dest_canon = std::fs::canonicalize(&dest).ok();
+    let already = state.db.list_loras().into_iter().any(|l| {
+        l.path == dest_str
+            || dest_canon.as_ref().is_some_and(|d| {
+                std::fs::canonicalize(&l.path).map(|p| &p == d).unwrap_or(false)
+            })
+    });
+    if !already {
+        let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(meta.len());
+        let name = dest
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "LoRA".into());
+        let rec = LoraRecord {
+            id: new_id(),
+            name,
+            file_name: dest
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string(),
+            path: dest_str,
+            size_bytes: size,
+            status: "unverified".into(),
+            message: "Imported; validated by the engine on the next generation that uses it".into(),
+            added_at: now_rfc3339(),
+        };
+        if let Err(e) = state.db.upsert_lora(&rec) {
+            return Response::error("storage", format!("Failed to register LoRA: {e}"));
+        }
+    }
+    loras_response(state)
+}
+
+fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
+    let l = state
+        .db
+        .get_lora(lora_id)
+        .ok_or_else(|| "LoRA adapter not found".to_string())?;
+    {
+        let inner = state.inner.lock().unwrap();
+        let in_use = |j: &Job| j.params.loras.iter().any(|r| r.lora_id == lora_id);
+        if inner.active.as_ref().map(in_use).unwrap_or(false) || inner.queue.iter().any(in_use) {
+            return Err("The LoRA adapter is used by a running or queued job".into());
+        }
+    }
+    let path = std::path::PathBuf::from(&l.path);
+    let in_loras_dir = match (std::fs::canonicalize(&path), std::fs::canonicalize(state.loras_dir())) {
+        (Ok(p), Ok(d)) => p.starts_with(&d),
+        _ => path.starts_with(state.loras_dir()),
+    };
+    if in_loras_dir {
+        let _ = std::fs::remove_file(&path);
+    }
+    state.db.delete_lora(lora_id);
+    // Drop references from settings and schedules.
+    {
+        let mut store = state.settings.lock().unwrap();
+        let mut s = store.get().clone();
+        let before = s.default_loras.len();
+        s.default_loras.retain(|r| r.lora_id != lora_id);
+        if s.default_loras.len() != before {
+            let _ = store.set(s);
+        }
+    }
+    for mut sch in state.db.list_schedules() {
+        if let Some(list) = sch.params.loras.as_mut() {
+            let before = list.len();
+            list.retain(|r| r.lora_id != lora_id);
+            if list.len() != before {
+                let _ = state.db.upsert_schedule(&sch);
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn import_model(state: &Arc<AppState>, src_path: &str) -> Response {

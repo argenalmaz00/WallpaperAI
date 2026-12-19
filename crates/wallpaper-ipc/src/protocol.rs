@@ -67,6 +67,11 @@ pub enum Request {
     /// Validate that a model can be loaded by the default engine build.
     ProbeModel { model_id: String },
     GetMonitors,
+    /// List imported LoRA adapters.
+    GetLoras,
+    /// Copy/register a LoRA adapter file into the LoRA library.
+    ImportLora { path: String },
+    RemoveLora { lora_id: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,6 +93,7 @@ pub enum Response {
     AgentActions { actions: Vec<WallpaperAction>, scheduler_paused: bool },
     Monitors { monitors: Vec<MonitorInfo> },
     ProbeResult { ok: bool, model_name: String, message: String },
+    Loras { loras: Vec<LoraRecord>, loras_dir: String },
     Error { code: String, message: String },
 }
 

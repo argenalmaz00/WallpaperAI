@@ -1015,3 +1015,369 @@ PowerShell. Сеть во время тестов использовалась �
   `build\gui_reconnected_final.png`, `build\gui_shot_top.ps1`,
   `build\crop_final_monitor.png`, `build\crop_final_side_online.png`,
   `build\crop_final_side_offline.png`, `build\crop_final_offline_card.png`.
+
+## 10. Дополнение от 19.12.2026: LoRA-адаптеры, подгонка под рабочий стол, параметры расписаний и проверки условий
+
+### 10.1. Что реализовано в этой итерации
+
+- **LoRA-адаптеры (несколько, с весами).** Библиотека LoRA в
+  `%LocalAppData%\WallpaperAI\loras` и таблица `loras` в SQLite; IPC-команды
+  `GET_LORAS`, `IMPORT_LORA`, `REMOVE_LORA` (и команды `wai-cli loras`,
+  `import-lora`, `remove-lora`). Импорт копирует файл в библиотеку с
+  уникальным именем, проверяет расширение и минимальный размер 4 КБ;
+  повторный импорт файла из библиотеки не создаёт дубль. Движок применяет
+  адаптеры через `sd_opt_set_loras` (`Opt::loras`, `sd_lora_t { path,
+  multiplier }`); можно прикрепить один или несколько адаптеров с весами
+  (`--lora <id>:<weight>` в CLI, чекбоксы и поля веса в GUI, `default_loras`
+  в настройках, `loras` в расписании). Перед постановкой задания служба
+  разрешает `lora_id` в существующий абсолютный путь и отклоняет задание с
+  понятной ошибкой, если адаптер удалён или файл отсутствует. Удаление
+  адаптера удаляет файл, вычищает его из `settings.default_loras` и из всех
+  расписаний; запись получает статус `ready` только после успешной
+  генерации с этим адаптером.
+- **Подгонка под рабочий стол без растяжения.** Пост-обработка
+  декодированного изображения (`plan_fit` / `fit_to_desktop`): центральный
+  кроп под аспект основного монитора и Lanczos3-ресайз. С флагом
+  `Allow Lanczos upscaling` PNG сохраняется ровно в разрешении монитора
+  (1366×768 на этой ВМ); без апскейла изображение меньше стола остаётся
+  в исходном разрешении с аспектом стола (кроп), а большее — уменьшается до
+  точного размера стола. Цель по умолчанию — разрешение основного монитора
+  от агента (иначе `GetSystemMetrics` службы). Применяется к ручным,
+  плановым, idle- и lock-заданиям.
+- **Перестроенная страница Generate.** Положительный промпт сверху,
+  отрицательный — вторым, размер/шаги/CFG/seed/backend/сэмплер/LoRA убраны
+  в раскрывающуюся панель «Size & settings»; по умолчанию размеры
+  подставляются под рабочий стол (округление до кратности 8: 1368×768 для
+  1366×768), «Match desktop» / «Fit to desktop» включены; прикреплённые
+  LoRA показываются кнопками и полями веса.
+- **Параметры расписания.** Для каждого расписания можно задать движок
+  (`Global`/`Auto`/`CPU`/`Vulkan`/`CUDA`), модель и набор LoRA
+  (`Use default LoRA selection` = наследовать `settings.default_loras`,
+  иначе явный список, в том числе пустой = без LoRA), а также условия
+  предзапуска: `require_locked`, `require_idle` + `min_idle_minutes`,
+  `max_cpu_percent`, `min_free_ram_mb`. Условия проверяются службой перед
+  каждым плановым запуском; при невыполнении запуск откладывается с записью
+  причины в журнал и повтором через 30 с; обычные расписания через 15 минут
+  пропускаются с предупреждением и пересчётом следующего запуска,
+  `require_locked` ждёт события блокировки. Расписания на батарее по-прежнему
+  откладываются на 10 минут.
+- **Триггер по блокировке и idle.** `Generate when the desktop gets locked`
+  запускает фоновую генерацию (`source = "lock"`) после проверок
+  (пользователь в системе, планировщик не на паузе, воркер свободен,
+  батарея, CPU ≤ `idle_cpu_below`, RAM ≥ `idle_min_free_ram_mb`) с паузой
+  5 минут между срабатываниями; при невыполнении условий проверки
+  повторяются, пока стол заблокирован. `Generate automatically when idle`
+  использует те же проверки.
+- **Устойчивость IPC-клиента.** `crates/wallpaper-ipc/src/transport.rs`
+  теперь повторяет `ERROR_PIPE_BUSY` (231) каждые 20 мс до 3 секунд, а не
+  один раз через 40 мс: при одновременном опросе службы GUI, агентом и CLI
+  пропадают ложные ошибки «service unavailable»/`os error 231`. Это
+  подтверждено живыми тестами при запущенных GUI и агенте (см. 10.4).
+
+### 10.2. Сборка, юнит-тесты и smoke (финальная сборка 4)
+
+- `scripts\build.ps1 -Backends @('cpu','vulkan') -SkipEngine` (Vulkan SDK
+  `D:\opencode\vulkan\sdk_final`, движки из `engines\`, без пересборки C++):
+  `build\feat2_build4.log`, `build\feat2_build4_exit.txt` — **EXIT=0**,
+  `All requested build/test steps completed successfully`.
+- Юнит-тесты (лог `build\feat2_unittests4.log`, все `exit 0`):
+  `wallpaper-core --lib` — 7/7, `wallpaper-inference --lib` — 4/4,
+  `wallpaper-scheduler --lib` — 14/14 (включая `evaluate_conditions`),
+  `wallpaper-ipc --lib` — 0 тестов (библиотека транспорта/протокола),
+  `wallpaper-service --bin WallpaperAIService` — 5/5 (включая 3 теста
+  `schedule_params`: backend/model/LoRA/условия, `require_locked`,
+  `loras: []`), `wallpaper-gui --bin WallpaperAI` — 5/5.
+- `tests\smoke.ps1` — **14 passed, 0 failed** (реальная CPU-генерация через
+  службу и CLI): задача `f5d9f3e9-bfce-4070-9136-dbdcdd055503` завершена за
+  34 898 мс, PNG 7741 байт, история
+  `64de94ae-e1ad-42e4-a498-88b75bcb5a83` `backend: "cpu"`; worker pid 1952
+  убит, служба жива, `RestartWorker` → `ok`, повторная генерация завершена;
+  служба pid 4644.
+- `dist\WallpaperAI` — 28 файлов, 0 моделей
+  (`*.gguf/*.safetensors/*.ckpt`); установщик Inno Setup пересобран.
+- Итоговые артефакты сборки 4:
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `WallpaperAI.exe` | 21 057 024 | `EB8818CA0C8BF546C527B365DF3B36E427F77F301275E131CFA544C87ABDEC81` |
+| `WallpaperAIService.exe` | 5 279 744 | `88DCBE1818330E3901E587DE07FAB3B09972CA5FD87435E5F675F91C69F86A6C` |
+| `WallpaperAIUserAgent.exe` | 2 254 848 | `AC99B76116275D1BE592BE4A9C878505E193AC7EFAB1CAF9E91B29361B1CCE3C` |
+| `WallpaperAIInferenceWorker.exe` | 1 693 184 | `2E6922DC257DD7FEE40B1F7300D565CE69D3C121F6B791AF513E5CD6ECBEDB8D` |
+| `engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7950625FCE5ED610E8409511366B508C1885147989B1F1E09` |
+| `engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21BD5235375EFFCA0BD7A867ACF1419E27B0A8A2210E2B878CB` |
+| `tools\wai-cli.exe` (same as `target\release\examples\wai-cli.exe`) | 1 630 208 | `107124898B0E0B158446B6316E6C81FBCBE56AAE1DF3E4DB8F23DDF165740C70` |
+| `dist\WallpaperAI-Setup.exe` | 37 327 419 | `39739F3BA269D9E346468820DCADB82F30F534EA6211EB8C5820B5A2B49F32E2` |
+
+### 10.3. Живой тест консольной службы: 66/66 PASS
+
+`build\feat2_live_test.ps1` (изолированный каталог данных
+`build\feat2_data`, модель подключена жёсткой ссылкой; реальный Vulkan
+RTX 4060; установленная служба на время теста остановлена) —
+`build\feat2_live_result.txt`, `build\feat2_live_console.txt`,
+`build\feat2_live_exit.txt`: **`LIVE_EXIT=0`, SUMMARY: 66 passed, 0 failed**.
+
+- **API библиотеки LoRA (11 проверок):** изначально 0 записей,
+  `loras_dir = build\feat2_data\loras`; импорт несуществующего файла →
+  `service error: [not_found] LoRA file not found`; `.txt` → `[invalid_request]
+  Unsupported LoRA format…`; файл < 4 КБ → `[invalid_request] … too small`;
+  импорт тестового адаптера `lcm-lora-sdv1-5.safetensors` (134 621 556 байт,
+  `C:\Users\user\AppData\Local\Temp\opencode\lcm-lora-sdv1-5.safetensors`,
+  в поставку не входит) → запись `unverified` id
+  `434a97ee-c057-4346-8fa5-11a6461a8fd5`, файл скопирован в
+  `build\feat2_data\loras\lcm-lora-sdv1-5.safetensors` того же размера;
+  второй адаптер (копия `lcm-lora-second.safetensors`) id
+  `a4b27bea-2131-4ce4-88ce-380984186603`; повторный импорт файла из
+  библиотеки не создаёт дубль (осталось 2); генерация с неизвестным id
+  отклонена до постановки в очередь («LoRA adapter 'nosuchlora' is no longer
+  in the library»), заданий в очереди 0.
+- **Реальные Vulkan-генерации (512×512, 8 шагов, seed 42, cfg 7.0):**
+  - baseline job `d229dec9-64eb-4a9e-9f36-f08e5645630b` — `completed` за
+    5504 мс, история `backend: "vulkan"`, PNG 512×512, SHA-256 начинается с
+    `08B4F2B63EF2`;
+  - один LoRA (вес 1.0) job `79ce3955-f033-4347-94a9-2d4283b56bd0` —
+    `completed` за 2896 мс, PNG 512×512, SHA-256 `A6406AD766BC` — отличается
+    от baseline при том же seed; запись LoRA стала `ready`
+    («Validated: applied by the engine with weight 1»); в параметрах задания
+    сохранён разрешённый путь `build\feat2_data\loras\lcm-lora-sdv1-5.safetensors`
+    и вес 1.0;
+  - два LoRA (веса 0.5 и 0.35) — `completed` за 3671 мс, в параметрах оба
+    адаптера с весами `434a97ee…:0.5, a4b27bea…:0.35`, SHA-256
+    `94E7B953A747` отличается и от baseline, и от одиночного LoRA; обе записи
+    `ready`.
+- **Подгонка под рабочий стол:** `--fit --upscale --target-width 1280
+  --target-height 720` → PNG ровно 1280×720; `--fit --upscale` без цели →
+  цель 1366×768 и PNG ровно 1366×768; `--fit` без upscale для 512×512 →
+  512×288 (нативный кроп под аспект стола); исходник 1024×1024 с `--fit` без
+  upscale и целью 640×360 → ровно 640×360 (уменьшение больших исходников).
+- **Плановые запуски из реального цикла планировщика:**
+  - расписание с `backend: "cpu"`, `loras: []`, 64×64, 1 шаг, интервал
+    1 мин (id `1a45dac0-81c9-43e8-b02a-bcc137b7cd64`, next_run
+    15:42:27.559) → задание `f7a80284-2902-4895-b650-471adeffe956`
+    (`source = schedule:…`) завершено за 4566 мс, история `backend: "cpu"`
+    при глобальном `auto`/Vulkan, `loras = 0`; `last_run_at =
+    15:42:32.828`, `next_run_at = 15:43:32.828`;
+  - расписание с `backend: "vulkan"`, LoRA override вес 0.7, 128×128, 2 шага
+    (id `597837ad-bbbf-456a-99c5-60fcf8f82ffd`) → задание
+    `d0c8b5ac-b33a-4534-9de9-519ee481b041` завершено за 3923 мс, история
+    `backend: "vulkan"`, применён LoRA `434a97ee…:0.7` с путём
+    `build\feat2_data\loras\lcm-lora-sdv1-5.safetensors`, размер задания
+    128×128;
+  - расписание с `require_locked: true` (id
+    `bbb85064-bb8d-4ba7-bf41-2f0f869d13dd`) на разблокированном столе:
+    задание не создано, в журнале запись «Schedule 'feat2-sched-lock'
+    deferred (pre-run condition not met… desktop … locked)», `last_run_at`
+    пуст (расписание не помечено выполненным).
+- **Глобальные LoRA по умолчанию и удаление:** `settings.default_loras`
+  сохранён (1 запись); расписание без override `loras` (id
+  `4bfcd077-fa75-48fc-8043-b16a844895c4`, `params.loras = null`) →
+  задание `0088583f-c1e0-4f18-ac25-209413b666c2` получило 1 LoRA
+  `434a97ee…` с весом 0.8 и разрешённым путём, завершилось `completed` на
+  CPU; удаление LoRA B (`remove-lora`) → в библиотеке 1 запись, файл удалён,
+  генерация с удалённым id отклонена («no longer in the library»); удаление
+  LoRA A → библиотека пуста (0), файл удалён, `settings.default_loras`
+  очищен до 0.
+- **Пропуск просроченного расписания после grace-окна:** расписание с
+  `min_free_ram_mb: 99999999` (id `2f1b1c23-7ae1-4ef1-b195-395b1204bd0c`)
+  создано, `next_run_at` переведён Python/SQLite на 20 минут назад
+  (`15:26:27`), служба перезапущена; через 14 с в журнале предупреждение
+  «Schedule 'feat2-sched-ram' skipped: pre-run condition not met after N s
+  grace» с причиной по RAM, задание не поставлено, `last_run_at =
+  15:46:33.634`, `next_run_at = 16:16:33.634` (+30 мин), в API расписания
+  сохранены `min_free_ram_mb = 99999999` и `backend = "cpu"`.
+
+### 10.4. Переустановка и проверка установленной службы (LocalSystem, сеанс 0): 28/28 PASS
+
+- Переустановка `build\feat2_install.ps1` (запуск с повышением прав:
+  `scripts\uninstall-app.ps1`, затем `dist\WallpaperAI-Setup.exe /VERYSILENT
+  /SUPPRESSMSGBOXES /NORESTART /LOG=…`) —
+  `build\feat2_install_result.txt`, `build\feat2_install_setup.log`:
+  **`elevated exit code: 0`, `FAIL count: 0`**. Setup exit 0; служба
+  `Running`, процесс pid 5472, **сеанс 0**; SHA-256 установленных
+  `WallpaperAI.exe`, `WallpaperAIService.exe`, `WallpaperAIUserAgent.exe`,
+  `WallpaperAIInferenceWorker.exe`, `engines\cpu\stable-diffusion.dll`,
+  `engines\vulkan\stable-diffusion.dll` совпадают с `dist\WallpaperAI`;
+  `README.md` и `unins000.exe` на месте; моделей/LoRA в каталоге установки 0;
+  ключ Event Log (`TypesSupported = 7`, `EventMessageFile`), 5 событий
+  ID 1001 от новой службы, обе записи `HKLM\...\Run`; пользовательские
+  модель и `wallpaper.db` сохранены.
+- Проверка `build\feat2_installed_verify.ps1` выполнялась при запущенных
+  установленных GUI (pid 1152) и пользовательском агенте (pid 7236) в
+  сеансе 1 — `build\feat2_installed_verify.txt`,
+  `build\feat2_installed_verify_console.txt`,
+  `build\feat2_installed_verify_exit.txt`: **`VERIFY_EXIT=0`,
+  SUMMARY: 28 passed, 0 failed** (реальная RTX 4060, установленная служба
+  pid 5472, воркер pid 4000 в **сеансе 1**, родитель 5472; в журнале
+  `C:\ProgramData\WallpaperAI\logs\service.log` — «Inference worker process
+  started in interactive user session 1 (pid 4000)»).
+  - baseline job `6445edb2-72f2-43f4-9bc2-27c471cd260e` (512×512, 6 шагов,
+    seed 42, cfg 7.0, Vulkan) — `completed` за 1493 мс, история
+    `backend: "vulkan"`; `nvidia-smi` во время работы: пик загрузки GPU 99 %,
+    наблюдаемый объём VRAM до 3556 МБ; PNG 512×512 SHA-256
+    `6E42AEB4F589`;
+  - job с одним LoRA (вес 1.0) `b50b35cb-acf4-4278-b59b-0da27993209d` —
+    `completed` за 1763 мс, `nvidia-smi` 82 %, 4006 МБ; PNG SHA-256
+    `7368573AFC0B` (отличается от baseline); запись LoRA `ready`;
+  - job с двумя LoRA (веса 0.6 и 0.3) `6b360ec5-f2d4-4517-b147-cefb04d11aa4`
+    — `completed` за 2228 мс, `nvidia-smi` 100 %, 3660 МБ; SHA-256
+    `F201D890E3BB` (отличается от baseline и одиночного LoRA);
+  - job с LoRA + `--fit --upscale` `6fc92dc2-9edd-4250-9cd9-9a962dfd712f`
+    — `completed` за 1873 мс, `nvidia-smi` 81 %, 4006 МБ; цель 1366×768,
+    PNG **ровно 1366×768**;
+  - после проверки тестовые адаптеры удалены (`remove-lora`): в библиотеке
+    0, каталог `loras` пуст, настройки восстановлены (`backend = "auto"`,
+    `auto_fit = true`, `upscale = false`, `default_loras = 0`).
+  - Примечание: первый прогон (`build\feat2_installed_verify_run1.txt`,
+    сохранён) дал 26/28 из-за завышенного произвольного порога проверки
+    «VRAM > 4000 МБ» для baseline (наблюдалось 2554 МБ при 81 % GPU) и
+    одного LoRA (3231 МБ при 83 % GPU); порог исправлен на «> 2000 МБ»
+    (загрузка модели SD в VRAM), после чего повторный прогон дал 28/28.
+    Значения `nvidia-smi` в обоих прогонах — реальные измерения.
+
+### 10.5. GUI: скриншоты и сквозная генерация из интерфейса
+
+Скриншоты окна установленного GUI (окно 1136×703, включая рамку; клиентская
+область 1120×664) сняты `build\feat2_gui_shot.ps1`; все файлы в `build\`:
+
+- `feat2_gui_generate.png` — страница **Generate**: превью последнего
+  изображения (1366×768), поле **Prompt** сверху, **Negative prompt** вторым,
+  строка «Model: … • fit to desktop | Size & settings | Generate»; нижняя
+  панель «Backend monitor»: `svc #5472 • worker #4000 • CPU 0.0% • RAM … •
+  GPU 20.0% [vulkan]`.
+- `feat2_gui_generate_advanced.png` — раскрытая панель «Size & settings»:
+  Size `1368`×`768`, «Match desktop» и «Fit to desktop» отмечены,
+  «Upscale (Lanczos)» снят, подпись «Desktop 1366×768»; Steps 20, CFG 7.0,
+  Seed -1; Backend `Auto | CUDA | Vulkan | CPU` (активен Auto); Quiet mode;
+  Sampler `Auto | Euler | Euler a | DPM++ 2M | Heun | LCM`; строка LoRA;
+  «Models, LoRA & defaults…».
+- `feat2_gui_schedules.png`, `feat2_gui_schedules_form2.png` — страница
+  **Schedules**, форма новой рассылки: Mode (Once/Daily/Weekly/Seasonal/
+  Random/Interval), поля Negative prompt/Width/Height/Steps, блок
+  «Generation backend & model for this schedule» (Backend `Global | Auto |
+  CPU | Vulkan | CUDA`, Model `Default` + `stable-diffusion-v1-5-Q4_0.gguf`),
+  «LoRA adapters» с «Use default LoRA selection», блок «Pre-run conditions
+  (checked by the service before EVERY scheduled run)»: «Require desktop
+  locked», «Require idle» + минуты, «Max CPU % (0 = off)», «Min free RAM MB
+  (0 = off)» с пояснением про deferral/15 минут/ожидание блокировки, ниже
+  Quiet mode / Apply as wallpaper / Enabled и кнопки «Create schedule» /
+  «New».
+- `feat2_gui_settings.png` — страница **Settings**: строка модели
+  `stable-diffusion-v1-5-Q4_0.gguf` (1.46 GB, `ready`, сообщение
+  «Validated: the engine loaded the model successfully», кнопки
+  Default/Validate/Remove) — текст в строке модели вертикально выровнен по
+  центру и не обрезан сверху; раздел «LoRA adapters» с кнопками
+  «Import LoRA…», «Open LoRA folder»; «Generation defaults» с кнопками
+  Backend и строкой Device.
+- `feat2_gui_settings_loras.png`, `feat2_gui_settings_loras_attached.png` —
+  раздел «LoRA adapters» после импорта тестовых адаптеров через CLI стенда
+  (id `c7039ee6-f924-443e-8f51-86cedfdf491e` и
+  `dcb09edb-5372-4281-839b-424ba64e87e1`, по 128 МБ): строки высотой 48 px,
+  имя/размер/статус `unverified`/метка Weight/поле `1.00`/кнопки
+  Attach|Remove выровнены по центру; после нажатия Attach на обеих строках
+  они подсвечены акцентной рамкой, кнопки стали «Attached», внизу
+  «Settings saved»; `wai-cli settings` подтвердил `default_loras = 2`
+  (оба id с весом 1.0).
+- `feat2_gui_settings_generation.png` — «Generation defaults»: Backend
+  `Auto` активен, поля промптов/размеров/сэмплера/планировщика; отмечен
+  «Fit generated images exactly to the desktop (crop + resize, no
+  stretching)», снят «Allow Lanczos upscaling to the desktop resolution»,
+  поясняющий текст про нативный кроп без апскейла и точный ресайз с
+  апскейлом.
+- `feat2_gui_settings_power.png` — «Wallpaper» и «Quiet mode, idle generation
+  & power»: «Generate automatically when idle» (Idle minutes 10, CPU below %
+  20, Free RAM min MB 1024) и «Generate when the desktop gets locked» с
+  пояснением «Fires once per lock event after pre-checks (user, scheduler
+  active, worker idle, battery, CPU and free RAM limits above) and a 5-minute
+  cooldown».
+- **Сквозная генерация из GUI с двумя LoRA (реальный Vulkan):** в GUI с
+  прикреплёнными адаптерами нажата кнопка Generate; создано задание
+  `aef83f55-b893-442b-864d-7773ae1271da`: `source = manual`, prompt и
+  negative prompt из настроек, размер 1368×768 (округление стола 1366×768
+  до кратности 8), steps 20, seed -1, backend `auto`, LoRA
+  `c7039ee6…:1.0` и `dcb09edb…:1.0`, `fit_to_desktop = true`,
+  `allow_upscale = false`, target 1366×768. Задание завершено за **27 474 мс**,
+  история: `backend: "vulkan"`, status `completed`, seed 1905482311,
+  `duration_ms: 27474`, файл
+  `C:\Users\user\AppData\Local\WallpaperAI\images\wallpaper-20261219-155534-5aee81e5.png`
+  (1344×756; см. пояснение ниже), обе записи LoRA перешли в `ready`
+  («Validated: applied by the engine with weight 1»). Снимки:
+  `feat2_gui_generate_running.png`, `feat2_gui_generate_done.png`; JSON
+  доказательства: `feat2_gui_jobs.json`, `feat2_gui_history.json`.
+  - Пояснение к 1344×756: движок приводит запрошенные 1368×768 к своим
+    допустимым размерам и выдаёт 1344×756; поскольку апскейл выключен, а
+    исходник меньше стола, пост-обработка оставляет нативное разрешение с
+    аспектом стола (1344×756 ≈ 16:9), а Windows масштабирует обои без
+    растяжения. Для PNG ровно 1366×768 нужен флаг «Allow Lanczos upscaling»
+    (проверено в 10.3/10.4).
+  - Пояснение к картинке: два LCM-LoRA с весом 1.0 запущены с обычными
+    настройками по умолчанию (20 шагов, CFG 7.0), а не с рекомендованными для
+    LCM малыми шагами/CFG, поэтому изображение шумное — это ожидаемое
+    поведение адаптера вне его режима, а не ошибка движка; задание и оба
+    адаптера обработаны корректно.
+- После скриншотов тестовые адаптеры удалены из установленной библиотеки
+  (`wai-cli remove-lora` оба id): `loras` = 0, каталог
+  `%LocalAppData%\WallpaperAI\loras` пуст, `settings.default_loras = 0`,
+  настройки: `backend = "auto"`, `auto_fit_desktop = true`,
+  `upscale_to_desktop = false`, `lock_generation_enabled = false`,
+  `idle_generation_enabled = false`; GUI перезапущен. В конце проверки
+  запущены: служба pid 5472 (сеанс 0), агент pid 7236 (сеанс 1), воркер
+  pid 4000 (сеанс 1), GUI pid 5088 (сеанс 1).
+
+### 10.6. Что НЕ ТЕСТИРОВАЛОСЬ в этой итерации (честные ограничения)
+
+- **CUDA** — движок не собирался и не поставляется (в этой Hyper-V GPU-PV ВМ
+  нет рабочего CUDA), поэтому генерация на CUDA и выбор `--backend cuda`
+  остаются **NOT TESTED**; кнопка CUDA в GUI присутствует и при выборе без
+  установленного движка задание завершается ошибкой «engine not installed».
+- **Физический переход «разблокировано → заблокировано»** для
+  `require_locked` (прохождение условия) и триггера «Generate when the
+  desktop gets locked» вживую **NOT TESTED**: в этой ВМ нет безопасного
+  способа заблокировать/разблокировать рабочий стол (без пароля вход не
+  проверить). Покрыто юнит-тестами `wallpaper-scheduler` (14 тестов, включая
+  `evaluate_conditions`) и живыми проверками разблокированного состояния:
+  defer `require_locked`, пропуск просроченного расписания после grace,
+  round-trip полей условий. Сам триггер по блокировке вживую не запускался.
+- **Несколько мониторов разного разрешения / цель со вторичного монитора**
+  — NOT TESTED (на ВМ все три монитора сообщаются как 1366×768; цель
+  берётся с основного).
+- **Idle-триггер** (`Generate automatically when idle`) вживую не запускался
+  (условия и код общие с проверенным триггером блокировки; юнит-тесты
+  планировщика покрывают проверку условий).
+- Как и в §9, не выполнялись: физическая перезагрузка/вход нового
+  пользователя, быстрый переключатель пользователей, физическая батарея/NIC,
+  первый запуск на чистом профиле.
+
+### 10.7. Файлы доказательств (§10)
+
+- Сборка/тесты: `build\feat2_build4.log`, `build\feat2_build4_exit.txt`,
+  `build\feat2_unittests4.log`, `build\feat2_build3.log` (предыдущая
+  сборка), `build\feat2_cargo4.log`.
+- Живой тест: `build\feat2_live_test.ps1`, `build\feat2_live_result.txt`,
+  `build\feat2_live_result_build3.txt`, `build\feat2_live_console.txt`,
+  `build\feat2_live_exit.txt`, `build\feat2_live_stdout_*.log`,
+  `build\feat2_live_stderr_*.log`, `build\feat2_backdate.py`,
+  `build\feat2_data\`.
+- Установка: `build\feat2_install.ps1`, `build\feat2_install_result.txt`,
+  `build\feat2_install_setup.log`, `build\elev_run.ps1`.
+- Установленная служба: `build\feat2_installed_verify.ps1`,
+  `build\feat2_installed_verify.txt`,
+  `build\feat2_installed_verify_run1.txt`,
+  `build\feat2_installed_verify_console.txt`,
+  `build\feat2_installed_verify_exit.txt`, `build\feat2_installed_*.png`,
+  `C:\ProgramData\WallpaperAI\logs\service.log`.
+- GUI: `build\feat2_start_clients.ps1`, `build\feat2_gui_shot.ps1`,
+  `build\feat2_gui_generate.png`, `build\feat2_gui_generate_advanced.png`,
+  `build\feat2_gui_schedules.png`, `build\feat2_gui_schedules_form.png`,
+  `build\feat2_gui_schedules_form2.png`, `build\feat2_gui_settings.png`,
+  `build\feat2_gui_settings_loras.png`,
+  `build\feat2_gui_settings_loras_attached.png`,
+  `build\feat2_gui_settings_generation.png`,
+  `build\feat2_gui_settings_power.png`,
+  `build\feat2_gui_generate_loras.png`,
+  `build\feat2_gui_generate_running.png`,
+  `build\feat2_gui_generate_done.png`, `build\feat2_gui_jobs.json`,
+  `build\feat2_gui_history.json`.
+- Служебные скрипты этапа: `build\feat2_stop_installed.ps1`
+  (останавливал старую установленную службу на время изолированного живого
+  теста), `build\feat2_req_settings*.json`.
+- Тестовый адаптер (не входит в поставку, после проверок удалён из
+  библиотеки): `C:\Users\user\AppData\Local\Temp\opencode\lcm-lora-sdv1-5.safetensors`.

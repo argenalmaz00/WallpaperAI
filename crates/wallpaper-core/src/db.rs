@@ -88,10 +88,24 @@ fn map_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelRecord> {
     })
 }
 
+fn map_lora(row: &rusqlite::Row<'_>) -> rusqlite::Result<LoraRecord> {
+    Ok(LoraRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        file_name: row.get(2)?,
+        path: row.get(3)?,
+        size_bytes: row.get::<_, i64>(4)? as u64,
+        status: row.get(5)?,
+        message: row.get(6)?,
+        added_at: row.get(7)?,
+    })
+}
+
 const JOB_COLS: &str = "id,status,priority,params_json,created_at,started_at,finished_at,error,image_path,history_id,attempts,stage,progress_step,progress_total,elapsed_ms";
 const HISTORY_COLS: &str = "id,job_id,prompt,negative_prompt,model_id,model_name,backend,device,seed,width,height,steps,cfg_scale,sampler,created_at,image_path,duration_ms,status,error";
 const SCHEDULE_COLS: &str = "id,name,mode,enabled,prompt,negative_prompt,params_json,next_run_at,last_run_at,created_at";
 const MODEL_COLS: &str = "id,file_name,path,size_bytes,family,status,message,added_at";
+const LORA_COLS: &str = "id,name,file_name,path,size_bytes,status,message,added_at";
 
 impl Db {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -142,6 +156,10 @@ impl Db {
                 id TEXT PRIMARY KEY, file_name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL, family TEXT NOT NULL, status TEXT NOT NULL,
                 message TEXT NOT NULL, added_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS loras (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, file_name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+                size_bytes INTEGER NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, added_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             "#,
@@ -356,5 +374,110 @@ impl Db {
     pub fn delete_model(&self, id: &str) {
         let conn = self.conn.lock().unwrap();
         let _ = conn.execute("DELETE FROM models WHERE id=?1", params![id]);
+    }
+
+    // ---------------- loras ----------------
+    pub fn upsert_lora(&self, l: &LoraRecord) -> rusqlite::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO loras (id,name,file_name,path,size_bytes,status,message,added_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, file_name=excluded.file_name, path=excluded.path,
+               size_bytes=excluded.size_bytes, status=excluded.status, message=excluded.message",
+            params![
+                l.id,
+                l.name,
+                l.file_name,
+                l.path,
+                l.size_bytes as i64,
+                l.status,
+                l.message,
+                l.added_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_loras(&self) -> Vec<LoraRecord> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!("SELECT {LORA_COLS} FROM loras ORDER BY added_at ASC, name ASC");
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map([], map_lora) else { return Vec::new() };
+        rows.filter_map(|r| r.ok()).collect()
+    }
+
+    pub fn get_lora(&self, id: &str) -> Option<LoraRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {LORA_COLS} FROM loras WHERE id=?1"), params![id], map_lora)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn get_lora_by_path(&self, path: &str) -> Option<LoraRecord> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("SELECT {LORA_COLS} FROM loras WHERE path=?1"), params![path], map_lora)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn delete_lora(&self, id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM loras WHERE id=?1", params![id]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lora_crud_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(db.list_loras().is_empty());
+        let l = LoraRecord {
+            id: "l1".into(),
+            name: "style".into(),
+            file_name: "style.safetensors".into(),
+            path: "C:/data/style.safetensors".into(),
+            size_bytes: 4096,
+            status: "unverified".into(),
+            message: "imported".into(),
+            added_at: now_rfc3339(),
+        };
+        db.upsert_lora(&l).unwrap();
+        assert_eq!(db.list_loras(), vec![l.clone()]);
+        assert_eq!(db.get_lora("l1"), Some(l.clone()));
+        assert_eq!(db.get_lora_by_path(&l.path), Some(l.clone()));
+        let mut l2 = l.clone();
+        l2.status = "ready".into();
+        db.upsert_lora(&l2).unwrap();
+        assert_eq!(db.get_lora("l1").unwrap().status, "ready");
+        db.delete_lora("l1");
+        assert!(db.list_loras().is_empty());
+    }
+
+    #[test]
+    fn old_schedule_params_default_new_fields() {
+        let db = Db::open_in_memory().unwrap();
+        let s = Schedule {
+            id: "s1".into(),
+            name: "legacy".into(),
+            mode: "daily".into(),
+            enabled: true,
+            prompt: "p".into(),
+            negative_prompt: String::new(),
+            params: ScheduleParams { time: "09:00".into(), ..Default::default() },
+            next_run_at: None,
+            last_run_at: None,
+            created_at: now_rfc3339(),
+        };
+        db.upsert_schedule(&s).unwrap();
+        let got = db.get_schedule("s1").unwrap();
+        assert!(got.params.backend.is_none());
+        assert!(got.params.loras.is_none());
+        assert!(!got.params.require_idle);
+        assert_eq!(got.params.max_cpu_percent, 0.0);
     }
 }

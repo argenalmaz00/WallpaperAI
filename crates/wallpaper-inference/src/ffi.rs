@@ -46,6 +46,14 @@ pub struct SdProgressOptions {
     pub preview: SdPreviewOptions,
 }
 
+/// `sd_lora_t` from stable-diffusion.h: one LoRA adapter with its weight.
+#[repr(C)]
+pub struct SdLora {
+    pub is_high_noise: bool,
+    pub multiplier: f32,
+    pub path: *const c_char,
+}
+
 pub type ProgressCb = unsafe extern "C" fn(*const SdProgress, *mut c_void);
 pub type LogCb = unsafe extern "C" fn(i32, *const c_char, *mut c_void);
 
@@ -93,6 +101,8 @@ api! {
     sd_opt_set_int: unsafe extern "C" fn(*mut c_void, *const c_char, i64) -> i32,
     sd_opt_set_float: unsafe extern "C" fn(*mut c_void, *const c_char, f64) -> i32,
     sd_opt_set_bool: unsafe extern "C" fn(*mut c_void, *const c_char, bool) -> i32,
+    sd_opt_set_loras:
+        unsafe extern "C" fn(*mut c_void, *const c_char, *const SdLora, usize) -> i32,
     sd_ctx_create: unsafe extern "C" fn(*const c_void, *mut *mut c_void) -> i32,
     sd_ctx_free: unsafe extern "C" fn(*mut c_void),
     sd_ctx_supports_image_generation: unsafe extern "C" fn(*const c_void) -> bool,
@@ -203,6 +213,45 @@ impl Opt {
         let key = Self::key(k);
         // SAFETY: valid option handle.
         let st = unsafe { (self.api.sd_opt_set_bool)(self.ptr, key.as_ptr(), v) };
+        if st == SD_STATUS_OK {
+            Ok(self)
+        } else {
+            Err(format!("option '{k}': {} ({})", status_name(st), last_error(&self.api)))
+        }
+    }
+
+    /// Set the per-image `loras` array: `(absolute_path, multiplier)` pairs.
+    /// The C API copies the paths during the call, so the temporary CStrings
+    /// only need to outlive the call itself.
+    pub fn loras(&self, k: &str, items: &[(&str, f32)]) -> Result<&Self, String> {
+        if items.is_empty() {
+            return Ok(self);
+        }
+        let key = Self::key(k);
+        let mut paths: Vec<CString> = Vec::with_capacity(items.len());
+        for (p, w) in items {
+            let p = p.trim();
+            if p.is_empty() || !w.is_finite() {
+                return Err(format!("option '{k}': LoRA requires a path and finite weight"));
+            }
+            paths.push(
+                CString::new(p).map_err(|_| format!("LoRA path for option '{k}' contains a NUL byte"))?,
+            );
+        }
+        let arr: Vec<SdLora> = items
+            .iter()
+            .zip(paths.iter())
+            .map(|((_, w), p)| SdLora {
+                is_high_noise: false,
+                multiplier: *w,
+                path: p.as_ptr(),
+            })
+            .collect();
+        // SAFETY: valid option handle, array and NUL terminated paths live
+        // for the duration of the call.
+        let st = unsafe {
+            (self.api.sd_opt_set_loras)(self.ptr, key.as_ptr(), arr.as_ptr(), arr.len())
+        };
         if st == SD_STATUS_OK {
             Ok(self)
         } else {

@@ -1,6 +1,7 @@
 //! Safe-ish wrapper around one loaded engine build.
 
 use crate::ffi::*;
+use image::imageops::FilterType;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,6 +9,74 @@ use std::sync::Arc;
 use wallpaper_core::GenerationParams;
 
 static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Result of planning the desktop fit transform: a centred cover-crop of the
+/// generated image followed by a resize to the requested output size. The
+/// aspect ratio is always preserved (no stretching, no overflow).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FitPlan {
+    pub crop_x: u32,
+    pub crop_y: u32,
+    pub crop_w: u32,
+    pub crop_h: u32,
+    pub out_w: u32,
+    pub out_h: u32,
+    /// True when the crop is enlarged with Lanczos3.
+    pub upscaled: bool,
+}
+
+/// Plan the fit of `src_w x src_h` onto a `target_w x target_h` desktop.
+///
+/// * With `allow_upscale` the image is centre-cropped to the desktop aspect
+///   ratio and Lanczos3-resized to exactly `target_w x target_h`.
+/// * Without `allow_upscale` a generated image that is smaller than the
+///   desktop is only centre-cropped to the desktop aspect ratio at native
+///   resolution; Windows' "fill" wallpaper mode then scales the matching-aspect
+///   result up to the screen without distortion. Larger images are still
+///   downscaled to the exact target.
+pub fn plan_fit(
+    src_w: u32,
+    src_h: u32,
+    target_w: u32,
+    target_h: u32,
+    allow_upscale: bool,
+) -> Option<FitPlan> {
+    if src_w == 0 || src_h == 0 || target_w == 0 || target_h == 0 {
+        return None;
+    }
+    let cover = (target_w as f64 / src_w as f64).max(target_h as f64 / src_h as f64);
+    if cover > 1.0 && !allow_upscale {
+        // Native-resolution crop with the desktop aspect ratio.
+        let (cw, ch) = if src_w as f64 / src_h as f64 > target_w as f64 / target_h as f64 {
+            // Source is wider than the target: keep full height.
+            let cw = ((src_h as f64) * target_w as f64 / target_h as f64).round() as u32;
+            (cw.clamp(1, src_w), src_h)
+        } else {
+            let ch = ((src_w as f64) * target_h as f64 / target_w as f64).round() as u32;
+            (src_w, ch.clamp(1, src_h))
+        };
+        return Some(FitPlan {
+            crop_x: (src_w - cw) / 2,
+            crop_y: (src_h - ch) / 2,
+            crop_w: cw,
+            crop_h: ch,
+            out_w: cw,
+            out_h: ch,
+            upscaled: false,
+        });
+    }
+    let crop_w = ((target_w as f64 / cover).round() as u32).clamp(1, src_w);
+    let crop_h = ((target_h as f64 / cover).round() as u32).clamp(1, src_h);
+    Some(FitPlan {
+        crop_x: (src_w - crop_w) / 2,
+        crop_y: (src_h - crop_h) / 2,
+        crop_w,
+        crop_h,
+        out_w: target_w,
+        out_h: target_h,
+        upscaled: cover > 1.0,
+    })
+}
 
 /// A generated image in HWC interleaved RGB order.
 pub struct GeneratedImage {
@@ -42,6 +111,53 @@ impl GeneratedImage {
         dyn_img
             .save_with_format(path, image::ImageFormat::Png)
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    }
+
+    fn to_dynamic(&self) -> Result<image::DynamicImage, String> {
+        if self.channels == 3 {
+            Ok(image::RgbImage::from_raw(self.width, self.height, self.data.clone())
+                .ok_or_else(|| "image buffer size mismatch".to_string())?
+                .into())
+        } else if self.channels == 1 {
+            Ok(image::GrayImage::from_raw(self.width, self.height, self.data.clone())
+                .ok_or_else(|| "image buffer size mismatch".to_string())?
+                .into())
+        } else {
+            Err(format!("unsupported channel count {}", self.channels))
+        }
+    }
+
+    /// Centre cover-crop + Lanczos3 resize to the desktop target (see
+    /// [`plan_fit`]). Updates `width`, `height` and `data` (RGB, 3 channels)
+    /// to the final image. Returns the applied plan.
+    pub fn fit_to_desktop(
+        &mut self,
+        target_w: u32,
+        target_h: u32,
+        allow_upscale: bool,
+    ) -> Result<FitPlan, String> {
+        let plan = plan_fit(self.width, self.height, target_w, target_h, allow_upscale)
+            .ok_or_else(|| "invalid fit target or source size".to_string())?;
+        if plan.crop_w == self.width
+            && plan.crop_h == self.height
+            && plan.out_w == self.width
+            && plan.out_h == self.height
+        {
+            return Ok(plan);
+        }
+        let img = self.to_dynamic()?;
+        let cropped = img.crop_imm(plan.crop_x, plan.crop_y, plan.crop_w, plan.crop_h);
+        let resized = if plan.out_w != plan.crop_w || plan.out_h != plan.crop_h {
+            cropped.resize_exact(plan.out_w, plan.out_h, FilterType::Lanczos3)
+        } else {
+            cropped
+        };
+        let rgb = resized.to_rgb8();
+        self.width = rgb.width();
+        self.height = rgb.height();
+        self.channels = 3;
+        self.data = rgb.into_raw();
+        Ok(plan)
     }
 }
 
@@ -212,10 +328,31 @@ impl Engine {
             params.seed
         };
 
+        let mut loras: Vec<(&str, f32)> = Vec::new();
+        for l in &params.loras {
+            let p = l.path.trim();
+            if p.is_empty() {
+                return Err(format!(
+                    "LoRA {} has no resolved file path",
+                    if l.lora_id.is_empty() { "(unknown)" } else { &l.lora_id }
+                ));
+            }
+            if !Path::new(p).is_file() {
+                return Err(format!("LoRA file not found: {p}"));
+            }
+            if !l.weight.is_finite() {
+                return Err("LoRA weight must be a finite number".to_string());
+            }
+            loras.push((p, l.weight));
+        }
+
         let opt = Opt::new(self.api.clone(), unsafe { (self.api.sd_img_gen_opt_create)() }, "image")?;
         opt.str("prompt", &params.prompt)?;
         if !params.negative_prompt.is_empty() {
             opt.str("negative_prompt", &params.negative_prompt)?;
+        }
+        if !loras.is_empty() {
+            opt.loras("loras", &loras)?;
         }
         opt.int("width", params.width as i64)?;
         opt.int("height", params.height as i64)?;
@@ -310,7 +447,7 @@ impl Engine {
             }
             // SAFETY: the tensor owns `bytes` readable bytes, validated above.
             let slice = unsafe { std::slice::from_raw_parts(data_ptr as *const u8, expected) };
-            Ok(GeneratedImage {
+            let mut img = GeneratedImage {
                 width: w as u32,
                 height: h as u32,
                 channels: c as u32,
@@ -319,7 +456,20 @@ impl Engine {
                 model_name: self.model_name.clone(),
                 backend: self.backend.clone(),
                 device: self.device.clone(),
-            })
+            };
+            if params.fit_to_desktop {
+                if params.target_width == 0 || params.target_height == 0 {
+                    return Err(
+                        "Desktop fit was requested but the desktop target size is unknown".into(),
+                    );
+                }
+                img.fit_to_desktop(
+                    params.target_width,
+                    params.target_height,
+                    params.allow_upscale,
+                )?;
+            }
+            Ok(img)
         })();
 
         // SAFETY: result was created by this API and is owned here.
@@ -361,4 +511,105 @@ fn random_seed() -> i64 {
     // and within the range accepted by the engine (int32).
     let mixed = nanos ^ (c.wrapping_mul(0x9E3779B97F4A7C15));
     ((mixed >> 1) % 2_147_483_646) as i64 + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_fit_downscales_to_exact_target_aspect_preserving() {
+        // 1024x1024 generated, 1920x1080 desktop: cover = 1.875, crop 1024x576.
+        let p = plan_fit(1024, 1024, 1920, 1080, true).unwrap();
+        assert_eq!((p.crop_x, p.crop_y, p.crop_w, p.crop_h), (0, 224, 1024, 576));
+        assert_eq!((p.out_w, p.out_h), (1920, 1080));
+        assert!(p.upscaled);
+    }
+
+    #[test]
+    fn plan_fit_large_source_only_downscales() {
+        // 2560x1440 generated onto a 1920x1080 desktop.
+        let p = plan_fit(2560, 1440, 1920, 1080, false).unwrap();
+        assert_eq!((p.crop_w, p.crop_h), (2560, 1440));
+        assert_eq!((p.out_w, p.out_h), (1920, 1080));
+        assert!(!p.upscaled);
+        // 4:3 source onto a 16:9 target larger than the source: without
+        // upscaling it is cropped to the desktop aspect at native resolution.
+        let p = plan_fit(1024, 768, 1280, 720, false).unwrap();
+        assert_eq!((p.crop_w, p.crop_h), (1024, 576));
+        assert_eq!((p.crop_x, p.crop_y), (0, 96));
+        assert_eq!((p.out_w, p.out_h), (1024, 576));
+        assert!(!p.upscaled);
+        // With upscaling allowed the same source becomes exactly 1280x720.
+        let p = plan_fit(1024, 768, 1280, 720, true).unwrap();
+        assert_eq!((p.crop_w, p.crop_h), (1024, 576));
+        assert_eq!((p.out_w, p.out_h), (1280, 720));
+        assert!(p.upscaled);
+    }
+
+    #[test]
+    fn plan_fit_without_upscale_keeps_native_resolution_aspect_crop() {
+        // 512x512 generated for 1920x1080 without upscaling: crop 512x288 at
+        // native scale; output aspect equals the desktop aspect (16:9).
+        let p = plan_fit(512, 512, 1920, 1080, false).unwrap();
+        assert_eq!((p.crop_w, p.crop_h), (512, 288));
+        assert_eq!((p.crop_x, p.crop_y), (0, 112));
+        assert_eq!((p.out_w, p.out_h), (512, 288));
+        assert!(!p.upscaled);
+        // Wide source onto a taller target keeps full width and crops sides.
+        let p = plan_fit(1600, 900, 1080, 1920, false).unwrap();
+        assert_eq!((p.crop_w, p.crop_h), (506, 900));
+        assert_eq!((p.out_w, p.out_h), (506, 900));
+        assert!(!p.upscaled);
+        assert!(plan_fit(0, 10, 10, 10, true).is_none());
+    }
+
+    #[test]
+    fn generated_image_fit_reaches_exact_desktop_dimensions() {
+        // Synthetic 64x32 red/blue image: left half red, right half blue.
+        let (w, h) = (64u32, 32u32);
+        let mut data = vec![0u8; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if x < w / 2 {
+                    data[i] = 255;
+                } else {
+                    data[i + 2] = 255;
+                }
+            }
+        }
+        let mut img = GeneratedImage {
+            width: w,
+            height: h,
+            channels: 3,
+            data,
+            seed: 1,
+            model_name: "test".into(),
+            backend: "cpu".into(),
+            device: String::new(),
+        };
+        // 16:9 target from a 2:1 source: centre crop (64x36 not possible -> 64x32
+        // scaled: cover = max(32/64, 18/32) = 0.5625, crop 57x32).
+        let plan = img.fit_to_desktop(32, 18, true).unwrap();
+        assert_eq!((img.width, img.height), (32, 18));
+        assert_eq!((plan.out_w, plan.out_h), (32, 18));
+        assert_eq!(img.data.len(), 32 * 18 * 3);
+        // Without upscaling a 64x32 source on a 1280x720 desktop stays 64x36-crop
+        // (native aspect crop, no enlargement).
+        let mut small = GeneratedImage {
+            width: 64,
+            height: 48,
+            channels: 3,
+            data: vec![128; 64 * 48 * 3],
+            seed: 1,
+            model_name: "test".into(),
+            backend: "cpu".into(),
+            device: String::new(),
+        };
+        let plan = small.fit_to_desktop(1280, 720, false).unwrap();
+        assert_eq!((small.width, small.height), (64, 36));
+        assert_eq!((plan.crop_w, plan.crop_h), (64, 36));
+        assert!(!plan.upscaled);
+    }
 }

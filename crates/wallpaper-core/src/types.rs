@@ -103,14 +103,96 @@ pub struct GenerationParams {
     pub source: String,
     #[serde(default)]
     pub schedule_id: Option<String>,
+    /// LoRA adapters applied to this generation (in order).
+    #[serde(default)]
+    pub loras: Vec<LoraRef>,
+    /// Fit the generated image exactly to the desktop resolution (centre
+    /// cover-crop + resize, never stretched). `target_width/height` are filled
+    /// by the service from the primary monitor when left at 0.
+    #[serde(default)]
+    pub fit_to_desktop: bool,
+    /// Allow Lanczos3 upscaling when the generated image is smaller than the
+    /// desktop target. Without it only downscaling/cropping is applied and the
+    /// desktop "fill" wallpaper mode scales the matching-aspect result.
+    #[serde(default)]
+    pub allow_upscale: bool,
+    #[serde(default)]
+    pub target_width: u32,
+    #[serde(default)]
+    pub target_height: u32,
 }
 
 fn default_auto() -> String {
     "auto".to_string()
 }
 
+/// Reference to a LoRA adapter selected for a job/settings/schedule.
+/// `lora_id` points to a library record; `path` is filled (or supplied) with
+/// the absolute file path that is handed to the inference engine.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LoraRef {
+    #[serde(default)]
+    pub lora_id: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default = "default_lora_weight")]
+    pub weight: f32,
+}
+
+fn default_lora_weight() -> f32 {
+    1.0
+}
+
+impl LoraRef {
+    pub fn new(lora_id: impl Into<String>, weight: f32) -> Self {
+        Self {
+            lora_id: lora_id.into(),
+            path: String::new(),
+            weight,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.weight.is_finite() || self.weight < -4.0 || self.weight > 4.0 {
+            return Err("LoRA weight must be between -4.0 and 4.0".into());
+        }
+        if self.lora_id.trim().is_empty() && self.path.trim().is_empty() {
+            return Err("LoRA reference has neither an id nor a path".into());
+        }
+        Ok(())
+    }
+}
+
+/// A LoRA adapter file registered in the library.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct LoraRecord {
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    /// `unverified`, `ready`, `missing`, `unsupported`
+    pub status: String,
+    pub message: String,
+    pub added_at: String,
+}
+
 impl GenerationParams {
     pub fn validate(&self) -> Result<(), String> {
+        if self.loras.len() > 16 {
+            return Err("At most 16 LoRA adapters can be attached to one generation".into());
+        }
+        for l in &self.loras {
+            l.validate()?;
+        }
+        if self.fit_to_desktop && (self.target_width > 0 || self.target_height > 0) {
+            if self.target_width < 64 || self.target_height < 64 {
+                return Err("Desktop target size must be at least 64x64".into());
+            }
+            if self.target_width > 16384 || self.target_height > 16384 {
+                return Err("Desktop target size is too large (max 16384x16384)".into());
+            }
+        }
         if self.prompt.trim().is_empty() {
             return Err("Prompt must not be empty".into());
         }
@@ -145,6 +227,7 @@ impl GenerationParams {
         self.quiet
             || self.source.starts_with("schedule")
             || self.source == "idle"
+            || self.source == "lock"
             || self.source == "tray"
     }
 
@@ -346,6 +429,35 @@ pub struct ScheduleParams {
     pub sampler: Option<String>,
     /// Optional fixed prompt for random mode (otherwise picked from collection).
     pub custom_prompt: Option<String>,
+    /// Inference backend for runs of this schedule: None = use the global
+    /// setting, `auto` = engine preference (installed GPU build first), or
+    /// `cpu` / `vulkan` / `cuda`.
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// Optional model override (model id); None = settings default model.
+    #[serde(default)]
+    pub model_id: Option<String>,
+    /// Optional LoRA overrides. None = use the global default LoRAs; an empty
+    /// list disables LoRAs for this schedule.
+    #[serde(default)]
+    pub loras: Option<Vec<LoraRef>>,
+    /// Pre-run condition: only start while the interactive desktop has been
+    /// idle for at least `min_idle_minutes` (or the global idle minutes).
+    #[serde(default)]
+    pub require_idle: bool,
+    #[serde(default)]
+    pub min_idle_minutes: Option<u32>,
+    /// Pre-run condition: only start while the desktop is locked.
+    #[serde(default)]
+    pub require_locked: bool,
+    /// Pre-run condition: only start while system CPU usage is at or below
+    /// this percentage (0 = no CPU check).
+    #[serde(default)]
+    pub max_cpu_percent: f32,
+    /// Pre-run condition: only start while at least this much RAM is free in MB
+    /// (0 = no RAM check).
+    #[serde(default)]
+    pub min_free_ram_mb: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -387,6 +499,29 @@ impl Schedule {
         }
         if mode == "random" && self.params.interval_minutes == 0 {
             return Err("Random generation interval must be at least 1 minute".into());
+        }
+        if let Some(b) = self.params.backend.as_deref() {
+            let b = b.trim().to_ascii_lowercase();
+            if !b.is_empty() && !matches!(b.as_str(), "auto" | "cpu" | "cuda" | "vulkan") {
+                return Err(format!("Unknown backend for schedule: {b}"));
+            }
+        }
+        if let Some(loras) = &self.params.loras {
+            if loras.len() > 16 {
+                return Err("At most 16 LoRA adapters can be attached to a schedule".into());
+            }
+            for l in loras {
+                l.validate()?;
+            }
+        }
+        if !self.params.max_cpu_percent.is_finite()
+            || self.params.max_cpu_percent < 0.0
+            || self.params.max_cpu_percent > 100.0
+        {
+            return Err("CPU condition must be between 0 and 100 percent".into());
+        }
+        if self.params.min_idle_minutes == Some(0) {
+            return Err("Minimum idle minutes must be at least 1".into());
         }
         if mode == "seasonal" && self.prompt.trim().is_empty() && !matches!(self.params.season.as_str(), "auto" | "") {
             // Built-in seasonal prompts are used when prompt is empty.

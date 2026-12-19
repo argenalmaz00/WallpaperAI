@@ -797,6 +797,19 @@ fn complete_job(
     if let Err(e) = state.db.insert_history(&history) {
         tracing::error!("Failed to save history record: {e}");
     }
+    // Mark the LoRA adapters used by this completed job as engine-validated.
+    for l in &job.params.loras {
+        if l.lora_id.is_empty() {
+            continue;
+        }
+        if let Some(mut rec) = state.db.get_lora(&l.lora_id) {
+            if rec.status != "ready" {
+                rec.status = "ready".into();
+                rec.message = format!("Validated: applied by the engine with weight {}", l.weight);
+                let _ = state.db.upsert_lora(&rec);
+            }
+        }
+    }
     // Refresh model metadata after a successful load.
     if let Some(mut m) = state.db.get_model(&job.params.model_id) {
         if m.status != "ready" || m.family != model_name {
@@ -870,6 +883,10 @@ fn complete_job(
 /// Shared helper used by the scheduler loops to build a job's params.
 pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String) -> GenerationParams {
     let p = &schedule.params;
+    let loras = match &p.loras {
+        Some(list) => list.clone(),
+        None => settings.default_loras.clone(),
+    };
     GenerationParams {
         prompt,
         negative_prompt: if schedule.negative_prompt.trim().is_empty() {
@@ -877,7 +894,11 @@ pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String)
         } else {
             schedule.negative_prompt.clone()
         },
-        model_id: settings.default_model_id.clone(),
+        model_id: p
+            .model_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| settings.default_model_id.clone()),
         width: p.width.filter(|v| *v >= 64).unwrap_or(settings.width),
         height: p.height.filter(|v| *v >= 64).unwrap_or(settings.height),
         steps: p.steps.filter(|v| *v > 0).unwrap_or(settings.steps),
@@ -885,12 +906,21 @@ pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String)
         seed: p.seed.unwrap_or(-1),
         sampler: p.sampler.clone().unwrap_or_else(|| settings.sampler.clone()),
         scheduler: settings.scheduler.clone(),
-        backend: None,
+        backend: p
+            .backend
+            .clone()
+            .map(|b| b.trim().to_ascii_lowercase())
+            .filter(|b| !b.is_empty()),
         device: None,
         quiet: p.quiet || settings.quiet_mode || matches!(schedule.mode.as_str(), "random" | "interval"),
         auto_apply: p.apply_wallpaper || settings.apply_after_scheduled,
         source: format!("schedule:{}", schedule.id),
         schedule_id: Some(schedule.id.clone()),
+        loras,
+        fit_to_desktop: settings.auto_fit_desktop,
+        allow_upscale: settings.upscale_to_desktop,
+        target_width: 0,
+        target_height: 0,
     }
 }
 
@@ -907,3 +937,132 @@ pub fn fire_schedule(state: &Arc<AppState>, schedule: &Schedule, rng: &mut impl 
 
 #[allow(dead_code)]
 pub fn unused_request_marker(_: WorkerRequest) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_settings() -> Settings {
+        let mut s = Settings::default();
+        s.prompt = "global prompt".into();
+        s.negative_prompt = "global negative".into();
+        s.width = 512;
+        s.height = 512;
+        s.steps = 20;
+        s.cfg_scale = 7.0;
+        s.sampler = "euler".into();
+        s.scheduler = "auto".into();
+        s.auto_fit_desktop = true;
+        s.upscale_to_desktop = false;
+        s.default_loras = vec![LoraRef::new("global-lora", 0.8)];
+        s
+    }
+
+    fn sample_schedule(params: ScheduleParams) -> Schedule {
+        let mut params = params;
+        if params.time.trim().is_empty() {
+            params.time = "09:00".into();
+        }
+        Schedule {
+            id: "sched-1".into(),
+            name: "Test".into(),
+            mode: "daily".into(),
+            enabled: true,
+            prompt: "schedule prompt".into(),
+            negative_prompt: String::new(),
+            params,
+            next_run_at: None,
+            last_run_at: None,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn schedule_params_defaults_to_global_options() {
+        let settings = sample_settings();
+        let sched = sample_schedule(ScheduleParams::default());
+        let p = schedule_params(&sched, &settings, "hello".into());
+        assert_eq!(p.source, "schedule:sched-1");
+        assert_eq!(p.schedule_id.as_deref(), Some("sched-1"));
+        assert!(p.backend.is_none());
+        assert_eq!(p.negative_prompt, "global negative");
+        assert_eq!((p.width, p.height, p.steps), (512, 512, 20));
+        assert_eq!(p.cfg_scale, 7.0);
+        assert_eq!(p.sampler, "euler");
+        assert_eq!(p.loras, vec![LoraRef::new("global-lora", 0.8)]);
+        assert!(p.fit_to_desktop);
+        assert!(!p.allow_upscale);
+        assert!(!p.quiet);
+    }
+
+    #[test]
+    fn schedule_params_honor_per_schedule_overrides() {
+        let mut settings = sample_settings();
+        settings.upscale_to_desktop = true;
+        let params = ScheduleParams {
+            backend: Some(" Vulkan ".into()),
+            model_id: Some("model-2".into()),
+            loras: Some(vec![LoraRef::new("own-lora", 0.4)]),
+            width: Some(768),
+            height: Some(432),
+            steps: Some(12),
+            cfg_scale: Some(5.5),
+            seed: Some(42),
+            sampler: Some("dpm++2m".into()),
+            quiet: true,
+            apply_wallpaper: true,
+            require_idle: true,
+            min_idle_minutes: Some(5),
+            require_locked: true,
+            max_cpu_percent: 25.0,
+            min_free_ram_mb: 1024,
+            ..Default::default()
+        };
+        let sched = sample_schedule(params.clone());
+        assert!(sched.validate().is_ok());
+        let p = schedule_params(&sched, &settings, "override".into());
+        assert_eq!(p.backend.as_deref(), Some("vulkan"));
+        assert_eq!(p.model_id, "model-2");
+        assert_eq!(p.loras, vec![LoraRef::new("own-lora", 0.4)]);
+        assert_eq!((p.width, p.height, p.steps, p.seed), (768, 432, 12, 42));
+        assert_eq!(p.cfg_scale, 5.5);
+        assert_eq!(p.sampler, "dpm++2m");
+        assert!(p.quiet);
+        assert!(p.auto_apply);
+        assert!(p.fit_to_desktop);
+        assert!(p.allow_upscale);
+
+        let mut disabled_loras = params.clone();
+        disabled_loras.loras = Some(Vec::new());
+        let p2 = schedule_params(&sample_schedule(disabled_loras), &settings, "x".into());
+        assert!(p2.loras.is_empty());
+
+        let mut empty_backend = params.clone();
+        empty_backend.backend = Some("  ".into());
+        let p3 = schedule_params(&sample_schedule(empty_backend), &settings, "x".into());
+        assert!(p3.backend.is_none());
+    }
+
+    #[test]
+    fn schedule_validation_rejects_bad_backend_loras_and_conditions() {
+        let mut bad = ScheduleParams::default();
+        bad.backend = Some("opencl".into());
+        assert!(sample_schedule(bad).validate().is_err());
+
+        let mut bad = ScheduleParams::default();
+        bad.backend = Some("cpu".into());
+        assert!(sample_schedule(bad).validate().is_ok());
+
+        let mut bad = ScheduleParams::default();
+        bad.loras = Some(vec![LoraRef::new("a", 9.0)]);
+        assert!(sample_schedule(bad).validate().is_err());
+
+        let mut bad = ScheduleParams::default();
+        bad.max_cpu_percent = 150.0;
+        assert!(sample_schedule(bad).validate().is_err());
+
+        let mut bad = ScheduleParams::default();
+        bad.min_idle_minutes = Some(0);
+        assert!(sample_schedule(bad).validate().is_err());
+    }
+}

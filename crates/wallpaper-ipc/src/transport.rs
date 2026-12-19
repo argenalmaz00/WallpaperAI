@@ -89,21 +89,24 @@ async fn request_inner(req: &Request) -> Result<Response, IpcError> {
         return Err(IpcError::Protocol("request too large".into()));
     }
 
-    // The service may be briefly busy creating the next pipe instance.
-    let client = loop {
+    // The service keeps a single listening pipe instance and creates the next
+    // one right after accepting a client. With several polling clients (GUI,
+    // user agent, CLI) a connection can land in that short window; retry
+    // ERROR_PIPE_BUSY for a bounded time instead of reporting the service as
+    // unavailable on the first collision.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut client = loop {
         match ClientOptions::new().open(PIPE_NAME) {
             Ok(c) => break c,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                match ClientOptions::new().open(PIPE_NAME) {
-                    Ok(c) => break c,
-                    Err(e2) => return Err(normalize_io_error(e2)),
-                }
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY)
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
             Err(e) => return Err(normalize_io_error(e)),
         }
     };
-    let mut client = client;
     write_frame(&mut client, &payload).await.map_err(normalize_io_error)?;
     let buf = read_frame(&mut client).await?;
     let resp: Response =

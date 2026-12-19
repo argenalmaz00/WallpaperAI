@@ -140,6 +140,65 @@ claims of failure or success.
   counts is therefore not demonstrated beyond the small, low-step test images
   (which are visibly noisy/blurry as expected for 1-2 steps).
 
+## LoRA adapters, desktop fit and per-schedule options
+
+- **LoRA adapters** are applied through `stable-diffusion.cpp`'s per-image
+  `loras` option (`sd_opt_set_loras` with `sd_lora_t {is_high_noise,
+  multiplier, path}`). One or more adapters can be attached with weights in
+  Settings (default set), on the Generate page and per schedule. The service
+  copies imported files into `%LocalAppData%\WallpaperAI\loras`, resolves any
+  attached adapter to an existing file before enqueueing (a missing file or a
+  removed library entry fails the enqueue with a clear error instead of being
+  skipped silently), and the engine validates the file when loading it. The
+  format support is limited to what the pinned engine build accepts
+  (`.safetensors` etc. — the extension filter is not a compatibility
+  guarantee). An imported adapter's status changes from `unverified` to `ready`
+  only after a generation that used it completed. Only LoRA pairs with
+  standard (non high-noise) weights are exposed in the UI. Removal of an
+  adapter that is referenced by a running or queued job is refused; removal
+  also strips it from the default set and from every schedule.
+- **Upstream LCM-LoRA (`lcm-lora-sdv1-5`) test note**: LoRA application was
+  exercised with a real adapter downloaded for testing; see
+  `docs/TEST_RESULTS.md` for exactly which adapter, steps and output were
+  produced. No LoRA files are shipped with the installer.
+- **Desktop fit / upscaling** is a post-process on the decoded image
+  (`plan_fit` / `GeneratedImage::fit_to_desktop`): centre crop to the primary
+  monitor aspect, then Lanczos3 resize to the exact monitor size when
+  upscaling is allowed or when the image is larger than the desktop. Without
+  `Allow Lanczos upscaling`, an image smaller than the desktop is only cropped
+  to the desktop aspect at its native size; Windows then places it with the
+  configured wallpaper fit mode. The target size comes from the primary
+  monitor reported by the user agent, otherwise from
+  `GetSystemMetrics(SM_CXSCREEN/SM_CYSCREEN)` of the service process. Fit
+  runs only for the primary monitor; multi-monitor desktops with different
+  sizes are NOT TESTED. Fit is applied to manual, scheduled, idle and
+  lock-triggered jobs.
+- **Per-schedule backend/model/LoRA/conditions** are stored in each
+  `Schedule.params` with defaults for older schedules (no override → global
+  settings). A per-schedule `backend` of `auto` prefers CUDA → Vulkan → CPU
+  among installed engines; an explicitly selected engine that is not installed
+  fails the job with the existing "engine not installed" error. Pre-run
+  conditions are checked by the service loop every 10 s before a due schedule
+  is enqueued: CPU %, free RAM, idle minutes and lock state come from the
+  service's own metrics / presence snapshot; if a condition is not met the run
+  is deferred and logged, retried every 30 s, and skipped (with a warning log
+  and the next occurrence computed) after 15 minutes for normal schedules;
+  schedules with "Require desktop locked" wait for the lock to be reported
+  while a user is signed in. Battery policy (`Pause schedules on battery`)
+  still postpones schedules by 10 minutes. A condition that remains false is
+  never bypassed.
+- **Lock-triggered background generation** (`Generate when the desktop gets
+  locked`) fires from a real unlocked→locked transition reported by the
+  presence snapshot, after the same pre-checks as idle generation (user signed
+  in, not paused, worker idle, battery policy, CPU and free RAM thresholds)
+  with a 5-minute cooldown between lock triggers; while still locked the
+  checks are retried. It requires the user-agent's lock reporting (or the
+  service's own WTS session state in console mode) to observe the transition;
+  the physical lock/unlock transition was not exercised in this environment
+  and is documented as NOT TESTED in `docs/TEST_RESULTS.md`. The condition
+  evaluation used by the trigger is covered by unit tests; the live
+  unlocked→locked transition itself was NOT TESTED.
+
 ## Windows startup and environment
 
 - **Windows restart test (Test 8) was NOT TESTED.** Reboots are outside what

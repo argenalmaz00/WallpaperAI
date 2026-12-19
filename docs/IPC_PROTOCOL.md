@@ -16,6 +16,13 @@ Two local-only protocols exist. Neither binds a network socket.
 - One request produces one response. `Request` is tagged by `"cmd"`, `Response`
   by `"kind"` (both `SCREAMING_SNAKE_CASE`). See
   `crates/wallpaper-ipc/src/protocol.rs`.
+- Because the service creates the next listening pipe instance right after
+  accepting a client, a client that opens the pipe in that short window gets
+  `ERROR_PIPE_BUSY` (231). The shared client transport retries that error
+  every 20 ms for up to 3 seconds before reporting the service as unavailable,
+  so concurrent GUI/agent/CLI polling does not produce spurious failures
+  (`crates/wallpaper-ipc/src/transport.rs`). Other open errors (for example the
+  service is not running) are reported immediately.
 
 ### Requests
 
@@ -51,9 +58,33 @@ Two local-only protocols exist. Neither binds a network socket.
 | `AGENT_POLL` | `poll: AgentPoll` (`user`, `session_id`, `monitors`, optional `ack`, `ping_only`, `idle_secs`, `session_locked`) | `AGENT_ACTIONS { actions, scheduler_paused }` |
 | `PROBE_MODEL` | `model_id` | `PROBE_RESULT { ok, model_name, message }` |
 | `GET_MONITORS` | — | `MONITORS { monitors }` |
+| `GET_LORAS` | — | `LORAS { loras, loras_dir }` |
+| `IMPORT_LORA` | `path` (local file ≥ 4 KB, `.safetensors`/`.ckpt`/`.pt`/`.pth`/`.gguf`/`.bin`) | `LORAS` (copied into the library) or `ERROR` |
+| `REMOVE_LORA` | `lora_id` | `LORAS` or `ERROR` (`busy` when a running/queued job uses it) |
 
 Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 `invalid_request`, `not_found`, `busy`, `model_error`.
+
+### Schema extensions for LoRA, desktop fit, per-schedule options and run conditions
+
+- Extension fields (all optional/serde-defaulted so older payloads stay
+  valid): `GenerationParams` adds `loras: Vec<LoraRef { lora_id, path, weight }>`,
+  `fit_to_desktop`, `allow_upscale`, `target_width`, `target_height`;
+  `ScheduleParams` adds `backend: Option<String>` (`None` = global setting,
+  `"auto"` = installed-engine preference, or `cpu`/`vulkan`/`cuda`),
+  `model_id: Option<String>`, `loras: Option<Vec<LoraRef>>` (`None` = global
+  `settings.default_loras`, `Some([])` = no LoRA), `require_idle`,
+  `min_idle_minutes`, `require_locked`, `max_cpu_percent`,
+  `min_free_ram_mb`. `Settings` adds `default_loras`, `auto_fit_desktop`
+  (default `true`), `upscale_to_desktop` (default `false`),
+  `lock_generation_enabled`. `GenerationParams.source` may be `"lock"` in
+  addition to the existing values; `is_background()` treats it like `"idle"`.
+- `RunScheduleNow` enqueues the schedule's job immediately (it does not
+  re-evaluate the schedule's pre-run conditions, which gate automatic runs).
+- The service rejects a `GENERATE_IMAGE` whose LoRA id is not in the library,
+  whose LoRA file is missing, or whose `fit_to_desktop` target cannot be
+  resolved; `ScheduleParams` are validated on create/update (`backend` value,
+  LoRA count/weights, CPU range 0–100, idle minutes ≥ 1).
 
 ### Agent polling and wallpaper actions
 
@@ -96,8 +127,11 @@ separate whole-PC sampler used on the Status page.
 `crates/wallpaper-ipc/examples/wai-cli.rs` is a raw pipe client:
 
 ```text
-wai-cli ping | status | settings | models | devices | jobs | history | schedules | logs | metrics | monitors
+wai-cli ping | status | settings | models | devices | jobs | history | schedules | logs | metrics | monitors | loras
+wai-cli import-lora <path> | remove-lora <lora_id>
+wai-cli create-schedule <schedule.json> | update-schedule <schedule.json>
 wai-cli generate "<prompt>" [--negative "..."] [--width N --height N --steps N --cfg F --seed N --quiet --backend auto|cpu|cuda|vulkan]
+           [--model <model_id>] [--lora <lora_id[:weight]> ...] [--fit [--upscale] [--target-width N --target-height N]]
 wai-cli cancel <job_id> | retry <job_id> | remove-job <job_id>
 wai-cli apply <image_path> | restore | pause <true|false>
 wai-cli import-model <path> | probe-model <model_id> | remove-model <model_id>

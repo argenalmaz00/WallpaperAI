@@ -82,6 +82,15 @@ export struct ToggleRow {
     on: bool,
 }
 
+export struct LoraRow {
+    id: string,
+    name: string,
+    weight: string,
+    active: bool,
+    status: string,
+    size: string,
+}
+
 // ---------------------------------------------------------------------------
 // Fluent-ish controls
 // ---------------------------------------------------------------------------
@@ -327,6 +336,11 @@ export component AppWindow inherits Window {
     in-out property <string> backend: "auto";
     in-out property <bool> quiet: false;
     in-out property <bool> adv-open: false;
+    in-out property <bool> fit-desktop: true;
+    in-out property <bool> upscale: false;
+    in-out property <[LoraRow]> gen-loras;
+    in-out property <string> desktop-width-text: "";
+    in-out property <string> desktop-height-text: "";
 
     in-out property <bool> has-active-job: false;
     in-out property <string> active-job-title;
@@ -375,6 +389,15 @@ export component AppWindow inherits Window {
     in-out property <bool> sch-quiet: true;
     in-out property <bool> sch-apply: true;
     in-out property <bool> sch-enabled: true;
+    in-out property <string> sch-backend: "";
+    in-out property <string> sch-model: "";
+    in-out property <bool> sch-lora-default: true;
+    in-out property <[LoraRow]> sch-loras;
+    in-out property <bool> sch-require-idle: false;
+    in-out property <string> sch-min-idle;
+    in-out property <bool> sch-require-locked: false;
+    in-out property <string> sch-max-cpu;
+    in-out property <string> sch-min-ram;
     in-out property <bool> scheduler-paused: false;
 
     // Settings form
@@ -418,6 +441,11 @@ export component AppWindow inherits Window {
     in-out property <bool> set-low-priority: false;
     in-out property <string> set-hemisphere: "north";
     in-out property <string> set-season-override: "auto";
+    in-out property <bool> set-auto-fit: true;
+    in-out property <bool> set-upscale: false;
+    in-out property <bool> set-lock-generation: false;
+    in-out property <[LoraRow]> loras;
+    in-out property <string> loras-dir;
 
     // Status page
     in-out property <string> status-info;
@@ -459,6 +487,16 @@ export component AppWindow inherits Window {
     callback open-models-folder();
     callback quit-app();
     callback close-to-tray();
+    callback match-desktop-size();
+    callback toggle-gen-lora(string);
+    callback set-gen-lora-weight(string, string);
+    callback toggle-sch-lora(string);
+    callback set-sch-lora-weight(string, string);
+    callback toggle-lora(string);
+    callback set-lora-weight(string, string);
+    callback import-lora();
+    callback remove-lora(string);
+    callback open-loras-folder();
 
     // =====================================================================
     HorizontalLayout {
@@ -610,7 +648,7 @@ export component AppWindow inherits Window {
                     // Image preview
                     Rectangle {
                         vertical-stretch: 1;
-                        min-height: 150px;
+                        min-height: 110px;
                         border-radius: 8px;
                         background: AppColors.panel;
                         border-width: 1px;
@@ -714,7 +752,9 @@ export component AppWindow inherits Window {
                         if root.has-preview : PButton { label: "Details"; small: true; subtle: true; clicked => { root.view-details(); } }
                     }
 
-                    // Prompt editor card
+                    // Prompt editor card: positive prompt first, negative prompt
+                    // second; size / sampling / backend / LoRA options live in a
+                    // collapsible panel so the default view stays minimal.
                     Rectangle {
                         border-radius: 8px;
                         background: AppColors.panel;
@@ -722,48 +762,40 @@ export component AppWindow inherits Window {
                         border-color: AppColors.border;
                         VerticalLayout {
                             padding: 12px;
-                            spacing: 8px;
+                            spacing: 6px;
 
+                            FieldLabel { text: "Prompt"; }
                             PTextArea {
-                                height: 58px;
+                                height: 56px;
                                 text <=> root.prompt;
                                 placeholder: "Describe the wallpaper you want…";
                             }
 
-                            HorizontalLayout {
-                                height: 32px;
-                                spacing: 8px;
-                                Text { text: "Negative prompt"; color: AppColors.muted; font-size: 12px; width: 98px; vertical-alignment: center; }
-                                PInput {
-                                    horizontal-stretch: 1;
-                                    text <=> root.negative-prompt;
-                                    placeholder: "blurry, low quality, watermark…";
-                                }
+                            FieldLabel { text: "Negative prompt"; }
+                            PTextArea {
+                                height: 40px;
+                                text <=> root.negative-prompt;
+                                placeholder: "blurry, low quality, watermark…";
                             }
 
-                            // Quick settings directly under the prompt
+                            // Bottom action row: always visible, Generate stays
+                            // reachable whether the options panel is open or not.
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 6px;
-                                Text { text: "Size"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                PInput { width: 52px; text <=> root.width-text; placeholder: "512"; }
-                                Text { text: "×"; color: AppColors.faint; font-size: 12px; vertical-alignment: center; }
-                                PInput { width: 52px; text <=> root.height-text; placeholder: "512"; }
-                                Rectangle { width: 4px; background: transparent; }
-                                Text { text: "Steps"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                PInput { width: 44px; text <=> root.steps-text; placeholder: "20"; }
-                                Rectangle { width: 4px; background: transparent; }
-                                Text { text: "CFG"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                PInput { width: 46px; text <=> root.cfg-text; placeholder: "7.0"; }
-                                Rectangle { width: 4px; background: transparent; }
-                                Text { text: "Seed"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                PInput { width: 62px; text <=> root.seed-text; placeholder: "-1"; }
-                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                Text {
+                                    text: "Model: " + root.default-model-name + (root.fit-desktop ? (root.upscale ? " • fit to desktop + upscale" : " • fit to desktop") : "");
+                                    color: AppColors.muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
                                 PButton {
-                                    label: root.adv-open ? "Advanced ▴" : "Advanced ▾";
+                                    label: root.adv-open ? "Size & settings ▴" : "Size & settings ▾";
                                     subtle: true;
                                     active: root.adv-open;
-                                    min-w: 98px;
+                                    min-w: 152px;
                                     clicked => { root.adv-open = !root.adv-open; }
                                 }
                                 PButton {
@@ -775,25 +807,56 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            // Collapsible advanced options
+                            // ---- Collapsible size / sampling / backend / LoRA panel ----
                             if root.adv-open : Rectangle { height: 1px; background: AppColors.border; }
                             if root.adv-open : HorizontalLayout {
-                                height: 28px;
+                                height: 32px;
                                 spacing: 6px;
-                                Text { text: "Backend"; color: AppColors.muted; font-size: 12px; width: 54px; vertical-alignment: center; }
+                                Text { text: "Size"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 56px; text <=> root.width-text; placeholder: "512"; }
+                                Text { text: "×"; color: AppColors.faint; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 56px; text <=> root.height-text; placeholder: "512"; }
+                                PButton {
+                                    label: "Match desktop";
+                                    small: true;
+                                    is-enabled: root.desktop-width-text != "";
+                                    clicked => { root.match-desktop-size(); }
+                                }
+                                PCheck { label: "Fit to desktop"; checked <=> root.fit-desktop; width: 126px; }
+                                PCheck { label: "Upscale (Lanczos)"; checked <=> root.upscale; width: 150px; }
+                                Text {
+                                    text: root.desktop-width-text == "" ? "desktop size unknown" : "Desktop " + root.desktop-width-text + "×" + root.desktop-height-text;
+                                    color: AppColors.faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                            }
+                            if root.adv-open : HorizontalLayout {
+                                height: 30px;
+                                spacing: 6px;
+                                Text { text: "Steps"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 46px; text <=> root.steps-text; placeholder: "20"; }
+                                Text { text: "CFG"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 48px; text <=> root.cfg-text; placeholder: "7.0"; }
+                                Text { text: "Seed"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                PInput { width: 64px; text <=> root.seed-text; placeholder: "-1"; }
+                                Rectangle { width: 6px; background: transparent; }
+                                Text { text: "Backend"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
                                 for b in [{ k: "auto", l: "Auto" }, { k: "cuda", l: "CUDA" }, { k: "vulkan", l: "Vulkan" }, { k: "cpu", l: "CPU" }] : PButton {
                                     label: b.l;
                                     small: true;
                                     active: root.backend == b.k;
                                     clicked => { root.backend = b.k; }
                                 }
-                                Rectangle { width: 10px; background: transparent; }
-                                PCheck { label: "Quiet mode"; checked <=> root.quiet; width: 112px; }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                PCheck { label: "Quiet mode"; checked <=> root.quiet; width: 108px; }
                             }
                             if root.adv-open : HorizontalLayout {
-                                height: 28px;
+                                height: 30px;
                                 spacing: 6px;
-                                Text { text: "Sampler"; color: AppColors.muted; font-size: 12px; width: 54px; vertical-alignment: center; }
+                                Text { text: "Sampler"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
                                 for sm in [{ k: "auto", l: "Auto" }, { k: "euler", l: "Euler" }, { k: "euler_a", l: "Euler a" }, { k: "dpm++2m", l: "DPM++ 2M" }, { k: "heun", l: "Heun" }, { k: "lcm", l: "LCM" }] : PButton {
                                     label: sm.l;
                                     small: true;
@@ -801,7 +864,47 @@ export component AppWindow inherits Window {
                                     clicked => { root.sampler = sm.k; }
                                 }
                                 Rectangle { horizontal-stretch: 1; background: transparent; }
-                                PButton { label: "Model & device…"; small: true; subtle: true; clicked => { root.current-page = 3; } }
+                                PButton { label: "Models, LoRA & defaults…"; small: true; subtle: true; clicked => { root.current-page = 3; } }
+                            }
+                            if root.adv-open : HorizontalLayout {
+                                height: 30px;
+                                spacing: 6px;
+                                Text { text: "LoRA"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                if root.gen-loras.length == 0 : Text {
+                                    text: "No LoRA adapters imported — add them on the Settings page";
+                                    color: AppColors.faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                for l in root.gen-loras : PButton {
+                                    label: l.name;
+                                    small: true;
+                                    active: l.active;
+                                    clicked => { root.toggle-gen-lora(l.id); }
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
+                                Text {
+                                    text: root.fit-desktop ? (root.upscale ? "Output matches desktop resolution" : "Output aspect matches desktop (no upscaling)") : "Output keeps the selected size";
+                                    color: AppColors.faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.adv-open : HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                Text { text: "Weights"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
+                                if root.gen-loras.length == 0 : Text { text: "Import LoRA adapters in Settings to attach one or more here"; color: AppColors.faint; font-size: 11px; vertical-alignment: center; }
+                                for l in root.gen-loras : HorizontalLayout {
+                                    if l.active : HorizontalLayout {
+                                        spacing: 4px;
+                                        Text { text: l.name; color: AppColors.muted; font-size: 11px; vertical-alignment: center; }
+                                        PInput { width: 64px; text: l.weight; edited(t) => { root.set-gen-lora-weight(l.id, t); } }
+                                    }
+                                }
+                                Rectangle { horizontal-stretch: 1; background: transparent; }
                             }
                         }
                     }
@@ -946,6 +1049,74 @@ export component AppWindow inherits Window {
                                     VerticalLayout { width: 58px; spacing: 3px; FieldLabel { text: "Steps"; } PInput { text <=> root.sch-steps; placeholder: "Default"; } }
                                 }
 
+                                FieldLabel { text: "Generation backend & model for this schedule"; }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    height: 28px;
+                                    Text { text: "Backend"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 58px; }
+                                    for b in [{ k: "", l: "Global" }, { k: "auto", l: "Auto" }, { k: "cpu", l: "CPU" }, { k: "vulkan", l: "Vulkan" }, { k: "cuda", l: "CUDA" }] : PButton {
+                                        label: b.l;
+                                        small: true;
+                                        active: root.sch-backend == b.k;
+                                        clicked => { root.sch-backend = b.k; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    height: 28px;
+                                    Text { text: "Model"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 58px; }
+                                    PButton { label: "Default"; small: true; active: root.sch-model == ""; clicked => { root.sch-model = ""; } }
+                                    for m in root.models : PButton {
+                                        label: m.name;
+                                        small: true;
+                                        active: root.sch-model == m.id;
+                                        clicked => { root.sch-model = m.id; }
+                                    }
+                                }
+
+                                FieldLabel { text: "LoRA adapters"; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 28px;
+                                    PCheck { label: "Use default LoRA selection"; checked <=> root.sch-lora-default; width: 214px; }
+                                    Text { text: "untick to choose adapters just for this schedule"; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                }
+                                if !root.sch-lora-default : VerticalLayout {
+                                    spacing: 4px;
+                                    if root.sch-loras.length == 0 : Text { text: "No LoRA adapters imported yet (add them in Settings)."; color: AppColors.faint; font-size: 11px; }
+                                    for l in root.sch-loras : HorizontalLayout {
+                                        spacing: 6px;
+                                        height: 28px;
+                                        PButton { label: l.name; small: true; active: l.active; clicked => { root.toggle-sch-lora(l.id); } }
+                                        if l.active : PInput { width: 64px; text: l.weight; edited(t) => { root.set-sch-lora-weight(l.id, t); } }
+                                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                                    }
+                                }
+
+                                FieldLabel { text: "Pre-run conditions (checked by the service before EVERY scheduled run)"; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 28px;
+                                    PCheck { label: "Require desktop locked"; checked <=> root.sch-require-locked; width: 190px; }
+                                    PCheck { label: "Require idle"; checked <=> root.sch-require-idle; width: 108px; }
+                                    PInput { width: 78px; text <=> root.sch-min-idle; placeholder: "idle min"; }
+                                    Text { text: "minutes (blank = global idle minutes)"; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 52px;
+                                    VerticalLayout { width: 122px; spacing: 3px; FieldLabel { text: "Max CPU % (0 = off)"; } PInput { text <=> root.sch-max-cpu; placeholder: "0"; } }
+                                    VerticalLayout { width: 142px; spacing: 3px; FieldLabel { text: "Min free RAM MB (0 = off)"; } PInput { text <=> root.sch-min-ram; placeholder: "0"; } }
+                                    Text {
+                                        text: "If a condition is not met the run is deferred and logged; other schedules retry for up to 15 minutes, locked schedules wait for the lock event.";
+                                        color: AppColors.faint;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
                                 HorizontalLayout {
                                     spacing: 18px;
                                     height: 26px;
@@ -1074,19 +1245,20 @@ export component AppWindow inherits Window {
                                 SectionTitle { text: "Models"; }
                                 if root.models.length == 0 : Text { text: "No models imported yet. Import a .gguf model file to start generating."; color: AppColors.faint; font-size: 12px; height: 20px; }
                                 for m in root.models : Rectangle {
-                                    height: 44px;
+                                    height: 48px;
                                     border-radius: 6px;
                                     background: AppColors.panel;
                                     border-width: 1px;
                                     border-color: m.is-default ? AppColors.accent : AppColors.border;
                                     HorizontalLayout {
+                                        alignment: center;
                                         padding-left: 12px;
                                         padding-right: 8px;
                                         spacing: 10px;
-                                        Text { text: m.name; color: AppColors.text; font-size: 13px; width: 220px; vertical-alignment: center; overflow: elide; }
-                                        Text { text: m.size; color: AppColors.muted; font-size: 12px; width: 70px; vertical-alignment: center; }
-                                        Text { text: m.status; color: m.status == "ready" ? AppColors.ok : ((m.status == "unsupported" || m.status == "missing") ? AppColors.danger : AppColors.warn); font-size: 12px; width: 86px; vertical-alignment: center; }
-                                        Text { text: m.message; color: AppColors.muted; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                        Text { text: m.name; color: AppColors.text; font-size: 13px; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: m.size; color: AppColors.muted; font-size: 12px; width: 70px; height: 20px; vertical-alignment: center; }
+                                        Text { text: m.status; color: m.status == "ready" ? AppColors.ok : ((m.status == "unsupported" || m.status == "missing") ? AppColors.danger : AppColors.warn); font-size: 12px; width: 86px; height: 20px; vertical-alignment: center; }
+                                        Text { text: m.message; color: AppColors.muted; font-size: 11px; horizontal-stretch: 1; height: 20px; vertical-alignment: center; overflow: elide; }
                                         PButton { label: m.is-default ? "Default" : "Use"; small: true; active: m.is-default; clicked => { root.set-default-model(m.id); } }
                                         PButton { label: "Validate"; small: true; clicked => { root.probe-model(m.id); } }
                                         PButton { label: "Remove"; small: true; clicked => { root.remove-model(m.id); } }
@@ -1100,6 +1272,44 @@ export component AppWindow inherits Window {
                                     Text { text: root.models-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                 }
                                 Text { text: "Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."; color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                            }
+
+                            Rectangle { height: 1px; background: AppColors.border; }
+
+                            // ---- LoRA adapters ----
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: "LoRA adapters"; }
+                                if root.loras.length == 0 : Text { text: "No LoRA adapters yet. Import a .safetensors / .ckpt / .pt / .pth / .gguf LoRA file, then Attach it to apply it to generations and schedules."; color: AppColors.faint; font-size: 12px; wrap: word-wrap; }
+                                for l in root.loras : Rectangle {
+                                    height: 48px;
+                                    border-radius: 6px;
+                                    background: AppColors.panel;
+                                    border-width: 1px;
+                                    border-color: l.active ? AppColors.accent : AppColors.border;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        Text { text: l.name; color: AppColors.text; font-size: 13px; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: l.size; color: AppColors.muted; font-size: 12px; width: 70px; height: 20px; vertical-alignment: center; }
+                                        Text { text: l.status; color: l.status == "ready" ? AppColors.ok : AppColors.warn; font-size: 12px; width: 86px; height: 20px; vertical-alignment: center; }
+                                        Text { text: "Weight"; color: AppColors.muted; font-size: 12px; height: 20px; vertical-alignment: center; }
+                                        PInput { width: 64px; is-enabled: l.active; text: l.weight; edited(t) => { root.set-lora-weight(l.id, t); } }
+                                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                                        PButton { label: l.active ? "Attached" : "Attach"; small: true; active: l.active; clicked => { root.toggle-lora(l.id); } }
+                                        PButton { label: "Remove"; small: true; clicked => { root.remove-lora(l.id); } }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 34px;
+                                    PButton { label: "Import LoRA…"; min-w: 112px; primary: true; clicked => { root.import-lora(); } }
+                                    PButton { label: "Open LoRA folder"; clicked => { root.open-loras-folder(); } }
+                                    Text { text: root.loras-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                }
+                                Text { text: "Attached LoRAs are applied (in list order, with their weights) to manual, scheduled, idle and lock-triggered generations, unless a schedule overrides the selection. Several adapters can be combined; weight 0 skips an adapter, range -4.0 … 4.0. The engine validates each adapter the first time it is used."; color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
                             }
 
                             Rectangle { height: 1px; background: AppColors.border; }
@@ -1153,6 +1363,13 @@ export component AppWindow inherits Window {
                                     PCheck { label: "Apply after manual generation"; checked <=> root.set-apply-manual; width: 208px; }
                                     PCheck { label: "Apply after scheduled generation"; checked <=> root.set-apply-scheduled; width: 218px; }
                                 }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    height: 26px;
+                                    PCheck { label: "Fit generated images exactly to the desktop (crop + resize, no stretching)"; checked <=> root.set-auto-fit; width: 470px; }
+                                    PCheck { label: "Allow Lanczos upscaling to the desktop resolution"; checked <=> root.set-upscale; width: 330px; }
+                                }
+                                Text { text: "Desktop fit targets the primary monitor resolution reported by the desktop agent. Without upscaling a smaller generated image is centre-cropped to the desktop aspect ratio at native resolution and Windows scales it to the screen without distortion; larger images are downscaled to the exact desktop size. With upscaling the saved PNG is resized (Lanczos3) to exactly the desktop width × height."; color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
                             }
 
                             Rectangle { height: 1px; background: AppColors.border; }
@@ -1216,6 +1433,12 @@ export component AppWindow inherits Window {
                                     VerticalLayout { width: 100px; spacing: 3px; FieldLabel { text: "Idle minutes"; } PInput { text <=> root.set-idle-minutes; } }
                                     VerticalLayout { width: 100px; spacing: 3px; FieldLabel { text: "CPU below %"; } PInput { text <=> root.set-idle-cpu; } }
                                     VerticalLayout { width: 120px; spacing: 3px; FieldLabel { text: "Free RAM min (MB)"; } PInput { text <=> root.set-idle-ram; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    height: 28px;
+                                    PCheck { label: "Generate when the desktop gets locked"; checked <=> root.set-lock-generation; width: 270px; }
+                                    Text { text: "Fires once per lock event after pre-checks (user, scheduler active, worker idle, battery, CPU and free RAM limits above) and a 5-minute cooldown."; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 }
                             }
 

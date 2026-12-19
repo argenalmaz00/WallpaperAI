@@ -1,5 +1,5 @@
 use crate::paths;
-use crate::types::{PromptPreset, RandomPrompt};
+use crate::types::{LoraRef, PromptPreset, RandomPrompt};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -49,6 +49,14 @@ pub struct Settings {
     pub negative_prompt: String,
     pub apply_after_manual: bool,
     pub apply_after_scheduled: bool,
+    /// Fit generated images exactly to the desktop resolution (centre
+    /// cover-crop + resize, no stretching).
+    pub auto_fit_desktop: bool,
+    /// Allow Lanczos3 upscaling to the desktop target when the generated
+    /// image is smaller.
+    pub upscale_to_desktop: bool,
+    /// LoRA adapters attached by default to generation and schedules.
+    pub default_loras: Vec<LoraRef>,
 
     // ---- Quiet generation ----
     pub quiet_mode: bool,
@@ -69,6 +77,9 @@ pub struct Settings {
     pub idle_cpu_below: f32,
     pub idle_minutes: u32,
     pub idle_min_free_ram_mb: u64,
+    /// Generate a wallpaper when the desktop gets locked (pre-checks: user
+    /// present, scheduler active, system load/RAM/battery conditions).
+    pub lock_generation_enabled: bool,
 
     // ---- Wallpaper ----
     /// `fill`, `fit`, `stretch`, `center`, `tile`, `span`
@@ -118,6 +129,9 @@ impl Default for Settings {
             negative_prompt: "blurry, distorted, low quality, watermark, text".into(),
             apply_after_manual: false,
             apply_after_scheduled: true,
+            auto_fit_desktop: true,
+            upscale_to_desktop: false,
+            default_loras: Vec::new(),
             quiet_mode: false,
             quiet_threads: 1,
             quiet_low_priority: true,
@@ -129,6 +143,7 @@ impl Default for Settings {
             idle_cpu_below: 20.0,
             idle_minutes: 10,
             idle_min_free_ram_mb: 1024,
+            lock_generation_enabled: false,
             wallpaper_fit: "fill".into(),
             wallpaper_monitor: String::new(),
             rotation_enabled: false,
@@ -180,6 +195,14 @@ impl Settings {
         self.idle_cpu_below = self.idle_cpu_below.clamp(0.0, 100.0);
         self.idle_minutes = self.idle_minutes.clamp(1, 240);
         self.idle_min_free_ram_mb = self.idle_min_free_ram_mb.clamp(0, 1_000_000);
+        self.default_loras.truncate(16);
+        self.default_loras.retain(|l| !l.lora_id.trim().is_empty() || !l.path.trim().is_empty());
+        for l in &mut self.default_loras {
+            if !l.weight.is_finite() {
+                l.weight = 1.0;
+            }
+            l.weight = l.weight.clamp(-4.0, 4.0);
+        }
         if !matches!(self.hemisphere.as_str(), "north" | "south") {
             self.hemisphere = "north".into();
         }
@@ -398,6 +421,26 @@ mod tests {
         assert_eq!(s.cpu_cores, "");
         assert_eq!(s.away_minutes, Settings::default().away_minutes);
         assert_eq!(s.quiet_gpu_limit_mb, Settings::default().quiet_gpu_limit_mb);
+        assert!(s.auto_fit_desktop);
+        assert!(!s.upscale_to_desktop);
+        assert!(!s.lock_generation_enabled);
+        assert!(s.default_loras.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_normalizes_default_loras() {
+        let mut s = Settings::default();
+        s.default_loras = vec![
+            LoraRef { lora_id: "a".into(), path: String::new(), weight: 9.0 },
+            LoraRef { lora_id: "".into(), path: "".into(), weight: 1.0 },
+            LoraRef { lora_id: "b".into(), path: String::new(), weight: f32::NAN },
+            LoraRef { lora_id: "c".into(), path: String::new(), weight: -2.5 },
+        ];
+        s.sanitize();
+        assert_eq!(s.default_loras.len(), 3);
+        assert_eq!(s.default_loras[0].weight, 4.0);
+        assert_eq!(s.default_loras[1].weight, 1.0);
+        assert_eq!(s.default_loras[2].weight, -2.5);
     }
 }

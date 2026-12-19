@@ -229,6 +229,11 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         auto_apply: settings.apply_after_manual,
         source: "tray".into(),
         schedule_id: None,
+        loras: settings.default_loras.clone(),
+        fit_to_desktop: settings.auto_fit_desktop,
+        allow_upscale: settings.upscale_to_desktop,
+        target_width: 0,
+        target_height: 0,
     };
     if let Err(e) = params.validate() {
         shell.notify("Wallpaper AI", &format!("Cannot start generation: {e}"));

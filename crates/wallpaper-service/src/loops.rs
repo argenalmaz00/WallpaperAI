@@ -1,20 +1,39 @@
-//! Periodic background work: schedule firing, wallpaper rotation and idle
-//! (smart resource) generation.
+//! Periodic background work: schedule firing, wallpaper rotation and idle /
+//! lock-triggered (background) generation.
+//!
+//! Every background job is gated by explicit pre-run conditions evaluated
+//! before anything is enqueued: an interactive user must be signed in, the
+//! scheduler must not be paused, the worker must be free, the battery policy
+//! must allow it and any per-schedule / per-trigger CPU, RAM, idle or lock
+//! checks must pass.
 
-use crate::state::{new_id, AppState};
+use crate::state::{new_id, AppState, Presence};
 use chrono::{DateTime, Local};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wallpaper_core::*;
 use wallpaper_scheduler as sched;
 
+/// How long a due schedule may be deferred while its pre-run conditions fail
+/// before the occurrence is skipped (and logged) instead of retried forever.
+/// Schedules with `require_locked` wait for the lock event instead.
+const SCHEDULE_LATE_GRACE_SECS: i64 = 15 * 60;
+/// Re-check interval for a deferred schedule.
+const SCHEDULE_RETRY_SECS: u64 = 30;
+/// Cooldown between lock-triggered generations.
+const LOCK_COOLDOWN_SECS: u64 = 5 * 60;
+
 pub async fn run_background_loops(state: Arc<AppState>) {
     let mut last_sched_tick = Instant::now() - Duration::from_secs(60);
-    let mut last_metrics = Instant::now() - Duration::from_secs(60);
     let mut rotation_anchor = Instant::now();
     let mut idle_since: Option<Instant> = None;
     let mut idle_next_allowed = Instant::now();
+    let mut lock_next_allowed = Instant::now();
+    let mut lock_pending = false;
+    let mut was_locked = false;
+    let mut sched_retry: HashMap<String, Instant> = HashMap::new();
 
     let _ = state.sync_owner();
     loop {
@@ -27,6 +46,7 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         let _ = state.sync_owner();
         let settings = state.settings_snapshot();
         let presence = state.presence();
+        let metrics = state.sys.lock().unwrap().sample();
         let (paused, busy) = {
             let inner = state.inner.lock().unwrap();
             (inner.scheduler_paused, inner.active.is_some() || !inner.queue.is_empty())
@@ -38,7 +58,14 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         // the scheduler serves only the current user.
         if last_sched_tick.elapsed() >= Duration::from_secs(10) {
             last_sched_tick = Instant::now();
-            tick_schedules(&state, &settings, paused, presence.has_user);
+            tick_schedules(
+                &state,
+                &settings,
+                paused,
+                &presence,
+                &metrics,
+                &mut sched_retry,
+            );
         }
 
         // ---- rotation ----
@@ -52,11 +79,46 @@ pub async fn run_background_loops(state: Arc<AppState>) {
             rotation_anchor = Instant::now();
         }
 
+        // ---- lock event trigger (checked every loop) ----
+        let locked_now = presence.has_user && presence.locked;
+        if !locked_now {
+            lock_pending = false;
+        }
+        if locked_now && !was_locked && settings.lock_generation_enabled {
+            if Instant::now() >= lock_next_allowed {
+                lock_pending = true;
+                tracing::info!(
+                    "Desktop locked: evaluating lock-triggered background generation (pre-checks: paused={paused}, busy={busy}, cpu={:.1}%, free RAM={} MB)",
+                    metrics.cpu_percent,
+                    metrics.avail_ram_mb
+                );
+            } else {
+                tracing::debug!("Lock-triggered generation skipped: cooldown active");
+            }
+        }
+        was_locked = locked_now;
+        if lock_pending && locked_now {
+            let req = sched::RunConditions {
+                max_cpu_percent: settings.idle_cpu_below,
+                min_free_ram_mb: settings.idle_min_free_ram_mb,
+                ..Default::default()
+            };
+            let input = condition_input(&presence, paused, busy, &metrics, &settings);
+            match sched::evaluate_conditions(&req, &input) {
+                Ok(()) => {
+                    lock_pending = false;
+                    lock_next_allowed = Instant::now() + Duration::from_secs(LOCK_COOLDOWN_SECS);
+                    fire_trigger_job(&state, &settings, "lock");
+                }
+                Err(reason) => {
+                    tracing::debug!("Lock-triggered generation deferred: {reason}");
+                }
+            }
+        }
+
         // ---- idle / smart resource generation ----
-        if last_metrics.elapsed() >= Duration::from_secs(5) {
-            last_metrics = Instant::now();
-            let m = state.sys.lock().unwrap().sample();
-            let battery_ok = !(settings.pause_on_battery && m.on_battery);
+        {
+            let battery_ok = !(settings.pause_on_battery && metrics.on_battery);
             // In a service (session 0) the local idle timer is meaningless, so
             // the idle time reported by the interactive desktop agent is used.
             let idle_secs = if presence.has_user { presence.idle_secs } else { 0 };
@@ -67,14 +129,14 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                 && battery_ok
                 && Instant::now() >= idle_next_allowed
                 && idle_secs >= settings.idle_minutes as u64 * 60
-                && m.cpu_percent <= settings.idle_cpu_below
-                && m.avail_ram_mb >= settings.idle_min_free_ram_mb;
+                && metrics.cpu_percent <= settings.idle_cpu_below
+                && metrics.avail_ram_mb >= settings.idle_min_free_ram_mb;
             if conditions {
                 let since = *idle_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= Duration::from_secs(30) {
                     idle_since = None;
                     idle_next_allowed = Instant::now() + Duration::from_secs(30 * 60);
-                    fire_idle_job(&state, &settings);
+                    fire_trigger_job(&state, &settings, "idle");
                 }
             } else {
                 idle_since = None;
@@ -83,21 +145,50 @@ pub async fn run_background_loops(state: Arc<AppState>) {
     }
 }
 
-fn tick_schedules(state: &Arc<AppState>, settings: &Settings, paused: bool, has_user: bool) {
+fn condition_input(
+    presence: &Presence,
+    paused: bool,
+    busy: bool,
+    metrics: &SystemMetrics,
+    settings: &Settings,
+) -> sched::ConditionInput {
+    sched::ConditionInput {
+        has_user: presence.has_user,
+        scheduler_paused: paused,
+        busy,
+        locked: presence.locked,
+        idle_secs: presence.idle_secs,
+        on_battery: metrics.on_battery,
+        pause_on_battery: settings.pause_on_battery,
+        cpu_percent: metrics.cpu_percent,
+        avail_ram_mb: metrics.avail_ram_mb,
+    }
+}
+
+fn tick_schedules(
+    state: &Arc<AppState>,
+    settings: &Settings,
+    paused: bool,
+    presence: &Presence,
+    metrics: &SystemMetrics,
+    retry: &mut HashMap<String, Instant>,
+) {
     let now_local = Local::now();
     let now_naive = now_local.naive_local();
     let schedules = state.db.list_schedules();
     if schedules.is_empty() {
         return;
     }
-    if !has_user {
+    if !presence.has_user {
         // Nobody is signed in to the interactive desktop: the scheduler must
         // not generate wallpapers for a user who is not there.
+        retry.clear();
         return;
     }
     let mut rng = rand::thread_rng();
     for mut s in schedules {
         if !s.enabled {
+            retry.remove(&s.id);
             continue;
         }
         if s.next_run_at.is_none() && s.mode != "once" {
@@ -105,13 +196,21 @@ fn tick_schedules(state: &Arc<AppState>, settings: &Settings, paused: bool, has_
             let _ = state.db.upsert_schedule(&s);
             continue;
         }
-        let due = s
+        let due_at = s
             .next_run_at
             .as_deref()
             .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|d| d.with_timezone(&Local) <= now_local)
-            .unwrap_or(false);
+            .map(|d| d.with_timezone(&Local));
+        let due = due_at.map(|d| d <= now_local).unwrap_or(false);
         if !due {
+            retry.remove(&s.id);
+            continue;
+        }
+        if paused {
+            continue;
+        }
+        let now = Instant::now();
+        if retry.get(&s.id).map(|t| now < *t).unwrap_or(false) {
             continue;
         }
         if settings.pause_on_battery && sysinfo::is_on_battery() {
@@ -119,12 +218,59 @@ fn tick_schedules(state: &Arc<AppState>, settings: &Settings, paused: bool, has_
             let mut later = s.clone();
             later.next_run_at = Some((now_local + chrono::Duration::minutes(10)).to_rfc3339());
             let _ = state.db.upsert_schedule(&later);
+            retry.insert(s.id.clone(), now + Duration::from_secs(60));
             tracing::info!("Schedule '{}' postponed: running on battery", s.name);
             continue;
         }
-        if paused {
+        // ---- Pre-run condition checks (mandatory, before enqueueing) ----
+        let p = &s.params;
+        let busy = {
+            let inner = state.inner.lock().unwrap();
+            inner.active.is_some() || !inner.queue.is_empty()
+        };
+        let req = sched::RunConditions {
+            require_idle: p.require_idle,
+            min_idle_secs: p.min_idle_minutes.unwrap_or(settings.idle_minutes).max(1) as u64 * 60,
+            require_locked: p.require_locked,
+            max_cpu_percent: p.max_cpu_percent,
+            min_free_ram_mb: p.min_free_ram_mb,
+        };
+        let input = condition_input(presence, paused, busy, metrics, settings);
+        if let Err(reason) = sched::evaluate_conditions(&req, &input) {
+            let late = due_at
+                .map(|d| (now_local - d).num_seconds().max(0))
+                .unwrap_or(0);
+            // A locked-trigger schedule waits for the lock; other schedules
+            // retry for a grace window and then skip this occurrence.
+            if p.require_locked || late <= SCHEDULE_LATE_GRACE_SECS {
+                retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
+                tracing::info!(
+                    "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
+                    s.name,
+                    late
+                );
+            } else {
+                retry.remove(&s.id);
+                s.last_run_at = Some(now_local.to_rfc3339());
+                if s.mode == "once" {
+                    s.enabled = false;
+                    s.next_run_at = None;
+                } else {
+                    sched::refresh_next_run(&mut s, now_naive);
+                }
+                if let Err(e) = state.db.upsert_schedule(&s) {
+                    tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
+                }
+                tracing::warn!(
+                    "Schedule '{}' skipped: pre-run condition not met after {}s grace: {reason}",
+                    s.name,
+                    late
+                );
+            }
             continue;
         }
+        retry.remove(&s.id);
+        let _ = state.sync_owner();
         s.last_run_at = Some(now_local.to_rfc3339());
         if s.mode == "once" {
             s.enabled = false;
@@ -166,7 +312,9 @@ fn rotate_wallpaper(state: &Arc<AppState>, settings: &Settings) {
     });
 }
 
-fn fire_idle_job(state: &Arc<AppState>, settings: &Settings) {
+/// Background job triggered by the idle timer (`source = "idle"`) or the
+/// desktop lock event (`source = "lock"`).
+fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
     let mut rng = rand::thread_rng();
     let prompt = sched::random_prompt(
         &settings.random_categories,
@@ -188,12 +336,21 @@ fn fire_idle_job(state: &Arc<AppState>, settings: &Settings) {
         device: None,
         quiet: true,
         auto_apply: settings.apply_after_scheduled,
-        source: "idle".into(),
+        source: source.to_string(),
         schedule_id: None,
+        loras: settings.default_loras.clone(),
+        fit_to_desktop: settings.auto_fit_desktop,
+        allow_upscale: settings.upscale_to_desktop,
+        target_width: 0,
+        target_height: 0,
     };
     match state.enqueue_job(params, -1) {
-        Ok(job) => tracing::info!("Idle generation started: job {} ({})", job.id, job.params.prompt),
-        Err(e) => tracing::debug!("Idle generation skipped: {e}"),
+        Ok(job) => tracing::info!(
+            "Background generation ({source}) started: job {} ({})",
+            job.id,
+            job.params.prompt
+        ),
+        Err(e) => tracing::debug!("Background generation ({source}) skipped: {e}"),
     }
 }
 
