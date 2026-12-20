@@ -69,7 +69,9 @@ Name: "{localappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
 Name: "{localappdata}\WallpaperAI\tmp"; Flags: uninsneveruninstall
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+; The Start Menu shortcut carries System.AppUserModel.ID; Windows requires
+; such a shortcut for native toast notifications from an unpackaged desktop app.
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "WallpaperAI.Desktop"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
@@ -84,8 +86,20 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Services\EventLog\Application\{#My
 ; accounts created after installation): the tray agent and the hidden GUI.
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WallpaperAIUserAgent"; ValueData: """{app}\WallpaperAIUserAgent.exe"""; Flags: uninsdeletevalue
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WallpaperAI"; ValueData: """{app}\WallpaperAI.exe"" --autostart"; Flags: uninsdeletevalue
+; Native Windows toast notifications: application identity and the protocol
+; activation handler used by the toast body and its Cancel action. The agent
+; also self-registers per-user copies in HKCU at startup / --register-toast.
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\WallpaperAI.Desktop"; ValueType: string; ValueName: "DisplayName"; ValueData: "Wallpaper AI"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\WallpaperAI.Desktop"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\WallpaperAI.exe"
+Root: HKLM; Subkey: "Software\Classes\AppUserModelId\WallpaperAI.Desktop"; ValueType: dword; ValueName: "ShowInSettings"; ValueData: "1"
+Root: HKLM; Subkey: "Software\Classes\wallpaperai"; ValueType: string; ValueName: ""; ValueData: "URL:Wallpaper AI"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\wallpaperai"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM; Subkey: "Software\Classes\wallpaperai\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WallpaperAIUserAgent.exe"" --toast-action ""%1"""
 
 [Run]
+; Create/stamp the per-user notification identity for the installing user and
+; make sure the Start Menu shortcut carries the AppUserModelID.
+Filename: "{app}\WallpaperAIUserAgent.exe"; Parameters: "--register-toast ""{group}\{#MyAppName}.lnk"""; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Wallpaper AI"; Flags: nowait postinstall skipifsilent
 
 [Code]

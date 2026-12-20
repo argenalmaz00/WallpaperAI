@@ -11,7 +11,10 @@
       1. copies the four executables, engines\ (CPU/CUDA/Vulkan that are present),
          tools\wai-cli.exe and README/LICENSE to -InstallDir;
       2. never copies model files (models are imported by the user in the app);
-      3. creates Start Menu (and optional Desktop) shortcuts unless -NoShortcuts;
+      3. creates Start Menu (and optional Desktop) shortcuts unless -NoShortcuts,
+         stamps the Start Menu shortcut with the AppUserModelID used by native
+         Windows toast notifications and registers the current user's toast
+         identity (the agent repeats this per user at startup);
       4. calls scripts\create-backend-service.ps1, which registers the
          WallpaperAIService Windows service, the Application Event Log source,
          the machine-wide auto-start entries for every user and the data folders,
@@ -129,11 +132,21 @@ if (-not $NoShortcuts) {
     $shell = New-Object -ComObject WScript.Shell
     $startDir = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Wallpaper AI'
     New-Item -ItemType Directory -Force -Path $startDir | Out-Null
-    $lnk = $shell.CreateShortcut((Join-Path $startDir 'Wallpaper AI.lnk'))
+    $startLnk = Join-Path $startDir 'Wallpaper AI.lnk'
+    $lnk = $shell.CreateShortcut($startLnk)
     $lnk.TargetPath = Join-Path $dstFull 'WallpaperAI.exe'
     $lnk.WorkingDirectory = $dstFull
     $lnk.IconLocation = (Join-Path $dstFull 'WallpaperAI.exe') + ',0'
     $lnk.Save()
+    # WScript.Shell cannot set System.AppUserModel.ID, so let the installed agent
+    # stamp the Start Menu shortcut and register the per-user toast identity.
+    $agent = Join-Path $dstFull 'WallpaperAIUserAgent.exe'
+    if (Test-Path $agent) {
+        $regProc = Start-Process -FilePath $agent -ArgumentList ('--register-toast "' + $startLnk + '"') -Wait -PassThru -WindowStyle Hidden
+        if ($regProc.ExitCode -ne 0) {
+            Write-Host "Warning: toast registration helper exited with code $($regProc.ExitCode)."
+        }
+    }
     if (Test-Path (Join-Path $env:USERPROFILE 'Desktop')) {
         $desk = $shell.CreateShortcut((Join-Path (Join-Path $env:USERPROFILE 'Desktop') 'Wallpaper AI.lnk'))
         $desk.TargetPath = Join-Path $dstFull 'WallpaperAI.exe'

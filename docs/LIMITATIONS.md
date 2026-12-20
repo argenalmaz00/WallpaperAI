@@ -375,26 +375,43 @@ claims of failure or success.
 
 - **Weather page** is a placeholder. Wallpaper AI 1.0 does not fetch or display
   weather data and does not select wallpapers by weather condition.
-- Desktop notifications from the agent are a custom agent-owned Win32 popup
-  window (topmost, non-activating, bottom-right of the work area) for quiet and
-  background generation (quiet flag, schedules, idle, lock and tray sources)
-  when `notifications_enabled` is true. It shows title, prompt, live
-  stage/step/elapsed status, a GDI progress bar and a real `Cancel` button
-  (which sends `CancelGeneration`). Ordinary manual foreground generation in
-  the open GUI window intentionally shows no popup. Completion notifications
-  for background/quiet jobs still use tray balloons, while tray `Generate`
-  actions no longer show an immediate "started" balloon. The custom popup is
-  not routed through Windows Action Center, so Focus Assist/Do Not Disturb and
-  notification-area settings do not hide it; its layout is a fixed
-  420×160 DIPs scaled by the primary display DPI. If popup creation fails, the
-  agent logs a warning and generation continues (completion balloon still
-  applies). The automated UI test suite never starts generation, so it did not
-  exercise the popup during a real quiet/background job or cancellation of a
-  real job; those paths are covered by unit tests (job selection, completion
-  gating, status formatting) and a synthetic-job window probe
-  (`build\notify_verify.py`) that clicked the real Cancel button and verified
-  the agent's cancel request, but end-to-end popup behavior during real
-  generation was not executed in this test session.
+- Desktop notifications from the agent are **native Windows 11 system toasts**
+  (`Windows.UI.Notifications`, ToastGeneric XML hosted by Windows Shell) for
+  quiet and background generation (quiet flag, schedules, idle, lock and tray
+  sources) when `notifications_enabled` is true. They show title, prompt, live
+  stage/step/elapsed status, a native progress bar (determinate while sampling
+  steps are reported, indeterminate for queued/loading/starting/cancelling), a
+  bound status line and a native `Cancel` action. Cancel activates the
+  registered `wallpaperai:cancel/<job_id>` protocol URI, which launches
+  `WallpaperAIUserAgent.exe --toast-action <uri>` to send `CancelGeneration`;
+  clicking the toast body activates `wallpaperai:open` to show the GUI. Ordinary
+  manual foreground generation in the open GUI window intentionally shows no
+  toast. Completion notifications for background/quiet jobs still use tray
+  balloons, while tray `Generate` actions no longer show an immediate "started"
+  balloon. Unpackaged toasts depend on the `WallpaperAI.Desktop` AUMID
+  registration, a Start Menu shortcut carrying `System.AppUserModel.ID`, and the
+  per-user `wallpaperai` protocol registration (installed by Inno Setup /
+  `scripts\install-app.ps1`, written by `WallpaperAIUserAgent.exe
+  --register-toast`, and self-healed by the agent at startup with a per-user
+  shortcut fallback if the common shortcut lacks the AUMID). Because delivery
+  goes through the Windows Shell, Do Not Disturb / notification settings apply:
+  when `ToastNotifier::Setting()` is not `Enabled` the agent skips the toast,
+  and a toast dismissed by the user or by an action click
+  (`NotificationNotFound`) is not re-shown for the same job. If registration or
+  toast creation fails, the agent logs a warning and generation continues
+  (completion balloon still applies). The automated UI test suite never starts
+  generation, so it did not exercise a toast automatically triggered by a real
+  quiet/background service job or a real Cancel click cancelling an actual
+  active job; those end-to-end paths are **NOT TESTED** automatically and are
+  covered only by unit tests (job selection, completion gating, status/XML/data
+  binding, URI validation), production parse-rejection checks for
+  `--toast-action`, and a synthetic-job native-toast probe
+  (`build\notify_verify.py`) that verified real Windows Shell toast rendering,
+  live `UpdateWithTagAndGroup` progress updates, a real `mouse_event` click on
+  the native Cancel button activating the probe protocol handler, and removal.
+  The production `--toast-action` cancel request path against the real service
+  was deliberately not invoked in tests (it would send `CancelGeneration`). See
+  `docs\TESTING.md` §9b for the manual test steps.
 - The scheduler runs while the service is running; scheduled jobs missed while
   the machine was off are not back-filled. On a running machine the scheduler
   ticks every 10 s, so a due job can start up to 10 s after its scheduled time

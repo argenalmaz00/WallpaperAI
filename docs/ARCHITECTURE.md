@@ -125,10 +125,22 @@ inference, or cloud API is part of the product.
   the first queued background job (`is_background()`: quiet / schedule / idle /
   lock / tray), never a manual foreground GUI job. Completion notifications in
   `runner::complete_job` are gated by the same background predicate, while the
-  agent's popup (`popup.rs`, `NotificationPopup`) shows live stage, step
-  progress, a GDI progress bar and a real Cancel button driven by that job; it
-  stays on the agent's UI thread, is topmost with `WS_EX_NOACTIVATE` and
-  `WS_EX_TOOLWINDOW`, and sends `CancelGeneration { job_id }` when clicked.
+  agent's native toast module (`toast.rs`, `NativeToasts`) mirrors that job
+  into a real Windows 11 Shell notification (`ToastNotificationManager`,
+  ToastGeneric XML with title/prompt and a `<progress>` bar plus status bound to
+  `NotificationData`): it is updated with `UpdateWithTagAndGroup`, removed via
+  `History().RemoveGroupedTagWithId` when the job stops or notifications are
+  off, honours `ToastNotifier::Setting()`, and stops updating after
+  `NotificationNotFound` (user dismissed or clicked an action). Cancel/body
+  activations are protocol URIs (`wallpaperai:cancel/<job_id>`,
+  `wallpaperai:open`) registered under HKCU/HKLM Classes; the Shell launches
+  `WallpaperAIUserAgent.exe --toast-action <uri>` which sends
+  `CancelGeneration { job_id }` or opens the GUI. Unpackaged toast delivery
+  requires the `WallpaperAI.Desktop` AUMID registration and a Start Menu
+  shortcut carrying `System.AppUserModel.ID`; the installer/`install-app.ps1`
+  stamp the shortcut, `--register-toast` writes the keys, and the agent
+  self-heals both at startup (per-user fallback shortcut only if the common
+  shortcut is missing or lacks the AUMID).
 
 ### Data directory resolution
 
@@ -234,19 +246,38 @@ inference, or cloud API is part of the product.
   `source = "tray"` job (quiet forced for `Generate quiet`), `Exit` signals
   `Local\WallpaperAI.GuiQuit` and stops the agent loop, removing the tray icon.
   Only one GUI instance exists per session (`Local\WallpaperAI.Gui` mutex).
-- **Quiet/background generation popup** (`popup.rs`): while a quiet or
+- **Quiet/background generation toast** (`toast.rs`): while a quiet or
   background job is active or queued (and `notifications_enabled` is true), the
-  agent shows its own topmost, non-activating card in the bottom-right corner
-  of the work area: title (Quiet/Background generation), prompt, live
-  stage/step/elapsed status, a GDI progress bar (determinate while sampling
-  steps are reported, indeterminate for queued/loading/starting/cancelling) and
-  a real `Cancel` button. Clicking Cancel sends `CancelGeneration { job_id }`
-  to the service and disables the button with `Cancelling...`; the popup hides
+  agent synchronises a real Windows 11 system toast hosted by Windows Shell:
+  title (`Quiet generation`/`Background generation`), prompt, live
+  stage/step/elapsed status and a native `<progress>` bar (determinate while
+  sampling steps are reported, indeterminate for queued/loading/starting/
+  cancelling) plus a native `Cancel` action. The toast XML is posted through
+  `ToastNotificationManager::CreateToastNotifierWithId` under AUMID
+  `WallpaperAI.Desktop` and data-bound values are refreshed with
+  `ToastNotifier::UpdateWithTagAndGroup` (tag `wai-progress`, group
+  `wallpaperai`, throttled, monotonic sequence numbers). Clicking Cancel
+  activates `wallpaperai:cancel/<job_id>`; clicking the toast body activates
+  `wallpaperai:open`; the registered protocol command runs
+  `WallpaperAIUserAgent.exe --toast-action <uri>`, which validates the URI and
+  sends `CancelGeneration { job_id }` or opens the GUI. The toast is removed
   when the job finishes, fails, is cancelled, notifications are turned off, the
-  service is lost or the agent exits. Manual foreground generation in the open
-  GUI window does not show a popup. The tray's Generate actions do not show an
-  immediate "started" balloon any more; completion notifications for
-  background/quiet jobs remain ordinary tray balloons from the service.
+  system toast setting is not `Enabled`, the service is lost or the agent
+  exits. Manual foreground generation in the open GUI window does not show a
+  toast. The tray's Generate actions do not show an immediate "started" balloon
+  any more; completion notifications for background/quiet jobs remain ordinary
+  tray balloons from the service.
+- **Toast identity registration** (`--register-toast [<shortcut.lnk>]` and
+  agent startup): writes `HKCU\Software\Classes\AppUserModelId\WallpaperAI.Desktop`
+  (`DisplayName`, `IconUri`, `ShowInSettings`) and
+  `HKCU\Software\Classes\wallpaperai` (`URL Protocol`, default description,
+  `shell\open\command` = `"<agent>" --toast-action "%1"`), then ensures a Start
+  Menu shortcut has `System.AppUserModel.ID` via `IShellLinkW` +
+  `IPropertyStore` + `IPersistFile`. It reuses the common shortcut stamped by
+  the installer / `scripts\install-app.ps1` if it already carries the AUMID,
+  otherwise creates a per-user fallback shortcut. The Inno Setup script also
+  registers the AUMID/protocol under HKLM and adds `AppUserModelID` to the
+  Start Menu shortcut.
 - Agent heartbeat expires after a few seconds so Status can report `online=false`
   if the agent is not running.
 

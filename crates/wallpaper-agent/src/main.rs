@@ -11,12 +11,14 @@
 //! a left click opens the app window; the right-click menu offers
 //! Generate, Generate quiet and Exit, and reports user presence (idle time and
 //! desktop lock state) to the service. Quiet/background generation is shown
-//! in an agent-owned non-activating popup with live progress and a Cancel
-//! button; ordinary foreground generation in the open GUI stays silent.
+//! as a real Windows 11 system toast (`Windows.UI.Notifications`) with live
+//! progress and a Cancel button; ordinary foreground generation in the open
+//! GUI stays silent. Toast actions are delivered back to this executable
+//! through `--toast-action <uri>`.
 
 mod icon;
-mod popup;
 mod shell;
+mod toast;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -40,13 +42,51 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
 
+    // A clicked toast body/action starts this executable through the
+    // registered `wallpaperai:` protocol. Handle it before the single-instance
+    // mutex: the short-lived handler process talks to the service directly and
+    // exits, while the resident agent keeps owning the tray/toasts.
+    if let Some(uri) = arg_after(&args, "--toast-action") {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("runtime error: {e}");
+                std::process::exit(1);
+            }
+        };
+        let code = runtime.block_on(handle_toast_action(&uri));
+        std::process::exit(code);
+    }
+
+    // Installer helper: `--register-toast [<shortcut.lnk>]` registers the
+    // per-user AUMID/protocol keys and writes (or stamps) the Start Menu
+    // shortcut. It never contacts the service or starts generation.
+    if let Some(i) = args.iter().position(|a| a == "--register-toast") {
+        let shortcut = args
+            .get(i + 1)
+            .filter(|value| !value.starts_with("--"))
+            .map(std::path::PathBuf::from);
+        if let Err(e) = toast::register_current(shortcut.as_deref()) {
+            tracing::error!("Toast registration failed: {e}");
+            eprintln!("Toast registration failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // One agent per desktop session.
     if !once && !shell::acquire_single_instance() {
         tracing::info!("Another Wallpaper AI agent is already running in this session");
         return;
     }
 
-    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(r) => r,
         Err(e) => {
             eprintln!("runtime error: {e}");
@@ -55,7 +95,9 @@ fn main() {
     };
     runtime.block_on(async move {
         let shell = shell::Shell::new();
-        let popup = popup::NotificationPopup::new();
+        let exe = std::env::current_exe()
+            .unwrap_or_else(|_| std::path::PathBuf::from("WallpaperAIUserAgent.exe"));
+        let mut toasts = toast::NativeToasts::new(toast::ToastConfig::production(&exe));
         let mut pending_ack: Option<AgentAck> = None;
         let mut poll_counter: u64 = 0;
         let mut monitors: Vec<MonitorInfo> = shell.enumerate_monitors();
@@ -64,27 +106,34 @@ fn main() {
         let session_id = shell::current_session_id();
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
         let mut exiting = false;
-        tracing::info!("Wallpaper AI user agent started (pid {})", std::process::id());
+        tracing::info!(
+            "Wallpaper AI user agent started (pid {})",
+            std::process::id()
+        );
 
         loop {
-            // Tray click / menu handling. The tray window and notification
-            // popup live on this thread, so pumping messages here keeps both
-            // interactive.
+            // Tray click / menu handling. The tray window lives on this thread,
+            // so pumping messages here keeps it interactive. The native toast
+            // is owned by the Windows Shell and needs no custom window.
             shell::pump_messages();
-            handle_popup_cancel(&popup).await;
             if let Some(action) = shell::take_tray_action() {
                 match action {
                     shell::TrayAction::OpenGui => {
                         if !shell::signal_gui_show() {
                             if let Err(e) = shell::launch_gui() {
-                                shell.notify("Wallpaper AI", &format!("Could not open the app: {e}"));
+                                shell.notify(
+                                    "Wallpaper AI",
+                                    &format!("Could not open the app: {e}"),
+                                );
                             }
                         }
                     }
                     shell::TrayAction::Generate => tray_generate(&shell, false).await,
                     shell::TrayAction::GenerateQuiet => tray_generate(&shell, true).await,
                     shell::TrayAction::Exit => {
-                        tracing::info!("Exit selected in the tray menu; closing the client and agent");
+                        tracing::info!(
+                            "Exit selected in the tray menu; closing the client and agent"
+                        );
                         shell::signal_gui_quit();
                         exiting = true;
                     }
@@ -113,7 +162,7 @@ fn main() {
                     notification_job,
                     ..
                 }) => {
-                    popup.sync(notification_job.as_ref());
+                    toasts.sync(notification_job.as_ref());
                     for action in actions {
                         let ack = run_action(&shell, &action);
                         pending_ack = Some(ack);
@@ -127,17 +176,22 @@ fn main() {
                                 ack: ack2,
                                 ping_only: true,
                                 idle_secs: sysinfo::idle_seconds(),
-                                session_locked: sysinfo::session_locked(session_id).unwrap_or(false),
+                                session_locked: sysinfo::session_locked(session_id)
+                                    .unwrap_or(false),
                             };
-                            let _ = request_timeout(&Request::AgentPoll { poll }, Duration::from_secs(10)).await;
+                            let _ = request_timeout(
+                                &Request::AgentPoll { poll },
+                                Duration::from_secs(10),
+                            )
+                            .await;
                         }
                     }
                     poll_counter += 1;
                 }
                 Ok(Response::Error { message, .. }) => {
                     tracing::warn!("Service rejected agent poll: {message}");
-                    popup.sync(None);
-                    sleep_pumping(&popup, Duration::from_millis(1500)).await;
+                    toasts.sync(None);
+                    sleep_pumping(Duration::from_millis(1500)).await;
                 }
                 Ok(_) => {
                     // Unexpected response; keep polling.
@@ -146,67 +200,93 @@ fn main() {
                     if poll_counter == 0 || poll_counter % 40 == 0 {
                         tracing::debug!("Waiting for the Wallpaper AI service: {e}");
                     }
-                    popup.sync(None);
-                    sleep_pumping(&popup, Duration::from_millis(1200)).await;
+                    toasts.sync(None);
+                    sleep_pumping(Duration::from_millis(1200)).await;
                 }
             }
             if once {
                 break;
             }
-            sleep_pumping(&popup, Duration::from_millis(700)).await;
+            sleep_pumping(Duration::from_millis(700)).await;
             if stop.load(Ordering::SeqCst) {
                 break;
             }
         }
-        popup.hide();
+        toasts.hide();
         shell.shutdown();
     });
 }
 
-/// Deliver a Cancel click from the quiet-generation popup to the service.
-async fn handle_popup_cancel(popup: &popup::NotificationPopup) {
-    let Some(job_id) = popup.take_cancel_request() else {
-        return;
-    };
-    match request_timeout(
-        &Request::CancelGeneration {
-            job_id: job_id.clone(),
-        },
-        Duration::from_secs(5),
-    )
-    .await
-    {
-        Ok(Response::Ok) => {
-            tracing::info!("Cancellation requested for job {job_id} from the notification popup")
+fn arg_after(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+}
+
+/// Handle a click on the native toast body (`wallpaperai:open`) or its Cancel
+/// button (`wallpaperai:cancel/<job-id>`). Returns the process exit code.
+async fn handle_toast_action(uri: &str) -> i32 {
+    match toast::parse_action(uri) {
+        Some(toast::ToastAction::Open) => {
+            if !shell::signal_gui_show() {
+                if let Err(e) = shell::launch_gui() {
+                    tracing::warn!("Toast activation could not open the app: {e}");
+                    return 1;
+                }
+            }
+            0
         }
-        Ok(Response::Error { message, .. }) => {
-            tracing::warn!("Cancel request for job {job_id} was rejected: {message}");
-            popup.cancel_failed();
+        Some(toast::ToastAction::Cancel { job_id }) => {
+            match request_timeout(
+                &Request::CancelGeneration {
+                    job_id: job_id.clone(),
+                },
+                Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(Response::Ok) => {
+                    tracing::info!(
+                        "Cancellation requested for job {job_id} from the Windows toast notification"
+                    );
+                    0
+                }
+                Ok(Response::Error { message, .. }) => {
+                    tracing::warn!("Cancel request for job {job_id} was rejected: {message}");
+                    1
+                }
+                Ok(_) => {
+                    tracing::warn!("Unexpected response to cancel request for job {job_id}");
+                    2
+                }
+                Err(e) => {
+                    tracing::warn!("Cancel request for job {job_id} failed: {e}");
+                    3
+                }
+            }
         }
-        Ok(_) => {
-            tracing::warn!("Unexpected response to cancel request for job {job_id}");
-            popup.cancel_failed();
-        }
-        Err(e) => {
-            tracing::warn!("Cancel request for job {job_id} failed: {e}");
-            popup.cancel_failed();
+        None => {
+            tracing::warn!("Ignored unrecognized toast activation URI: {uri}");
+            4
         }
     }
 }
 
-/// Sleep while keeping the tray icon and notification popup responsive.
-async fn sleep_pumping(popup: &popup::NotificationPopup, total: Duration) {
+/// Sleep while keeping the tray icon responsive (the native toast is driven by
+/// the Shell and needs no message pump).
+async fn sleep_pumping(total: Duration) {
     let mut left = total;
     while !left.is_zero() {
         let step = left.min(Duration::from_millis(50));
         tokio::time::sleep(step).await;
         left = left.saturating_sub(step);
         shell::pump_messages();
-        handle_popup_cancel(popup).await;
     }
 }
 
-fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {    let mut ack = AgentAck {
+fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {
+    let mut ack = AgentAck {
         action_id: action.id.clone(),
         ok: true,
         error: String::new(),
@@ -214,7 +294,11 @@ fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {    l
         previous_fit: None,
     };
     match &action.kind {
-        WallpaperActionKind::Apply { path, monitor_id, fit } => {
+        WallpaperActionKind::Apply {
+            path,
+            monitor_id,
+            fit,
+        } => {
             tracing::info!("Applying wallpaper {path} (monitor='{monitor_id}', fit={fit})");
             let previous_fit = shell.desktop_fit();
             match shell.apply(path, monitor_id, fit) {
@@ -229,7 +313,10 @@ fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {    l
             }
         }
         WallpaperActionKind::Restore { paths, fit } => {
-            tracing::info!("Restoring previous wallpaper layout ({} entries)", paths.len());
+            tracing::info!(
+                "Restoring previous wallpaper layout ({} entries)",
+                paths.len()
+            );
             if let Err(e) = shell.restore(paths, fit) {
                 ack.ok = false;
                 ack.error = e;
@@ -254,7 +341,10 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
             return;
         }
         Err(e) => {
-            shell.notify("Wallpaper AI", &format!("The background service is not reachable: {e}"));
+            shell.notify(
+                "Wallpaper AI",
+                &format!("The background service is not reachable: {e}"),
+            );
             return;
         }
     };
@@ -302,17 +392,21 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         return;
     }
     match request_timeout(
-        &Request::GenerateImage { params, priority: Some(0) },
+        &Request::GenerateImage {
+            params,
+            priority: Some(0),
+        },
         Duration::from_secs(15),
     )
     .await
     {
-        // The live progress popup (with Cancel for quiet/background work) is
+        // The live progress toast (with Cancel for quiet/background work) is
         // driven from the agent's next poll; no immediate "started" balloon.
         Ok(Response::Job { .. }) => {}
-        Ok(Response::Error { message, .. }) => {
-            shell.notify("Wallpaper AI", &format!("Cannot start generation: {message}"))
-        }
+        Ok(Response::Error { message, .. }) => shell.notify(
+            "Wallpaper AI",
+            &format!("Cannot start generation: {message}"),
+        ),
         Ok(_) => shell.notify("Wallpaper AI", "Unexpected response from the service"),
         Err(e) => shell.notify("Wallpaper AI", &format!("Could not start generation: {e}")),
     }

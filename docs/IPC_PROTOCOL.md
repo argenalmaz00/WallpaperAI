@@ -102,12 +102,23 @@ compatibility). When notifications are enabled in settings, the service fills
 (`GenerationParams::is_background()`: `quiet`, schedule, idle, lock or tray
 sources), otherwise with the first queued background job; ordinary manual
 foreground jobs are never reported, so the GUI's own Generate path produces no
-desktop popup. The agent shows this job in its non-activating notification
-popup (title, prompt, live stage/step status, determinate or indeterminate
-progress bar and a Cancel button) and clears it when the field becomes `null`
-or on service loss. Cancel sends the existing `CANCEL_GENERATION { job_id }`
-request; queued jobs are removed from the queue and running jobs are marked
-`cancelling` and stopped by the runner.
+toast. The agent mirrors this job into a real Windows 11 system toast
+(`Windows.UI.Notifications`, ToastGeneric XML with the prompt, live status and
+a data-bound `<progress>` bar) posted by Windows Shell under the registered
+`WallpaperAI.Desktop` AUMID, and clears it when the field becomes `null` or on
+service loss. Progress updates are sent with
+`ToastNotifier.UpdateWithTagAndGroup(&NotificationData, tag, group)` and a
+monotonic sequence number; if the toast was dismissed by the user or by clicking
+its action (`NotificationNotFound`), it is not re-shown for the same job. The
+native Cancel action activates `wallpaperai:cancel/<job-id>` and a body click
+activates `wallpaperai:open`; both are handled by
+`WallpaperAIUserAgent.exe --toast-action <uri>` (registered under
+`HKCU\Software\Classes\wallpaperai` and `HKLM\Software\Classes\wallpaperai`).
+Cancel sends the existing `CANCEL_GENERATION { job_id }` request; queued jobs
+are removed from the queue and running jobs are marked `cancelling` and stopped
+by the runner. `--register-toast [<shortcut.lnk>]` (and the agent's startup
+self-heal) writes the per-user AUMID/protocol keys and ensures a Start Menu
+shortcut carries `System.AppUserModel.ID`.
 
 The agent applies the wallpaper in the interactive session and reports the result
 through `AgentAck` (`action_id`, `ok`, `error`, `previous_paths`) in its next
