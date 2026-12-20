@@ -1,0 +1,929 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Wallpaper AI\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 00:00+0000\n"
+"PO-Revision-Date: 2026-12-20 00:00+0000\n"
+"Last-Translator: Wallpaper AI\n"
+"Language-Team: Russian\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);\n"
+
+msgctxt "AppWindow"
+msgid "Connecting to service…"
+msgstr "Подключение к службе…"
+
+msgctxt "AppWindow"
+msgid "Waiting for backend metrics…"
+msgstr "Ожидание метрик бэкенда…"
+
+msgctxt "AppWindow"
+msgid "Generate"
+msgstr "Сгенерировать"
+
+msgctxt "AppWindow"
+msgid "Schedules"
+msgstr "Расписания"
+
+msgctxt "AppWindow"
+msgid "History"
+msgstr "История"
+
+msgctxt "AppWindow"
+msgid "Settings"
+msgstr "Настройки"
+
+msgctxt "AppWindow"
+msgid "Status & Logs"
+msgstr "Статус и журнал"
+
+msgctxt "AppWindow"
+msgid "Weather"
+msgstr "Погода"
+
+msgctxt "AppWindow"
+msgid "Setup"
+msgstr "Настройка"
+
+msgctxt "AppWindow"
+msgid "Quit"
+msgstr "Выход"
+
+msgctxt "AppWindow"
+msgid "Version 1.0.0"
+msgstr "Версия 1.0.0"
+
+msgctxt "AppWindow"
+msgid "Model: "
+msgstr "Модель: "
+
+msgctxt "AppWindow"
+msgid "Change"
+msgstr "Изменить"
+
+msgctxt "AppWindow"
+msgid "Your wallpaper will appear here"
+msgstr "Здесь появятся ваши обои"
+
+msgctxt "AppWindow"
+msgid "Describe what you want below and press Generate"
+msgstr "Опишите желаемые обои ниже и нажмите «Сгенерировать»"
+
+msgctxt "AppWindow"
+msgid "Cancel"
+msgstr "Отмена"
+
+msgctxt "AppWindow"
+msgid "No image yet"
+msgstr "Изображения пока нет"
+
+msgctxt "AppWindow"
+msgid "Apply as wallpaper"
+msgstr "Сделать обоями"
+
+msgctxt "AppWindow"
+msgid "Regenerate"
+msgstr "Сгенерировать заново"
+
+msgctxt "AppWindow"
+msgid "Save image"
+msgstr "Сохранить изображение"
+
+msgctxt "AppWindow"
+msgid "Copy image"
+msgstr "Копировать изображение"
+
+msgctxt "AppWindow"
+msgid "Open folder"
+msgstr "Открыть папку"
+
+msgctxt "AppWindow"
+msgid "Details"
+msgstr "Подробнее"
+
+msgctxt "AppWindow"
+msgid "Prompt"
+msgstr "Промпт"
+
+msgctxt "AppWindow"
+msgid "Describe the wallpaper you want…"
+msgstr "Опишите обои, которые хотите получить…"
+
+msgctxt "AppWindow"
+msgid "Negative prompt"
+msgstr "Негативный промпт"
+
+msgctxt "AppWindow"
+msgid "blurry, low quality, watermark…"
+msgstr "размыто, низкое качество, водяной знак…"
+
+msgctxt "AppWindow"
+msgid " • fit to desktop + upscale"
+msgstr " • под размер рабочего стола + увеличение"
+
+msgctxt "AppWindow"
+msgid " • fit to desktop"
+msgstr " • под размер рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Size & settings ▴"
+msgstr "Размер и настройки ▴"
+
+msgctxt "AppWindow"
+msgid "Size & settings ▾"
+msgstr "Размер и настройки ▾"
+
+msgctxt "AppWindow"
+msgid "Size"
+msgstr "Размер"
+
+msgctxt "AppWindow"
+msgid "Match desktop"
+msgstr "Под размер стола"
+
+msgctxt "AppWindow"
+msgid "Fit to desktop"
+msgstr "Под размер рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Upscale (Lanczos)"
+msgstr "Увеличивать (Lanczos)"
+
+msgctxt "AppWindow"
+msgid "desktop size unknown"
+msgstr "размер рабочего стола неизвестен"
+
+msgctxt "AppWindow"
+msgid "Desktop "
+msgstr "Рабочий стол "
+
+msgctxt "AppWindow"
+msgid "Steps"
+msgstr "Шаги"
+
+msgctxt "AppWindow"
+msgid "Seed"
+msgstr "Сид"
+
+msgctxt "AppWindow"
+msgid "Backend"
+msgstr "Бэкенд"
+
+msgctxt "AppWindow"
+msgid "Auto"
+msgstr "Авто"
+
+msgctxt "AppWindow"
+msgid "Quiet mode"
+msgstr "Тихий режим"
+
+msgctxt "AppWindow"
+msgid "Sampler"
+msgstr "Сэмплер"
+
+msgctxt "AppWindow"
+msgid "Euler"
+msgstr "Эйлер"
+
+msgctxt "AppWindow"
+msgid "Euler a"
+msgstr "Эйлер a"
+
+msgctxt "AppWindow"
+msgid "Heun"
+msgstr "Хойн"
+
+msgctxt "AppWindow"
+msgid "Models, LoRA & defaults…"
+msgstr "Модели, LoRA и значения по умолчанию…"
+
+msgctxt "AppWindow"
+msgid "No LoRA adapters imported — add them on the Settings page"
+msgstr "LoRA-адаптеры не импортированы — добавьте их на странице «Настройки»"
+
+msgctxt "AppWindow"
+msgid "Output matches desktop resolution"
+msgstr "Вывод соответствует разрешению рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Output aspect matches desktop (no upscaling)"
+msgstr "Пропорции вывода соответствуют рабочему столу (без увеличения)"
+
+msgctxt "AppWindow"
+msgid "Output keeps the selected size"
+msgstr "Вывод сохраняет выбранный размер"
+
+msgctxt "AppWindow"
+msgid "Weights"
+msgstr "Веса"
+
+msgctxt "AppWindow"
+msgid "Import LoRA adapters in Settings to attach one or more here"
+msgstr "Импортируйте LoRA-адаптеры в «Настройках», чтобы подключить их здесь"
+
+msgctxt "AppWindow"
+msgid "Scheduler paused"
+msgstr "Планировщик приостановлен"
+
+msgctxt "AppWindow"
+msgid "Scheduler active"
+msgstr "Планировщик активен"
+
+msgctxt "AppWindow"
+msgid "Resume"
+msgstr "Возобновить"
+
+msgctxt "AppWindow"
+msgid "Pause"
+msgstr "Пауза"
+
+msgctxt "AppWindow"
+msgid "Next: "
+msgstr "Далее: "
+
+msgctxt "AppWindow"
+msgid "Edit"
+msgstr "Изменить"
+
+msgctxt "AppWindow"
+msgid "Run"
+msgstr "Запустить"
+
+msgctxt "AppWindow"
+msgid "Delete"
+msgstr "Удалить"
+
+msgctxt "AppWindow"
+msgid "No schedules yet."
+msgstr "Расписаний пока нет."
+
+msgctxt "AppWindow"
+msgid "New schedule"
+msgstr "Новое расписание"
+
+msgctxt "AppWindow"
+msgid "Edit schedule"
+msgstr "Редактирование расписания"
+
+msgctxt "AppWindow"
+msgid "Name"
+msgstr "Название"
+
+msgctxt "AppWindow"
+msgid "Morning landscape"
+msgstr "Утренний пейзаж"
+
+msgctxt "AppWindow"
+msgid "Mode"
+msgstr "Режим"
+
+msgctxt "AppWindow"
+msgid "Once"
+msgstr "Однократно"
+
+msgctxt "AppWindow"
+msgid "Daily"
+msgstr "Ежедневно"
+
+msgctxt "AppWindow"
+msgid "Weekly"
+msgstr "Еженедельно"
+
+msgctxt "AppWindow"
+msgid "Seasonal"
+msgstr "Сезонно"
+
+msgctxt "AppWindow"
+msgid "Random"
+msgstr "Случайно"
+
+msgctxt "AppWindow"
+msgid "Interval"
+msgstr "Интервал"
+
+msgctxt "AppWindow"
+msgid "Time (HH:MM)"
+msgstr "Время (ЧЧ:ММ)"
+
+msgctxt "AppWindow"
+msgid "Date (YYYY-MM-DD)"
+msgstr "Дата (ГГГГ-ММ-ДД)"
+
+msgctxt "AppWindow"
+msgid "Every N minutes"
+msgstr "Каждые N минут"
+
+msgctxt "AppWindow"
+msgid "Weekdays"
+msgstr "Дни недели"
+
+msgctxt "AppWindow"
+msgid "Mo"
+msgstr "Пн"
+
+msgctxt "AppWindow"
+msgid "Tu"
+msgstr "Вт"
+
+msgctxt "AppWindow"
+msgid "We"
+msgstr "Ср"
+
+msgctxt "AppWindow"
+msgid "Th"
+msgstr "Чт"
+
+msgctxt "AppWindow"
+msgid "Fr"
+msgstr "Пт"
+
+msgctxt "AppWindow"
+msgid "Sa"
+msgstr "Сб"
+
+msgctxt "AppWindow"
+msgid "Su"
+msgstr "Вс"
+
+msgctxt "AppWindow"
+msgid "Season (Auto follows the calendar and hemisphere)"
+msgstr "Сезон (Авто следует календарю и полушарию)"
+
+msgctxt "AppWindow"
+msgid "Spring"
+msgstr "Весна"
+
+msgctxt "AppWindow"
+msgid "Summer"
+msgstr "Лето"
+
+msgctxt "AppWindow"
+msgid "Autumn"
+msgstr "Осень"
+
+msgctxt "AppWindow"
+msgid "Winter"
+msgstr "Зима"
+
+msgctxt "AppWindow"
+msgid "Prompt (optional; empty picks a random category prompt)"
+msgstr "Промпт (необязательно; пустой — случайный промпт из категории)"
+
+msgctxt "AppWindow"
+msgid "Prompt (optional; empty uses the built-in seasonal prompt)"
+msgstr "Промпт (необязательно; пустой — встроенный сезонный промпт)"
+
+msgctxt "AppWindow"
+msgid "Fixed prompt for every run"
+msgstr "Постоянный промпт для каждого запуска"
+
+msgctxt "AppWindow"
+msgid "Describe the wallpaper"
+msgstr "Опишите обои"
+
+msgctxt "AppWindow"
+msgid "Negative prompt (optional)"
+msgstr "Негативный промпт (необязательно)"
+
+msgctxt "AppWindow"
+msgid "Default"
+msgstr "По умолчанию"
+
+msgctxt "AppWindow"
+msgid "Width"
+msgstr "Ширина"
+
+msgctxt "AppWindow"
+msgid "Height"
+msgstr "Высота"
+
+msgctxt "AppWindow"
+msgid "Generation backend & model for this schedule"
+msgstr "Бэкенд и модель для этого расписания"
+
+msgctxt "AppWindow"
+msgid "Global"
+msgstr "Глобальные"
+
+msgctxt "AppWindow"
+msgid "Model"
+msgstr "Модель"
+
+msgctxt "AppWindow"
+msgid "LoRA adapters"
+msgstr "LoRA-адаптеры"
+
+msgctxt "AppWindow"
+msgid "Use default LoRA selection"
+msgstr "Использовать выбор LoRA по умолчанию"
+
+msgctxt "AppWindow"
+msgid "untick to choose adapters just for this schedule"
+msgstr "снимите флажок, чтобы выбрать адаптеры только для этого расписания"
+
+msgctxt "AppWindow"
+msgid "No LoRA adapters imported yet (add them in Settings)."
+msgstr "LoRA-адаптеры ещё не импортированы (добавьте их в «Настройках»)."
+
+msgctxt "AppWindow"
+msgid "Pre-run conditions (checked by the service before EVERY scheduled run)"
+msgstr "Условия перед запуском (служба проверяет их перед КАЖДЫМ запуском по расписанию)"
+
+msgctxt "AppWindow"
+msgid "Require desktop locked"
+msgstr "Требовать блокировку рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Require idle"
+msgstr "Требовать простой"
+
+msgctxt "AppWindow"
+msgid "idle min"
+msgstr "мин простоя"
+
+msgctxt "AppWindow"
+msgid "minutes (blank = global idle minutes)"
+msgstr "минут (пусто = общие минуты простоя)"
+
+msgctxt "AppWindow"
+msgid "Max CPU % (0 = off)"
+msgstr "Макс. CPU % (0 = выкл.)"
+
+msgctxt "AppWindow"
+msgid "Min free RAM MB (0 = off)"
+msgstr "Мин. свободной RAM МБ (0 = выкл.)"
+
+msgctxt "AppWindow"
+msgid "If a condition is not met the run is deferred and logged; other schedules retry for up to 15 minutes, locked schedules wait for the lock event."
+msgstr "Если условие не выполнено, запуск откладывается и записывается в журнал; остальные расписания повторяют попытку до 15 минут, а расписания с требованием блокировки ждут события блокировки."
+
+msgctxt "AppWindow"
+msgid "Enabled"
+msgstr "Включено"
+
+msgctxt "AppWindow"
+msgid "Create schedule"
+msgstr "Создать расписание"
+
+msgctxt "AppWindow"
+msgid "Save changes"
+msgstr "Сохранить изменения"
+
+msgctxt "AppWindow"
+msgid "New"
+msgstr "Создать"
+
+msgctxt "AppWindow"
+msgid "Search prompts…"
+msgstr "Поиск по промптам…"
+
+msgctxt "AppWindow"
+msgid "Apply"
+msgstr "Применить"
+
+msgctxt "AppWindow"
+msgid "Show"
+msgstr "Показать"
+
+msgctxt "AppWindow"
+msgid "No generated wallpapers yet."
+msgstr "Сгенерированных обоев пока нет."
+
+msgctxt "AppWindow"
+msgid "Reload"
+msgstr "Перезагрузить"
+
+msgctxt "AppWindow"
+msgid "Save settings"
+msgstr "Сохранить настройки"
+
+msgctxt "AppWindow"
+msgid "Appearance"
+msgstr "Оформление"
+
+msgctxt "AppWindow"
+msgid "Theme"
+msgstr "Тема"
+
+msgctxt "AppWindow"
+msgid "System"
+msgstr "Системная"
+
+msgctxt "AppWindow"
+msgid "Light"
+msgstr "Светлая"
+
+msgctxt "AppWindow"
+msgid "Dark"
+msgstr "Тёмная"
+
+msgctxt "AppWindow"
+msgid "System follows the Windows light/dark mode"
+msgstr "Системная следует светлой/тёмной теме Windows"
+
+msgctxt "AppWindow"
+msgid "Language"
+msgstr "Язык"
+
+msgctxt "AppWindow"
+msgid "English"
+msgstr "Английский"
+
+msgctxt "AppWindow"
+msgid "Auto follows the Windows display language"
+msgstr "Авто следует языку интерфейса Windows"
+
+msgctxt "AppWindow"
+msgid "History image limit"
+msgstr "Лимит изображений в истории"
+
+msgctxt "AppWindow"
+msgid "0 = unlimited"
+msgstr "0 = без ограничений"
+
+msgctxt "AppWindow"
+msgid "Keep only the newest N history entries and images; older ones are deleted automatically (0 = unlimited, default 100)."
+msgstr "Хранить только N последних записей истории и изображений; старые удаляются автоматически (0 = без ограничений, по умолчанию 100)."
+
+msgctxt "AppWindow"
+msgid "Models"
+msgstr "Модели"
+
+msgctxt "AppWindow"
+msgid "No models imported yet. Import a .gguf model file to start generating."
+msgstr "Модели ещё не импортированы. Импортируйте файл модели .gguf, чтобы начать генерацию."
+
+msgctxt "AppWindow"
+msgid "Use"
+msgstr "Использовать"
+
+msgctxt "AppWindow"
+msgid "Validate"
+msgstr "Проверить"
+
+msgctxt "AppWindow"
+msgid "Remove"
+msgstr "Удалить"
+
+msgctxt "AppWindow"
+msgid "Import model…"
+msgstr "Импортировать модель…"
+
+msgctxt "AppWindow"
+msgid "Open models folder"
+msgstr "Открыть папку моделей"
+
+msgctxt "AppWindow"
+msgid "Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."
+msgstr "Поддерживаемые файлы: .gguf, .safetensors и .ckpt. Модель проверяется загрузкой в выбранном бэкенде."
+
+msgctxt "AppWindow"
+msgid "No LoRA adapters yet. Import a .safetensors / .ckpt / .pt / .pth / .gguf LoRA file, then Attach it to apply it to generations and schedules."
+msgstr "LoRA-адаптеров пока нет. Импортируйте файл LoRA (.safetensors / .ckpt / .pt / .pth / .gguf), затем подключите его, чтобы применять к генерациям и расписаниям."
+
+msgctxt "AppWindow"
+msgid "Weight"
+msgstr "Вес"
+
+msgctxt "AppWindow"
+msgid "Attached"
+msgstr "Подключён"
+
+msgctxt "AppWindow"
+msgid "Attach"
+msgstr "Подключить"
+
+msgctxt "AppWindow"
+msgid "Import LoRA…"
+msgstr "Импортировать LoRA…"
+
+msgctxt "AppWindow"
+msgid "Open LoRA folder"
+msgstr "Открыть папку LoRA"
+
+msgctxt "AppWindow"
+msgid "Attached LoRAs are applied (in list order, with their weights) to manual, scheduled, idle and lock-triggered generations, unless a schedule overrides the selection. Several adapters can be combined; weight 0 skips an adapter, range -4.0 … 4.0. The engine validates each adapter the first time it is used."
+msgstr "Подключённые LoRA применяются (в порядке списка и с указанными весами) к ручным, запланированным, фоновым генерациям при простое и при блокировке, если расписание не переопределяет выбор. Несколько адаптеров можно комбинировать; вес 0 пропускает адаптер, диапазон -4.0 … 4.0. Движок проверяет каждый адаптер при первом использовании."
+
+msgctxt "AppWindow"
+msgid "Generation defaults"
+msgstr "Параметры генерации по умолчанию"
+
+msgctxt "AppWindow"
+msgid "Device: "
+msgstr "Устройство: "
+
+msgctxt "AppWindow"
+msgid "Default prompt"
+msgstr "Промпт по умолчанию"
+
+msgctxt "AppWindow"
+msgid "Default negative prompt"
+msgstr "Негативный промпт по умолчанию"
+
+msgctxt "AppWindow"
+msgid "Seed (-1 rand)"
+msgstr "Сид (-1 случ.)"
+
+msgctxt "AppWindow"
+msgid "Threads"
+msgstr "Потоки"
+
+msgctxt "AppWindow"
+msgid "0=auto"
+msgstr "0=авто"
+
+msgctxt "AppWindow"
+msgid "CPU cores (0,2-5)"
+msgstr "Ядра CPU (0,2-5)"
+
+msgctxt "AppWindow"
+msgid "all"
+msgstr "все"
+
+msgctxt "AppWindow"
+msgid "Device"
+msgstr "Устройство"
+
+msgctxt "AppWindow"
+msgid "VAE path (optional)"
+msgstr "Путь к VAE (необязательно)"
+
+msgctxt "AppWindow"
+msgid "Scheduler"
+msgstr "Планировщик"
+
+msgctxt "AppWindow"
+msgid "Discrete"
+msgstr "Дискретный"
+
+msgctxt "AppWindow"
+msgid "Karras"
+msgstr "Каррас"
+
+msgctxt "AppWindow"
+msgid "Exponential"
+msgstr "Экспоненциальный"
+
+msgctxt "AppWindow"
+msgid "SGM uniform"
+msgstr "SGM равномерный"
+
+msgctxt "AppWindow"
+msgid "Simple"
+msgstr "Простой"
+
+msgctxt "AppWindow"
+msgid "Beta"
+msgstr "Бета"
+
+msgctxt "AppWindow"
+msgid "Low priority for manual runs"
+msgstr "Низкий приоритет для ручных запусков"
+
+msgctxt "AppWindow"
+msgid "Apply after manual generation"
+msgstr "Применять после ручной генерации"
+
+msgctxt "AppWindow"
+msgid "Apply after scheduled generation"
+msgstr "Применять после генерации по расписанию"
+
+msgctxt "AppWindow"
+msgid "Fit generated images exactly to the desktop (crop + resize, no stretching)"
+msgstr "Точно подгонять изображения под рабочий стол (обрезка + масштабирование без растяжения)"
+
+msgctxt "AppWindow"
+msgid "Allow Lanczos upscaling to the desktop resolution"
+msgstr "Разрешить увеличение Lanczos до разрешения рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Desktop fit targets the primary monitor resolution reported by the desktop agent. Without upscaling a smaller generated image is centre-cropped to the desktop aspect ratio at native resolution and Windows scales it to the screen without distortion; larger images are downscaled to the exact desktop size. With upscaling the saved PNG is resized (Lanczos3) to exactly the desktop width × height."
+msgstr "Подгонка под рабочий стол ориентируется на разрешение основного монитора, которое сообщает агент рабочего стола. Без увеличения меньшее изображение обрезается по центру до пропорций рабочего стола в исходном разрешении, и Windows масштабирует его на экран без искажений; большие изображения уменьшаются до точного размера рабочего стола. С увеличением сохранённый PNG масштабируется (Lanczos3) ровно до ширины × высоты рабочего стола."
+
+msgctxt "AppWindow"
+msgid "Wallpaper"
+msgstr "Обои"
+
+msgctxt "AppWindow"
+msgid "Position"
+msgstr "Положение"
+
+msgctxt "AppWindow"
+msgid "Fill"
+msgstr "Заполнение"
+
+msgctxt "AppWindow"
+msgid "Fit"
+msgstr "Вписать"
+
+msgctxt "AppWindow"
+msgid "Stretch"
+msgstr "Растянуть"
+
+msgctxt "AppWindow"
+msgid "Center"
+msgstr "По центру"
+
+msgctxt "AppWindow"
+msgid "Tile"
+msgstr "Замостить"
+
+msgctxt "AppWindow"
+msgid "Span"
+msgstr "На несколько экранов"
+
+msgctxt "AppWindow"
+msgid "Monitor"
+msgstr "Монитор"
+
+msgctxt "AppWindow"
+msgid "All"
+msgstr "Все"
+
+msgctxt "AppWindow"
+msgid "Rotate wallpapers from history"
+msgstr "Менять обои из истории"
+
+msgctxt "AppWindow"
+msgid "minutes"
+msgstr "минут"
+
+msgctxt "AppWindow"
+msgid "Restore previous wallpaper"
+msgstr "Восстановить предыдущие обои"
+
+msgctxt "AppWindow"
+msgid "Show notifications"
+msgstr "Показывать уведомления"
+
+msgctxt "AppWindow"
+msgid "Close button hides to tray"
+msgstr "Кнопка закрытия сворачивает в трей"
+
+msgctxt "AppWindow"
+msgid "Quiet mode, idle generation & power"
+msgstr "Тихий режим, генерация при простое и питание"
+
+msgctxt "AppWindow"
+msgid "Always use quiet mode for background jobs"
+msgstr "Всегда использовать тихий режим для фоновых заданий"
+
+msgctxt "AppWindow"
+msgid "Lower priority in quiet mode"
+msgstr "Понижать приоритет в тихом режиме"
+
+msgctxt "AppWindow"
+msgid "Pause schedules on battery"
+msgstr "Приостанавливать расписания при работе от батареи"
+
+msgctxt "AppWindow"
+msgid "Quiet threads"
+msgstr "Потоки тихого режима"
+
+msgctxt "AppWindow"
+msgid "Memory budget (MB)"
+msgstr "Лимит памяти (МБ)"
+
+msgctxt "AppWindow"
+msgid "Quiet GPU cap (MB)"
+msgstr "Лимит GPU в тихом режиме (МБ)"
+
+msgctxt "AppWindow"
+msgid "Away after (min)"
+msgstr "Отсутствие после (мин)"
+
+msgctxt "AppWindow"
+msgid "While you are active, background jobs use quiet limits (fewer CPU cores, lower priority, tiled VAE, GPU memory cap). When the desktop is locked or you are away, background jobs use full power - after passing the RAM/VRAM/battery checks. When another user signs in, the previous user's background jobs are cancelled and the scheduler serves only the current interactive user."
+msgstr "Пока вы работаете за компьютером, фоновые задания используют ограничения тихого режима (меньше ядер CPU, низкий приоритет, плиточный VAE, лимит памяти GPU). Когда рабочий стол заблокирован или вы отсутствуете, фоновые задания получают полную мощность — после проверки RAM/VRAM/батареи. Когда входит другой пользователь, фоновые задания предыдущего пользователя отменяются, и планировщик обслуживает только текущего интерактивного пользователя."
+
+msgctxt "AppWindow"
+msgid "Generate automatically when idle"
+msgstr "Генерировать автоматически при простое"
+
+msgctxt "AppWindow"
+msgid "Idle minutes"
+msgstr "Минуты простоя"
+
+msgctxt "AppWindow"
+msgid "CPU below %"
+msgstr "CPU ниже %"
+
+msgctxt "AppWindow"
+msgid "Free RAM min (MB)"
+msgstr "Мин. свободной RAM (МБ)"
+
+msgctxt "AppWindow"
+msgid "Generate when the desktop gets locked"
+msgstr "Генерировать при блокировке рабочего стола"
+
+msgctxt "AppWindow"
+msgid "Fires once per lock event after pre-checks (user, scheduler active, worker idle, battery, CPU and free RAM limits above) and a 5-minute cooldown."
+msgstr "Срабатывает один раз на событие блокировки после предварительных проверок (пользователь, активный планировщик, простой воркера, батарея, лимиты CPU и свободной RAM выше) и 5-минутного перерыва."
+
+msgctxt "AppWindow"
+msgid "Random prompts & seasons"
+msgstr "Случайные промпты и сезоны"
+
+msgctxt "AppWindow"
+msgid "Categories"
+msgstr "Категории"
+
+msgctxt "AppWindow"
+msgid "Hemisphere"
+msgstr "Полушарие"
+
+msgctxt "AppWindow"
+msgid "Northern"
+msgstr "Северное"
+
+msgctxt "AppWindow"
+msgid "Southern"
+msgstr "Южное"
+
+msgctxt "AppWindow"
+msgid "Season"
+msgstr "Сезон"
+
+msgctxt "AppWindow"
+msgid "Status & logs"
+msgstr "Статус и журнал"
+
+msgctxt "AppWindow"
+msgid "Restart worker"
+msgstr "Перезапустить воркер"
+
+msgctxt "AppWindow"
+msgid "Refresh"
+msgstr "Обновить"
+
+msgctxt "AppWindow"
+msgid "Queue & recent jobs"
+msgstr "Очередь и последние задания"
+
+msgctxt "AppWindow"
+msgid "Retry"
+msgstr "Повторить"
+
+msgctxt "AppWindow"
+msgid "No jobs yet."
+msgstr "Заданий пока нет."
+
+msgctxt "AppWindow"
+msgid "Service log"
+msgstr "Журнал службы"
+
+msgctxt "AppWindow"
+msgid "Welcome to Wallpaper AI"
+msgstr "Добро пожаловать в Wallpaper AI"
+
+msgctxt "AppWindow"
+msgid "Generate wallpapers on this PC. No account, no cloud; after the model is on disk, no internet connection is needed."
+msgstr "Генерируйте обои на этом компьютере. Без аккаунта и облака; после загрузки модели на диск интернет не требуется."
+
+msgctxt "AppWindow"
+msgid "Open Settings"
+msgstr "Открыть настройки"
+
+msgctxt "AppWindow"
+msgid "1. Import a compatible model (.gguf). It is copied into your models folder and validated by loading it."
+msgstr "1. Импортируйте совместимую модель (.gguf). Она копируется в папку моделей и проверяется загрузкой."
+
+msgctxt "AppWindow"
+msgid "2. Choose the backend for your hardware in Settings. CUDA and Vulkan are much faster than CPU."
+msgstr "2. Выберите бэкенд для вашего оборудования в «Настройках». CUDA и Vulkan значительно быстрее CPU."
+
+msgctxt "AppWindow"
+msgid "3. Write a prompt, press Generate, then apply the result as your wallpaper."
+msgstr "3. Напишите промпт, нажмите «Сгенерировать», затем сделайте результат обоями."
+
+msgctxt "AppWindow"
+msgid "Placeholder. Weather-driven wallpapers are not part of version 1.0."
+msgstr "Заглушка. Обои по погоде не входят в версию 1.0."
+
+msgctxt "AppWindow"
+msgid "This page is reserved for choosing wallpapers by weather condition (clear, cloudy, rain, snow, fog). Wallpaper AI 1.0 is fully offline: it does not fetch, store or display weather data. The scheduler and prompt engine do not depend on the UI, so a weather source can be added later without changing the backend."
+msgstr "Эта страница зарезервирована для выбора обоев по погоде (ясно, облачно, дождь, снег, туман). Wallpaper AI 1.0 полностью работает офлайн: приложение не запрашивает, не хранит и не отображает данные о погоде. Планировщик и движок промптов не зависят от интерфейса, поэтому источник погоды можно будет добавить позже без изменения бэкенда."
+
+msgctxt "AppWindow"
+msgid "Until then, use Schedules → Random or Seasonal to rotate wallpapers automatically."
+msgstr "До этого используйте «Расписания» → «Случайно» или «Сезонно» для автоматической смены обоев."
+
+msgctxt "AppWindow"
+msgid "Service unavailable"
+msgstr "Служба недоступна"
+
+msgctxt "AppWindow"
+msgid "Wallpaper AI background service (WallpaperAIService) cannot be reached. The window stays open and reconnects automatically."
+msgstr "Фоновая служба Wallpaper AI (WallpaperAIService) недоступна. Окно остаётся открытым и автоматически переподключается."
+
+msgctxt "AppWindow"
+msgid "Backend monitor"
+msgstr "Монитор бэкенда"
+
+msgctxt "AppWindow"
+msgid "none"
+msgstr "нет"

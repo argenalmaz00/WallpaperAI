@@ -203,7 +203,7 @@ Binaries in `target\release\`:
 
 | Binary | Crate |
 | --- | --- |
-| `WallpaperAI.exe` | `crates/wallpaper-gui` (bin name `WallpaperAI`) |
+| `WallpaperAI.exe` | `crates/wallpaper-gui` (bin name `WallpaperAI`); Slint UI and bundled translations from `crates\wallpaper-gui\translations\` |
 | `WallpaperAIService.exe` | `crates/wallpaper-service` |
 | `WallpaperAIUserAgent.exe` | `crates/wallpaper-agent` |
 | `WallpaperAIInferenceWorker.exe` | `crates/wallpaper-inference` |
@@ -221,6 +221,13 @@ $env:WALLPAPER_AI_DATA_DIR = 'D:\opencode\WallpaperAI\build\test_data'
 `WALLPAPER_AI_DATA_DIR` overrides the per-user data directory and is intended
 for isolated tests. For a realistic test, hard-link or copy the model into
 `<data dir>\models\`.
+
+The GUI build script (`crates\wallpaper-gui\build.rs`) compiles
+`ui\appwindow.slint` with `with_bundled_translations("translations")`;
+`slint-build` embeds `translations\<lang>\LC_MESSAGES\wallpaper-gui.po` into
+the binary at compile time (no external `msgfmt`/gettext tool is needed).
+Editing the Russian catalogue triggers a rebuild through the
+`cargo:rerun-if-changed` directives.
 
 ## Installer
 

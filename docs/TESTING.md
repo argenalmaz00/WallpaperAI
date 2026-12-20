@@ -13,15 +13,21 @@ cargo test -p wallpaper-gui --bin WallpaperAI
 
 `wallpaper-core` covers settings/defaults and the resource fields, CPU core
 mask parsing/formatting, quiet core selection, loading old settings files,
-`default_loras` sanitisation, LoRA CRUD in SQLite and old schedule params;
+`default_loras` sanitisation, `language`/`history_limit` sanitisation, LoRA CRUD
+in SQLite, old schedule params and `prune_history` (14 tests);
 `wallpaper-inference` covers `plan_fit` (downscale, native crop without
-upscaling, no upscale for larger sources) and the Lanczos3 desktop fit;
-`wallpaper-scheduler` covers next-run computation, seasonal/random prompt
-selection and `evaluate_conditions` (14 tests); the service binary tests cover
-backend-monitor helpers (2 tests) and `schedule_params` per-schedule
-backend/model/LoRA/condition overrides + schedule validation (3 tests); the GUI
-binary tests cover LoRA selection/weight helpers, desktop-matched generation
-defaults and generate-form parameter building (5 tests).
+upscaling, no upscale for larger sources) and the Lanczos3 desktop fit (5
+tests); `wallpaper-scheduler` covers next-run computation, seasonal/random
+prompt selection and `evaluate_conditions` (14 tests); the service binary tests
+cover backend-monitor helpers (2 tests), `schedule_params` per-schedule
+backend/model/LoRA/condition overrides + schedule validation (3 tests) and
+runner/state logic including worker restart, VRAM precheck and notification
+selection (11 tests total); the GUI binary tests (11 tests) cover LoRA
+selection/weight helpers, desktop-matched generation defaults, generate-form
+parameter building, language resolution (`i18n::tests::*`), settings form
+`language`/`history_limit` validation and localized image-details text. The
+workspace test run has 65 tests (agent 10, core 14, GUI 11, inference 5,
+scheduler 14, service 11).
 
 On this machine `cargo test --workspace --lib` first failed with
 `LNK1181: cannot open input file "wtsapi32.lib"` because the selected Windows
@@ -60,10 +66,10 @@ pass (see `docs/TEST_RESULTS.md` §8).
   opens with the red-X "Service unavailable" card and the bottom strip shows
   "backend offline — CPU/RAM/disk/GPU metrics unavailable"; start the service
   and the same window reconnects, removes the card and fills the strip.
-- Backend monitor: collapsible bottom panel ("Backend monitor", 28 px header
-  collapsed by default, click to expand to 58 px) driven by
+- Backend monitor: always-visible, always-expanded bottom panel ("Backend
+  monitor" header plus metrics line, no collapse/hide toggle), driven by
   `GET_APP_METRICS` (`wai-cli raw build\req_app_metrics.json` with
-  `{"cmd":"GET_APP_METRICS"}`) shows the service/worker PIDs, CPU %, RAM
+  `{"cmd":"GET_APP_METRICS"}`), showing the service/worker PIDs, CPU %, RAM
   (working set/private), disk usage and read/write KB/s, and GPU %. With a GPU
   engine (`engines\vulkan`, backend resolves to `vulkan`) the service first uses
   the PDH GPU Engine counter and, if Windows does not track the worker process
@@ -346,14 +352,15 @@ WallpaperAIService --release` and `cargo test -p wallpaper-gui --bin WallpaperAI
    area and captures the window (`CopyFromScreen`, falling back to
    `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT)` when the screen BitBlt fails
    with `ERROR_INVALID_HANDLE` in a remote session). Inspect:
-   - default 1120×664 client window: Backend monitor collapsed to its 28 px
-     header (`click to show resource usage`), all button captions fully
-     visible, app icon in the title bar (`build\feat3_gui_default.png`);
-   - clicking the monitor header (client coordinates ~672,615; if
-     `mouse_event` does not reach the window in the current RDP state, post
-     `WM_LBUTTONDOWN`/`WM_LBUTTONUP` with those client coordinates) expands the
-     58 px panel with real service/worker metrics and `click to collapse`
-     (`build\feat3_gui_monitor_open.png`);
+   - default 1120×664 client window: Backend monitor visible and expanded from
+     the first frame (`Backend monitor` header plus metrics line, no
+     `click to show resource usage`/`click to collapse` label), all button
+     captions fully visible, app icon in the title bar (current example:
+     `build\ui_test\shots\final_v2_01_startup_ru.png`; `build\feat3_gui_default.png`
+     in §11 predates the always-expanded strip);
+   - the monitor has no collapse/hide control: clicking its header leaves the
+     metrics visible, and long values wrap inside the panel instead of
+     collapsing it;
    - resizing the window (e.g. `SetWindowPos` to 1320×700 → client 1304×661)
      reflows the preview, prompt fields, buttons and monitor across the wider
      client (`build\feat3_gui_large.png`); the window style has
@@ -539,3 +546,82 @@ and stays at one across repeated status polls (`fix_verify_warn.py`); a real
 mouse click on the title-bar X hides the window while the process stays
 alive, a second launch re-shows the same window, and `Quit` exits cleanly
 (`fix_verify_close_b.py`).
+
+## 11. Localization, Save image, red Delete, retention limit and monitor checks (20.12.2026, no generation)
+
+These checks exercise the Russian/English UI, Save image native dialog, red
+danger Delete styling, history retention and the always-visible Backend monitor
+without triggering generation. They use the isolated profile
+`build\ui_test\data` (`WALLPAPER_AI_DATA_DIR`), keeping the production service
+stopped while the isolated service owns `\\.\pipe\WallpaperAI`, then restart
+the production service afterwards. Results and evidence are recorded in
+`docs\TEST_RESULTS.md` §18.
+
+Prerequisites / isolation:
+
+```powershell
+# stop the installed WallpaperAIService elevated, then:
+python build\ui_test\start_iso_service.py   # wipes build\ui_test\data and starts isolated service
+python build\ui_test\final_seed.py          # draws 3 synthetic PNG fixtures + inserts 3 history rows
+python build\ui_test\start_iso_gui.py       # launches installed GUI against isolated data
+```
+
+`final_seed.py` never generates: it draws 640×360 PNGs
+(`build\ui_test\data\images\fixture-final-{1,2,3}.png`) with PIL and inserts
+`final-hist-1..3` / `final-job-1..3` rows directly into the isolated SQLite DB.
+After the checks kill the isolated GUI/service pids from
+`build\ui_test\test_gui.pid` / `test_service.pid` and restart production with
+the elevated `build\notify_start_service.ps1`.
+
+Checks:
+
+- **Automatic language from Windows display language.** On the ru-RU test
+  machine `settings.json` initially has no `language` field; the isolated
+  service reports `language="auto"`, and the GUI launches in Russian
+  (`final_v2_01_startup_ru.png`): sidebar/pages, Settings labels, Save image,
+  monitor header, prompts/buttons. Open Settings and verify the Language
+  selector (`Auto`/`English`/`Русский`), the `History image limit` field
+  (default `100`) and `final_v2_02_settings_ru.png`.
+- **History rows/Save image/Delete style in Russian.** Open History
+  (`final_v2_03_history_ru.png`): each row has Apply / Show / Save image /
+  Delete; Delete is red danger (dark-theme fill sampled RGB `255,107,107`), and
+  the monitor strip at the bottom is visible/expanded on every page. Click a
+  row's `Show` (no generation) to load the fixture into Generate
+  (`final_v2_04_preview_ru_oldest.png`), click `Save image` under the preview:
+  the native dialog title is `Сохранить изображение обоев`; type a path via the
+  filename edit (`Edit` control id 1001) and press Save (`Button` id 1) with
+  `SendMessageW`/`PostMessage`, then compare the saved copy SHA-256 with
+  `fixture-final-1.png` (`final_v2_preview_saved.png`). Repeat from History row
+  Save image for `fixture-final-3.png` and cancel/confirm the dialog; the
+  History-saved copy must match the source SHA-256
+  (`final_v2_history_saved.png`). `final_save_cancel.py` covers the Russian
+  dialog Cancel path (`IDCANCEL` id 2): dialog title `Сохранить изображение
+  обоев`, buttons `Со&хранить`/`Отмена`, after click no dialog remains, no new
+  files, DB still 3 rows and all three fixture images intact
+  (`build\ui_test\final_save_cancel.log`).
+- **Switch to English and set retention limit 2.** In Settings choose
+  `English`, replace `100` with `2`, click Save settings
+  (`final_v2_06_before_save_en2.png` → `final_v2_07_settings_saved_en.png`).
+  Verify `build\ui_test\data\settings.json` contains `"language": "en"` and
+  `"history_limit": 2`; DB `history` has only newest `final-hist-3` and
+  `final-hist-2`; oldest image `fixture-final-1.png` is gone while
+  `fixture-final-2.png`/`fixture-final-3.png` remain; History refreshes to two
+  rows (`final_v2_08_history_en_after_prune.png`) and Generate clears the
+  preview because its file was deleted
+  (`final_v2_09_generate_after_prune.png`). The monitor remains expanded in
+  English.
+- **English Save image and Delete.** In English History, Save image opens the
+  native dialog `Save wallpaper image` and the saved copy matches
+  `fixture-final-3.png` SHA-256 (`final_v2_history_saved.png`). Delete (red) on
+  the newest row removes `final-hist-3` and its file, leaving only
+  `final-hist-2` and `fixture-final-2.png`; History shows one row
+  (`final_v2_11_history_after_delete.png`).
+- **Unit tests.** `cargo test --workspace` (EXIT=0, 65 passed) covers language
+  mapping/fallback/translations (`i18n::tests::*`), settings form
+  `language`/`history_limit` parsing and normalization, `prune_history` newest
+  retention, settings `sanitize` defaults/clamps and localized image details.
+- **No-generation rule.** Do not click Generate, Regenerate, schedule Run, job
+  Retry, active-job Cancel or CLI generate during these checks. Consequently
+  the `runner::complete_job` pruning call after a real job is not exercised
+  here (covered by code and the `prune_history` unit test only), and real
+  generated-image save paths are not exercised; see `docs\LIMITATIONS.md`.

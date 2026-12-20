@@ -61,6 +61,9 @@ inference, or cloud API is part of the product.
 - **Runner** (`runner.rs`): single active generation at a time (FIFO queue with
   priorities); spawns `WallpaperAIInferenceWorker.exe`, tracks job progress,
   cancellation, retries, interruption on service shutdown, and output files.
+  After writing a completed job's history record it calls
+  `AppState::enforce_history_limit()`; `update_settings` and startup also
+  enforce the configured limit.
   When the service runs in session 0 (SCM/LocalSystem) and a user is signed in
   to an active interactive user session (WTS session enumeration prefers an
   active RDP/console user session over an empty console session), the worker
@@ -298,12 +301,13 @@ inference, or cloud API is part of the product.
   unavailable", and the backend loop keeps retrying; the first successful
   status response sets `service-available = true`, removes the banner and
   refreshes the strip without restarting the GUI.
-- **Backend monitor strip**: a collapsible panel at the bottom of every page
-  (28 px header collapsed by default with "click to show resource usage",
-  expanded to 58 px with metrics) shows `format_app_metrics()` of
-  `GetAppMetrics` — service/worker PIDs, CPU %, RAM working set and private
-  MB, on-disk GB/MB, read/write KB/s and GPU % with the effective backend
-  (e.g. `[vulkan]`/`[cpu]`) — refreshed every 1.2 s tick.
+- **Backend monitor strip**: an always-visible, always-expanded panel at the
+  bottom of every page (no collapse/hide toggle; "Backend monitor" header plus
+  the metrics line, which wraps on narrow windows) shows
+  `format_app_metrics()` of `GetAppMetrics` — service/worker PIDs, CPU %, RAM
+  working set and private MB, on-disk GB/MB, read/write KB/s and GPU % with the
+  effective backend (e.g. `[vulkan]`/`[cpu]`) — refreshed every 1.2 s tick.
+  Offline, the same panel stays visible and reports the `backend offline` line.
 - **Window and chrome**: resizable Slint window with initial client size
   1120×664 and minimum 1000×600; responsive layout; `PButton` widths follow
   caption text; app icon embedded as a Win32 resource in all executables and
@@ -320,6 +324,10 @@ inference, or cloud API is part of the product.
   current background power policy from `ServiceStatus`.
 - Pages: Generate, Schedules, History, Settings, Status & Logs, Weather
   (explicit placeholder), first-run welcome when no model is configured.
+  History rows show `Apply`, `Show`, `Save image` and red danger `Delete`;
+  Schedules `Delete` uses the same red danger style. Settings adds the
+  `Language` selector (`Auto`/`English`/`Русский`) and `History image limit`
+  field (`0 = unlimited`).
 - Windows 11 Fluent-style appearance with light and dark palettes switched at
   runtime through the Slint `AppColors` global (`in-out` properties set from
   Rust). `Settings.theme` is `system` (default), `light` or `dark`. `system`
@@ -331,6 +339,34 @@ inference, or cloud API is part of the product.
   prompt card (prompt, negative prompt, one-line quick settings, Generate).
   Backend, sampler, quiet mode and model/device links are collapsed behind
   "Advanced"; the job queue lives on Status & Logs.
+- **Localization**: UI literals in `appwindow.slint` are wrapped in `@tr(...)`
+  and compiled with bundled gettext catalogues by `slint-build`
+  (`with_bundled_translations("translations")`). The Russian catalogue
+  (`translations/ru/LC_MESSAGES/wallpaper-gui.po`, 229 entries under
+  `msgctxt "AppWindow"`) is built into the GUI binary. At startup, on settings
+  load and after settings save, the GUI resolves `Settings.language` (`auto`,
+  `en`, `ru`): `auto` calls `GetUserDefaultUILanguage` and maps primary
+  language id `0x19` (Russian) to `ru`, all other display languages to `en`.
+  `slint::select_bundled_translation("en"|"ru")` switches Slint strings and the
+  UI re-renders; Rust-authored dynamic strings (toasts, statuses, validation
+  errors, dialog captions) go through `i18n.rs` (`Lang`, `tr`, `tr_fmt` with
+  named `{placeholder}` substitution) and fall back to English for unknown
+  text.
+- **Save image / delete styling**: the Preview card and every History row have
+  a `Save image` button that opens a native save dialog (`rfd::FileDialog`,
+  localized title and filters), creates the destination folder and copies the
+  source PNG bytes with `std::fs::copy` (appending `.png` only when the chosen
+  filename has no extension); cancelling does nothing. `PButton` has a `danger`
+  (red) style used by History and Schedules `Delete` buttons.
+- **History retention**: `Settings.history_limit` (default 100, `0` =
+  unlimited, sanitized to `0..=100000`) caps retained history.
+  `Db::prune_history(keep)` removes rows beyond the newest `keep` ordered by
+  `created_at DESC, rowid DESC` and returns them;
+  `AppState::enforce_history_limit()` deletes their files only when the stored
+  path is under `images_dir()` and logs the count. It runs at service startup,
+  in `update_settings`, and after `runner::complete_job` writes a history
+  record. Saving/reloading settings makes the GUI refresh History and clear the
+  preview if its image file was removed.
 - Preview images and history thumbnails are decoded to raw RGBA on a worker and
   converted to Slint images on the UI thread; only validated local file paths
   cross the pipe. Image preview panes never load remote resources.
@@ -390,10 +426,13 @@ inference, or cloud API is part of the product.
   manually are picked up by the startup scan. Settings are in `settings.json`;
   compatibility is handled by `#[serde(default)]` fields (including new
   `default_loras`, `auto_fit_desktop`, `upscale_to_desktop`,
-  `lock_generation_enabled`).
+  `lock_generation_enabled`, `language` defaulting to `auto`, and
+  `history_limit` defaulting to `100`).
 - History records store prompt, negative prompt, parameters, output path,
   status, backend, elapsed time and timestamps. Deleting history can optionally
-  delete the image file; models are never downloaded automatically.
+  delete the image file; retention pruning also removes old history rows and
+  their image files under `images_dir()` (never files outside it). Models are
+  never downloaded automatically.
 
 ## Security and robustness
 

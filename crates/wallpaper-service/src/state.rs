@@ -155,7 +155,36 @@ impl AppState {
         state.scan_loras_dir(&user_data.join("loras"));
         state.ensure_default_model(&mut store);
         state.refresh_summaries();
+        state.enforce_history_limit();
         Ok(state)
+    }
+
+    /// Prune history rows and their image files beyond the configured
+    /// `history_limit`. Returns the number of removed history entries.
+    pub fn enforce_history_limit(&self) -> usize {
+        let limit = self.settings_snapshot().history_limit;
+        if limit == 0 {
+            return 0;
+        }
+        let removed = self.db.prune_history(limit);
+        if removed.is_empty() {
+            return 0;
+        }
+        let images_dir = self.images_dir();
+        let mut files_deleted = 0usize;
+        for rec in &removed {
+            let p = PathBuf::from(&rec.image_path);
+            if p.starts_with(&images_dir) && std::fs::remove_file(&p).is_ok() {
+                files_deleted += 1;
+            }
+        }
+        tracing::info!(
+            "History limit {limit}: removed {} old history entr{} and deleted {} image file(s)",
+            removed.len(),
+            if removed.len() == 1 { "y" } else { "ies" },
+            files_deleted
+        );
+        removed.len()
     }
 
     pub fn models_dir(&self) -> PathBuf {
@@ -438,6 +467,7 @@ impl AppState {
         let snap = store.get().clone();
         drop(store);
         self.refresh_summaries();
+        self.enforce_history_limit();
         Ok(snap)
     }
 

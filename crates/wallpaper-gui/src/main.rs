@@ -15,12 +15,17 @@
 
 slint::include_modules!();
 
+mod i18n;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::i18n::{tr, tr_fmt, Lang};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel, Weak,
 };
@@ -66,6 +71,8 @@ struct GenerateForm {
 #[derive(Clone)]
 struct SettingsForm {
     theme: String,
+    language: String,
+    history_limit: String,
     prompt: String,
     negative: String,
     width: String,
@@ -174,6 +181,7 @@ enum Msg {
     ApplyHistory(String),
     CopyPrompt(String),
     SaveImage,
+    SaveHistoryImage(String),
     CopyImage,
     ViewDetails(String),
     OpenFolder(FolderKind),
@@ -468,10 +476,18 @@ fn fmt_size(bytes: u64) -> String {
 }
 
 /// One-line bottom-strip summary of the backend's own resource usage.
-fn format_app_metrics(m: &AppMetrics) -> String {
+fn format_app_metrics(lang: Lang, m: &AppMetrics) -> String {
     let procs = match m.worker_pid {
-        Some(w) if w != m.service_pid => format!("svc #{} + worker #{}", m.service_pid, w),
-        _ => format!("svc #{} (worker idle)", m.service_pid),
+        Some(w) if w != m.service_pid => tr_fmt(
+            lang,
+            "svc #{svc} + worker #{worker}",
+            &[("svc", &m.service_pid), ("worker", &w)],
+        ),
+        _ => tr_fmt(
+            lang,
+            "svc #{svc} (worker idle)",
+            &[("svc", &m.service_pid)],
+        ),
     };
     let disk = if m.disk_used_mb >= 1024 {
         format!("{:.2} GB", m.disk_used_mb as f64 / 1024.0)
@@ -480,16 +496,27 @@ fn format_app_metrics(m: &AppMetrics) -> String {
     };
     let gpu = match m.gpu_percent {
         Some(v) => format!("{v:.1}%"),
-        None => "n/a".to_string(),
+        None => tr(lang, "n/a").to_string(),
     };
     let backend = if m.backend.is_empty() {
         String::new()
     } else {
         format!(" [{}]", m.backend)
     };
-    format!(
-        "{procs}  ·  CPU {:.1}%  ·  RAM {} MB (priv {})  ·  Disk {disk}, I/O {:.0}/R {:.0}/W KB/s  ·  GPU {gpu}{backend}",
-        m.cpu_percent, m.ram_used_mb, m.ram_private_mb, m.disk_read_kbps, m.disk_write_kbps
+    tr_fmt(
+        lang,
+        "{procs}  ·  CPU {cpu}%  ·  RAM {ram} MB (priv {priv_ram})  ·  Disk {disk}, I/O {read}/R {write}/W KB/s  ·  GPU {gpu}{backend}",
+        &[
+            ("procs", &procs),
+            ("cpu", &format!("{:.1}", m.cpu_percent)),
+            ("ram", &m.ram_used_mb),
+            ("priv_ram", &m.ram_private_mb),
+            ("disk", &disk),
+            ("read", &format!("{:.0}", m.disk_read_kbps)),
+            ("write", &format!("{:.0}", m.disk_write_kbps)),
+            ("gpu", &gpu),
+            ("backend", &backend),
+        ],
     )
 }
 
@@ -510,17 +537,23 @@ fn local_time(rfc3339: &str) -> String {
         .unwrap_or_else(|_| rfc3339.to_string())
 }
 
-fn history_meta(r: &HistoryRecord) -> String {
-    format!(
-        "{}×{} • {} steps • seed {} • CFG {:.1} • {} • {} • {}",
-        r.width,
-        r.height,
-        r.steps,
-        r.seed,
-        r.cfg_scale,
-        if r.backend.is_empty() { "?" } else { &r.backend },
-        fmt_ms(r.duration_ms),
-        local_time(&r.created_at)
+fn history_meta(lang: Lang, r: &HistoryRecord) -> String {
+    let backend: &str = if r.backend.is_empty() { "?" } else { &r.backend };
+    let duration = fmt_ms(r.duration_ms);
+    let created = local_time(&r.created_at);
+    tr_fmt(
+        lang,
+        "{width}×{height} • {steps} steps • seed {seed} • CFG {cfg} • {backend} • {duration} • {created}",
+        &[
+            ("width", &r.width),
+            ("height", &r.height),
+            ("steps", &r.steps),
+            ("seed", &r.seed),
+            ("cfg", &format!("{:.1}", r.cfg_scale)),
+            ("backend", &backend),
+            ("duration", &duration),
+            ("created", &created),
+        ],
     )
 }
 
@@ -532,44 +565,70 @@ fn progress_frac(j: &Job) -> f32 {
     }
 }
 
-fn job_detail(j: &Job) -> String {
+fn job_detail(lang: Lang, j: &Job) -> String {
     match j.status {
         JobStatus::Running => match j.stage.as_str() {
-            "loading" => format!("Loading model… {}", fmt_ms(j.elapsed_ms)),
-            "starting" => "Starting inference worker…".to_string(),
+            "loading" => tr_fmt(
+                lang,
+                "Loading model… {elapsed}",
+                &[("elapsed", &fmt_ms(j.elapsed_ms))],
+            ),
+            "starting" => tr(lang, "Starting inference worker…").to_string(),
             _ => {
                 if j.progress_total > 0 {
                     let pct = (progress_frac(j) * 100.0).round() as u32;
-                    let mut s = format!(
-                        "Sampling {}/{} steps • {}% • {} elapsed",
-                        j.progress_step,
-                        j.progress_total,
-                        pct,
-                        fmt_ms(j.elapsed_ms)
+                    let elapsed = fmt_ms(j.elapsed_ms);
+                    let mut s = tr_fmt(
+                        lang,
+                        "Sampling {step}/{total} steps • {pct}% • {elapsed} elapsed",
+                        &[
+                            ("step", &j.progress_step),
+                            ("total", &j.progress_total),
+                            ("pct", &pct),
+                            ("elapsed", &elapsed),
+                        ],
                     );
                     // Linear estimate, only once at least one step has completed.
                     if j.progress_step > 0 && j.progress_step < j.progress_total {
                         let per_step = j.elapsed_ms / j.progress_step as u64;
                         let eta = per_step.saturating_mul((j.progress_total - j.progress_step) as u64);
-                        s.push_str(&format!(" • ETA ~{}", fmt_ms(eta)));
+                        s.push_str(&tr_fmt(lang, " • ETA ~{eta}", &[("eta", &fmt_ms(eta))]));
                     }
                     s
                 } else {
-                    format!("Sampling… {} elapsed", fmt_ms(j.elapsed_ms))
+                    tr_fmt(
+                        lang,
+                        "Sampling… {elapsed} elapsed",
+                        &[("elapsed", &fmt_ms(j.elapsed_ms))],
+                    )
                 }
             }
         },
-        JobStatus::Queued => format!("Queued • {}×{} • {} steps", j.params.width, j.params.height, j.params.steps),
-        JobStatus::Completed => format!(
-            "{}×{} • {} steps • {}",
-            j.params.width,
-            j.params.height,
-            j.params.steps,
-            fmt_ms(j.elapsed_ms)
+        JobStatus::Queued => tr_fmt(
+            lang,
+            "Queued • {width}×{height} • {steps} steps",
+            &[
+                ("width", &j.params.width),
+                ("height", &j.params.height),
+                ("steps", &j.params.steps),
+            ],
         ),
-        JobStatus::Failed => truncate(j.error.as_deref().unwrap_or("Generation failed"), 120),
-        JobStatus::Cancelled => "Cancelled".to_string(),
-        JobStatus::Interrupted => truncate(j.error.as_deref().unwrap_or("Interrupted"), 120),
+        JobStatus::Completed => tr_fmt(
+            lang,
+            "{width}×{height} • {steps} steps • {elapsed}",
+            &[
+                ("width", &j.params.width),
+                ("height", &j.params.height),
+                ("steps", &j.params.steps),
+                ("elapsed", &fmt_ms(j.elapsed_ms)),
+            ],
+        ),
+        JobStatus::Failed => truncate(
+            j.error.as_deref().unwrap_or(tr(lang, "Generation failed")),
+            120,
+        ),
+        JobStatus::Cancelled => tr(lang, "Cancelled").to_string(),
+        JobStatus::Interrupted => truncate(j.error.as_deref().unwrap_or(tr(lang, "Interrupted")), 120),
     }
 }
 
@@ -609,7 +668,7 @@ fn ui_call(ui: &Weak<AppWindow>, f: impl FnOnce(&AppWindow) + Send + 'static) {
     });
 }
 
-fn clean_err(e: wallpaper_ipc::IpcError) -> String {
+fn clean_err(lang: Lang, e: wallpaper_ipc::IpcError) -> String {
     match e {
         wallpaper_ipc::IpcError::Service(m) => {
             // Service errors arrive as "[code] message"; strip the code prefix.
@@ -621,54 +680,77 @@ fn clean_err(e: wallpaper_ipc::IpcError) -> String {
             m
         }
         wallpaper_ipc::IpcError::Unavailable(_) | wallpaper_ipc::IpcError::Io(_) => {
-            "The Wallpaper AI background service is not reachable".to_string()
+            tr(lang, "The Wallpaper AI background service is not reachable").to_string()
         }
-        wallpaper_ipc::IpcError::Timeout => "The service did not respond in time".to_string(),
+        wallpaper_ipc::IpcError::Timeout => tr(lang, "The service did not respond in time").to_string(),
         other => other.to_string(),
     }
 }
 
-async fn svc(req: Request) -> Result<Response, String> {
-    svc_timeout(req, Duration::from_secs(25)).await
+async fn svc(lang: Lang, req: Request) -> Result<Response, String> {
+    svc_timeout(lang, req, Duration::from_secs(25)).await
 }
 
-async fn svc_timeout(req: Request, timeout: Duration) -> Result<Response, String> {
-    wallpaper_ipc::request_timeout(&req, timeout).await.map_err(clean_err)
+async fn svc_timeout(lang: Lang, req: Request, timeout: Duration) -> Result<Response, String> {
+    wallpaper_ipc::request_timeout(&req, timeout)
+        .await
+        .map_err(|e| clean_err(lang, e))
 }
 
-fn parse_u32(v: &str, name: &str) -> Result<u32, String> {
-    v.trim()
-        .parse::<u32>()
-        .map_err(|_| format!("{name} must be a whole number (got '{}')", v.trim()))
+fn parse_u32(lang: Lang, v: &str, name: &str) -> Result<u32, String> {
+    v.trim().parse::<u32>().map_err(|_| {
+        tr_fmt(
+            lang,
+            "{name} must be a whole number (got '{value}')",
+            &[("name", &name), ("value", &v.trim())],
+        )
+    })
 }
 
-fn parse_opt_u32(v: &str, name: &str) -> Result<Option<u32>, String> {
+fn parse_opt_u32(lang: Lang, v: &str, name: &str) -> Result<Option<u32>, String> {
     let t = v.trim();
     if t.is_empty() {
         Ok(None)
     } else {
-        t.parse::<u32>()
-            .map(Some)
-            .map_err(|_| format!("{name} must be a whole number (got '{t}')"))
+        t.parse::<u32>().map(Some).map_err(|_| {
+            tr_fmt(
+                lang,
+                "{name} must be a whole number (got '{value}')",
+                &[("name", &name), ("value", &t)],
+            )
+        })
     }
 }
 
-fn parse_f32(v: &str, name: &str) -> Result<f32, String> {
+fn parse_f32(lang: Lang, v: &str, name: &str) -> Result<f32, String> {
     let t = v.trim().replace(',', ".");
-    t.parse::<f32>()
-        .map_err(|_| format!("{name} must be a number (got '{t}')"))
+    t.parse::<f32>().map_err(|_| {
+        tr_fmt(
+            lang,
+            "{name} must be a number (got '{value}')",
+            &[("name", &name), ("value", &t)],
+        )
+    })
 }
 
-fn parse_i64(v: &str, name: &str) -> Result<i64, String> {
-    v.trim()
-        .parse::<i64>()
-        .map_err(|_| format!("{name} must be a whole number (got '{}')", v.trim()))
+fn parse_i64(lang: Lang, v: &str, name: &str) -> Result<i64, String> {
+    v.trim().parse::<i64>().map_err(|_| {
+        tr_fmt(
+            lang,
+            "{name} must be a whole number (got '{value}')",
+            &[("name", &name), ("value", &v.trim())],
+        )
+    })
 }
 
-fn parse_u64(v: &str, name: &str) -> Result<u64, String> {
-    v.trim()
-        .parse::<u64>()
-        .map_err(|_| format!("{name} must be a whole number (got '{}')", v.trim()))
+fn parse_u64(lang: Lang, v: &str, name: &str) -> Result<u64, String> {
+    v.trim().parse::<u64>().map_err(|_| {
+        tr_fmt(
+            lang,
+            "{name} must be a whole number (got '{value}')",
+            &[("name", &name), ("value", &v.trim())],
+        )
+    })
 }
 
 // ===========================================================================
@@ -700,17 +782,19 @@ fn set_lora_sel_weight(sel: &mut [(String, String)], id: &str, weight: &str) {
     }
 }
 
-fn lora_rows(library: &[LoraRecord], selected: &[(String, String)]) -> Vec<LoraRow> {
+fn lora_rows(lang: Lang, library: &[LoraRecord], selected: &[(String, String)]) -> Vec<LoraRow> {
     library
         .iter()
         .map(|r| {
             let sel = selected.iter().find(|(id, _)| *id == r.id);
+            let status = if r.status.is_empty() { "unverified".to_string() } else { r.status.clone() };
             LoraRow {
                 id: r.id.clone().into(),
                 name: r.name.clone().into(),
                 weight: sel.map(|(_, w)| w.clone()).unwrap_or_else(|| fmt_weight(1.0)).into(),
                 active: sel.is_some(),
-                status: if r.status.is_empty() { "unverified".into() } else { r.status.clone() }.into(),
+                status_label: tr(lang, &status).into(),
+                status: status.into(),
                 size: fmt_size(r.size_bytes).into(),
             }
         })
@@ -761,19 +845,33 @@ fn gen_default_dims(s: &Settings, desktop: Option<(u32, u32)>) -> (String, Strin
 // Building service requests from UI forms
 // ===========================================================================
 
-fn build_generation_params(f: &GenerateForm, settings: &Settings) -> Result<GenerationParams, String> {
+fn build_generation_params(
+    lang: Lang,
+    f: &GenerateForm,
+    settings: &Settings,
+) -> Result<GenerationParams, String> {
     let prompt = f.prompt.trim().to_string();
     if prompt.is_empty() {
-        return Err("Enter a prompt first: describe the wallpaper you want to generate".into());
+        return Err(
+            tr(lang, "Enter a prompt first: describe the wallpaper you want to generate").into(),
+        );
     }
-    let width = parse_u32(&f.width, "Width")?;
-    let height = parse_u32(&f.height, "Height")?;
-    let steps = parse_u32(&f.steps, "Steps")?;
-    let cfg_scale = parse_f32(&f.cfg, "CFG scale")?;
-    let seed = if f.seed.trim().is_empty() { -1 } else { parse_i64(&f.seed, "Seed")? };
+    let width = parse_u32(lang, &f.width, tr(lang, "Width"))?;
+    let height = parse_u32(lang, &f.height, tr(lang, "Height"))?;
+    let steps = parse_u32(lang, &f.steps, tr(lang, "Steps"))?;
+    let cfg_scale = parse_f32(lang, &f.cfg, tr(lang, "CFG scale"))?;
+    let seed = if f.seed.trim().is_empty() {
+        -1
+    } else {
+        parse_i64(lang, &f.seed, tr(lang, "Seed"))?
+    };
     let mut loras = Vec::new();
     for (id, w) in &f.loras {
-        let weight = if w.trim().is_empty() { 1.0 } else { parse_f32(w, "LoRA weight")? };
+        let weight = if w.trim().is_empty() {
+            1.0
+        } else {
+            parse_f32(lang, w, tr(lang, "LoRA weight"))?
+        };
         let l = LoraRef::new(id.clone(), weight);
         l.validate()?;
         loras.push(l);
@@ -805,18 +903,31 @@ fn build_generation_params(f: &GenerateForm, settings: &Settings) -> Result<Gene
     Ok(params)
 }
 
-fn merge_settings_form(base: &Settings, f: &SettingsForm, has_models: bool) -> Result<Settings, String> {
+fn merge_settings_form(
+    lang: Lang,
+    base: &Settings,
+    f: &SettingsForm,
+    has_models: bool,
+) -> Result<Settings, String> {
     let mut s = base.clone();
     s.prompt = f.prompt.clone();
     s.negative_prompt = f.negative.clone();
-    s.width = parse_u32(&f.width, "Width")?;
-    s.height = parse_u32(&f.height, "Height")?;
-    s.steps = parse_u32(&f.steps, "Steps")?;
-    s.cfg_scale = parse_f32(&f.cfg, "CFG scale")?;
-    s.seed = if f.seed.trim().is_empty() { -1 } else { parse_i64(&f.seed, "Seed")? };
+    s.width = parse_u32(lang, &f.width, tr(lang, "Width"))?;
+    s.height = parse_u32(lang, &f.height, tr(lang, "Height"))?;
+    s.steps = parse_u32(lang, &f.steps, tr(lang, "Steps"))?;
+    s.cfg_scale = parse_f32(lang, &f.cfg, tr(lang, "CFG scale"))?;
+    s.seed = if f.seed.trim().is_empty() {
+        -1
+    } else {
+        parse_i64(lang, &f.seed, tr(lang, "Seed"))?
+    };
     s.backend = f.backend.clone();
     s.device = f.device.trim().to_string();
-    s.cpu_threads = if f.threads.trim().is_empty() { 0 } else { parse_u32(&f.threads, "CPU threads")? };
+    s.cpu_threads = if f.threads.trim().is_empty() {
+        0
+    } else {
+        parse_u32(lang, &f.threads, tr(lang, "CPU threads"))?
+    };
     s.cpu_cores = f.cpu_cores.trim().to_string();
     if let Err(e) = wallpaper_core::settings::parse_core_mask(&s.cpu_cores) {
         return Err(e);
@@ -827,23 +938,37 @@ fn merge_settings_form(base: &Settings, f: &SettingsForm, has_models: bool) -> R
     s.wallpaper_fit = f.fit.clone();
     s.wallpaper_monitor = f.monitor.clone();
     s.rotation_enabled = f.rotation_enabled;
-    s.rotation_interval_minutes = parse_u32(&f.rotation_interval, "Rotation interval")?.max(1);
+    s.rotation_interval_minutes = parse_u32(lang, &f.rotation_interval, tr(lang, "Rotation interval"))?.max(1);
     s.apply_after_manual = f.apply_manual;
     s.apply_after_scheduled = f.apply_scheduled;
     s.quiet_mode = f.quiet_mode;
-    s.quiet_threads = parse_u32(&f.quiet_threads, "Quiet threads")?;
+    s.quiet_threads = parse_u32(lang, &f.quiet_threads, tr(lang, "Quiet threads"))?;
     s.quiet_low_priority = f.quiet_low_prio;
-    s.quiet_memory_limit_mb = parse_u32(&f.quiet_mem, "Quiet memory budget")?;
-    s.quiet_gpu_limit_mb = if f.quiet_gpu.trim().is_empty() { 0 } else { parse_u32(&f.quiet_gpu, "Quiet GPU cap")? };
-    s.away_minutes = parse_u32(&f.away_minutes, "Away after minutes")?;
+    s.quiet_memory_limit_mb = parse_u32(lang, &f.quiet_mem, tr(lang, "Quiet memory budget"))?;
+    s.quiet_gpu_limit_mb = if f.quiet_gpu.trim().is_empty() {
+        0
+    } else {
+        parse_u32(lang, &f.quiet_gpu, tr(lang, "Quiet GPU cap"))?
+    };
+    s.away_minutes = parse_u32(lang, &f.away_minutes, tr(lang, "Away after minutes"))?;
     s.idle_generation_enabled = f.idle_enabled;
-    s.idle_cpu_below = parse_f32(&f.idle_cpu, "Idle CPU threshold")?;
-    s.idle_minutes = parse_u32(&f.idle_minutes, "Idle minutes")?;
-    s.idle_min_free_ram_mb = parse_u64(&f.idle_ram, "Idle free RAM")?;
+    s.idle_cpu_below = parse_f32(lang, &f.idle_cpu, tr(lang, "Idle CPU threshold"))?;
+    s.idle_minutes = parse_u32(lang, &f.idle_minutes, tr(lang, "Idle minutes"))?;
+    s.idle_min_free_ram_mb = parse_u64(lang, &f.idle_ram, tr(lang, "Idle free RAM"))?;
     s.pause_on_battery = f.pause_battery;
     s.notifications_enabled = f.notifications;
     s.close_to_tray = f.close_tray;
     s.theme = f.theme.clone();
+    let language = f.language.trim().to_ascii_lowercase();
+    s.language = match language.as_str() {
+        "auto" | "en" | "ru" => language,
+        _ => "auto".to_string(),
+    };
+    s.history_limit = if f.history_limit.trim().is_empty() {
+        0
+    } else {
+        parse_u32(lang, &f.history_limit, tr(lang, "History limit"))?
+    };
     s.low_priority = f.low_priority;
     s.hemisphere = f.hemisphere.clone();
     s.season_override = f.season_override.clone();
@@ -855,7 +980,11 @@ fn merge_settings_form(base: &Settings, f: &SettingsForm, has_models: bool) -> R
     s.lock_generation_enabled = f.lock_generation_enabled;
     let mut default_loras = Vec::new();
     for (id, w) in &f.default_loras {
-        let weight = if w.trim().is_empty() { 1.0 } else { parse_f32(w, "LoRA weight")? };
+        let weight = if w.trim().is_empty() {
+            1.0
+        } else {
+            parse_f32(lang, w, tr(lang, "LoRA weight"))?
+        };
         let l = LoraRef::new(id.clone(), weight);
         l.validate()?;
         default_loras.push(l);
@@ -876,6 +1005,8 @@ struct Backend {
     ui: Weak<AppWindow>,
     tx: mpsc::UnboundedSender<Msg>,
     close_to_tray: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    lang_code: Arc<AtomicU8>,
+    lang: Lang,
 
     connected: bool,
     loaded: bool,
@@ -921,11 +1052,16 @@ impl Backend {
         ui: Weak<AppWindow>,
         tx: mpsc::UnboundedSender<Msg>,
         close_to_tray: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        lang_code: Arc<AtomicU8>,
+        startup_lang: Lang,
     ) -> Self {
+        lang_code.store(startup_lang.code(), Ordering::Relaxed);
         Self {
             ui,
             tx,
             close_to_tray,
+            lang_code,
+            lang: startup_lang,
             connected: false,
             loaded: false,
             seen_first_status: false,
@@ -958,6 +1094,24 @@ impl Backend {
             edit_schedule_id: String::new(),
             theme_key: String::new(),
         }
+    }
+
+    /// Apply the effective language setting when it changes. The Slint
+    /// translation selection must run on the UI thread, so it is dispatched
+    /// through the event loop; Rust-authored strings use `self.lang` directly.
+    fn sync_language(&mut self) {
+        let desired = Lang::from_setting(&self.settings.language);
+        if desired == self.lang {
+            return;
+        }
+        self.lang = desired;
+        self.lang_code.store(desired.code(), Ordering::Relaxed);
+        let code = desired.bundle_code();
+        ui_call(&self.ui, move |_ui| {
+            if let Err(e) = slint::select_bundled_translation(code) {
+                tracing::warn!("Failed to select bundled UI translation '{code}': {e}");
+            }
+        });
     }
 
     /// Apply the effective theme (system / light / dark) when it changes.
@@ -999,11 +1153,11 @@ impl Backend {
             }
         }
 
-        match svc(Request::GetStatus).await {
+        match svc(self.lang, Request::GetStatus).await {
             Ok(Response::Status { status }) => {
                 if !self.connected {
                     self.connected = true;
-                    self.toast("Connected to the Wallpaper AI service");
+                    self.toast(tr(self.lang, "Connected to the Wallpaper AI service"));
                 }
                 self.apply_status(status).await;
             }
@@ -1042,21 +1196,24 @@ impl Backend {
     }
 
     async fn handle_offline(&mut self) {
+        let lang = self.lang;
         if self.connected {
-            self.toast("Connection to the service was lost — trying to reconnect…");
+            self.toast(tr(lang, "Connection to the service was lost — trying to reconnect…"));
         }
         self.connected = false;
         self.loaded = false;
         self.last_jobs_sig.clear();
-        let info = "Service status: OFFLINE\n\nThe Wallpaper AI background service (WallpaperAIService) is not reachable over the local control pipe. The GUI keeps trying to reconnect automatically. If the service is not installed or stopped, start it from Services (services.msc) or run \"WallpaperAIService.exe --console\" for diagnostics.";
+        let info = tr(lang, "Service status: OFFLINE\n\nThe Wallpaper AI background service (WallpaperAIService) is not reachable over the local control pipe. The GUI keeps trying to reconnect automatically. If the service is not installed or stopped, start it from Services (services.msc) or run \"WallpaperAIService.exe --console\" for diagnostics.");
+        let status_text = tr(lang, "Service: unavailable");
+        let app_text = tr(lang, "backend offline — CPU/RAM/disk/GPU metrics unavailable");
         ui_call(&self.ui, move |ui| {
             ui.set_service_available(false);
             ui.set_status_color(rgb(COLOR_ERR));
-            ui.set_status_text("Service: unavailable".into());
+            ui.set_status_text(status_text.into());
             ui.set_has_active_job(false);
             ui.set_busy(false);
             ui.set_status_info(info.into());
-            ui.set_app_monitor_text("backend offline — CPU/RAM/disk/GPU metrics unavailable".into());
+            ui.set_app_monitor_text(app_text.into());
         });
         self.maybe_start_service().await;
     }
@@ -1147,8 +1304,9 @@ impl Backend {
         }
         let mut s = self.settings.clone();
         s.first_run_done = true;
-        if let Ok(Response::Settings { settings }) = svc(Request::UpdateSettings { settings: s }).await {
+        if let Ok(Response::Settings { settings }) = svc(self.lang, Request::UpdateSettings { settings: s }).await {
             self.settings = settings;
+            self.sync_language();
         }
         ui_call(&self.ui, |ui| {
             ui.set_first_run(false);
@@ -1161,6 +1319,7 @@ impl Backend {
     // ------------------------------------------------------------- apply status
 
     async fn apply_status(&mut self, status: ServiceStatus) {
+        let lang = self.lang;
         self.scheduler_paused = status.scheduler_paused;
         self.active_job_id = status.active_job.as_ref().map(|j| j.id.clone());
 
@@ -1174,34 +1333,35 @@ impl Backend {
             } else {
                 String::new()
             };
+            let agent = if agent_online { "" } else { tr(lang, " • agent offline") };
             (
                 COLOR_ACCENT,
-                format!(
-                    "Generating{}{}",
-                    suffix,
-                    if agent_online { "" } else { " • agent offline" }
+                tr_fmt(
+                    lang,
+                    "Generating{progress}{agent}",
+                    &[("progress", &suffix), ("agent", &agent)],
                 ),
             )
         } else if worker_alive {
             if agent_online {
-                (COLOR_OK, "Service: running".to_string())
+                (COLOR_OK, tr(lang, "Service: running").to_string())
             } else {
-                (COLOR_WARN, "Service: running • agent offline".to_string())
+                (COLOR_WARN, tr(lang, "Service: running • agent offline").to_string())
             }
         } else {
-            (COLOR_WARN, "Service: running • worker idle".to_string())
+            (COLOR_WARN, tr(lang, "Service: running • worker idle").to_string())
         };
 
         let (has_active, title, detail, progress) = match &active {
             Some(a) => (
                 true,
                 truncate(&a.params.prompt, 88),
-                job_detail(a),
+                job_detail(lang, a),
                 progress_frac(a),
             ),
             None => (false, String::new(), String::new(), 0.0),
         };
-        let status_info = build_status_info(&status);
+        let status_info = build_status_info(lang, &status);
         let sched_paused = status.scheduler_paused;
 
         ui_call(&self.ui, move |ui| {
@@ -1235,6 +1395,7 @@ impl Backend {
     }
 
     async fn handle_terminal_job(&mut self, job: Job, announce: bool, show_preview: bool) {
+        let lang = self.lang;
         match job.status {
             JobStatus::Completed => {
                 // The service records the backend the worker actually used, not
@@ -1255,13 +1416,16 @@ impl Backend {
                     } else if let Some(path) = job.image_path.clone() {
                         self.spawn_preview(
                             path.clone(),
-                            format!("Generated image"),
-                            format!(
-                                "{}×{} • {} steps • {}",
-                                job.params.width,
-                                job.params.height,
-                                job.params.steps,
-                                fmt_ms(job.elapsed_ms)
+                            tr(lang, "Generated image").to_string(),
+                            tr_fmt(
+                                lang,
+                                "{width}×{height} • {steps} steps • {elapsed}",
+                                &[
+                                    ("width", &job.params.width),
+                                    ("height", &job.params.height),
+                                    ("steps", &job.params.steps),
+                                    ("elapsed", &fmt_ms(job.elapsed_ms)),
+                                ],
                             ),
                             job.params.prompt.clone(),
                             announce,
@@ -1271,33 +1435,45 @@ impl Backend {
                 }
                 if announce {
                     match actual_backend {
-                        Some(backend) if backend != "auto" => {
-                            self.toast(format!("Wallpaper generated ({backend})"))
-                        }
-                        _ => self.toast("Wallpaper generated"),
+                        Some(backend) if backend != "auto" => self.toast(tr_fmt(
+                            lang,
+                            "Wallpaper generated ({backend})",
+                            &[("backend", &backend)],
+                        )),
+                        _ => self.toast(tr(lang, "Wallpaper generated")),
                     }
                 }
             }
             JobStatus::Failed => {
                 self.refresh_history().await;
                 if announce {
-                    self.toast(format!(
-                        "Generation failed: {}",
-                        truncate(job.error.as_deref().unwrap_or("unknown error"), 150)
+                    let error = truncate(
+                        job.error.as_deref().unwrap_or(tr(lang, "unknown error")),
+                        150,
+                    );
+                    self.toast(tr_fmt(
+                        lang,
+                        "Generation failed: {error}",
+                        &[("error", &error)],
                     ));
                 }
             }
             JobStatus::Cancelled => {
                 if announce {
-                    self.toast("Generation cancelled");
+                    self.toast(tr(lang, "Generation cancelled"));
                 }
             }
             JobStatus::Interrupted => {
                 self.refresh_history().await;
                 if announce {
-                    self.toast(format!(
-                        "Generation interrupted: {}",
-                        truncate(job.error.as_deref().unwrap_or("worker stopped"), 130)
+                    let error = truncate(
+                        job.error.as_deref().unwrap_or(tr(lang, "worker stopped")),
+                        130,
+                    );
+                    self.toast(tr_fmt(
+                        lang,
+                        "Generation interrupted: {error}",
+                        &[("error", &error)],
                     ));
                 }
             }
@@ -1308,15 +1484,18 @@ impl Backend {
     // ------------------------------------------------------------- fetchers
 
     async fn fetch_settings(&mut self) {
-        if let Ok(Response::Settings { settings }) = svc(Request::GetSettings).await {
+        if let Ok(Response::Settings { settings }) = svc(self.lang, Request::GetSettings).await {
             self.close_to_tray
                 .store(settings.close_to_tray, std::sync::atomic::Ordering::Relaxed);
             self.selected_categories = settings.random_categories.iter().cloned().collect();
             self.settings = settings;
+            self.sync_language();
         }
     }
 
     fn push_settings_ui(&mut self) {
+        self.sync_language();
+        let lang = self.lang;
         self.default_loras_sel = lora_sel_from_refs(&self.settings.default_loras);
         self.gen_loras = lora_sel_from_refs(&self.settings.default_loras);
         let s = self.settings.clone();
@@ -1333,12 +1512,12 @@ impl Backend {
         };
         let fit = s.auto_fit_desktop;
         let upscale = s.upscale_to_desktop;
-        let set_rows = lora_rows(&self.loras, &self.default_loras_sel);
-        let gen_rows = lora_rows(&self.loras, &self.gen_loras);
-        let sch_rows = lora_rows(&self.loras, &self.sch_loras);
+        let set_rows = lora_rows(lang, &self.loras, &self.default_loras_sel);
+        let gen_rows = lora_rows(lang, &self.loras, &self.gen_loras);
+        let sch_rows = lora_rows(lang, &self.loras, &self.sch_loras);
         let loras_dir = self.loras_dir.clone();
         ui_call(&self.ui, move |ui| {
-            apply_settings_to_ui(ui, &s, &devices, &monitors, &cats, &selected);
+            apply_settings_to_ui(ui, lang, &s, &devices, &monitors, &cats, &selected);
             // Generate page defaults.
             ui.set_prompt(s.prompt.clone().into());
             ui.set_negative_prompt(s.negative_prompt.clone().into());
@@ -1363,7 +1542,7 @@ impl Backend {
     }
 
     async fn fetch_loras(&mut self) {
-        if let Ok(Response::Loras { loras, loras_dir }) = svc(Request::GetLoras).await {
+        if let Ok(Response::Loras { loras, loras_dir }) = svc(self.lang, Request::GetLoras).await {
             self.loras = loras;
             self.loras_dir = loras_dir;
             self.publish_loras_ui();
@@ -1373,9 +1552,10 @@ impl Backend {
     /// Push the LoRA library rows for the Settings, Generate and Schedules
     /// forms without touching any other form fields.
     fn publish_loras_ui(&self) {
-        let set_rows = lora_rows(&self.loras, &self.default_loras_sel);
-        let gen_rows = lora_rows(&self.loras, &self.gen_loras);
-        let sch_rows = lora_rows(&self.loras, &self.sch_loras);
+        let lang = self.lang;
+        let set_rows = lora_rows(lang, &self.loras, &self.default_loras_sel);
+        let gen_rows = lora_rows(lang, &self.loras, &self.gen_loras);
+        let sch_rows = lora_rows(lang, &self.loras, &self.sch_loras);
         let loras_dir = self.loras_dir.clone();
         ui_call(&self.ui, move |ui| {
             ui.set_loras(ModelRc::new(VecModel::from(set_rows)));
@@ -1386,7 +1566,7 @@ impl Backend {
     }
 
     async fn fetch_models(&mut self) {
-        if let Ok(Response::Models { models, models_dir }) = svc(Request::GetModels).await {
+        if let Ok(Response::Models { models, models_dir }) = svc(self.lang, Request::GetModels).await {
             self.models = models;
             self.models_dir = models_dir;
             self.publish_models();
@@ -1394,17 +1574,26 @@ impl Backend {
     }
 
     fn publish_models(&self) {
+        let lang = self.lang;
         let default_id = self.settings.default_model_id.clone();
         let rows: Vec<ModelRow> = self
             .models
             .iter()
-            .map(|m| ModelRow {
-                id: m.id.clone().into(),
-                name: m.file_name.clone().into(),
-                size: fmt_size(m.size_bytes).into(),
-                status: if m.status.is_empty() { "unverified".into() } else { m.status.clone().into() },
-                message: m.message.clone().into(),
-                is_default: m.id == default_id,
+            .map(|m| {
+                let status = if m.status.is_empty() {
+                    "unverified".to_string()
+                } else {
+                    m.status.clone()
+                };
+                ModelRow {
+                    id: m.id.clone().into(),
+                    name: m.file_name.clone().into(),
+                    size: fmt_size(m.size_bytes).into(),
+                    status_label: tr(lang, &status).into(),
+                    status: status.into(),
+                    message: m.message.clone().into(),
+                    is_default: m.id == default_id,
+                }
             })
             .collect();
         let default_name = self
@@ -1412,7 +1601,7 @@ impl Backend {
             .iter()
             .find(|m| m.id == default_id)
             .map(|m| m.file_name.clone())
-            .unwrap_or_else(|| "none".to_string());
+            .unwrap_or_else(|| tr(lang, "none").to_string());
         let models_dir = self.models_dir.clone();
         let has_default = self.models.iter().any(|m| m.id == default_id);
         ui_call(&self.ui, move |ui| {
@@ -1426,13 +1615,15 @@ impl Backend {
     }
 
     async fn fetch_devices(&mut self) {
-        if let Ok(Response::Devices { devices }) = svc_timeout(Request::GetDevices, Duration::from_secs(60)).await {
+        if let Ok(Response::Devices { devices }) =
+            svc_timeout(self.lang, Request::GetDevices, Duration::from_secs(60)).await
+        {
             self.devices = devices;
         }
     }
 
     async fn fetch_monitors(&mut self) {
-        if let Ok(Response::Monitors { monitors }) = svc(Request::GetMonitors).await {
+        if let Ok(Response::Monitors { monitors }) = svc(self.lang, Request::GetMonitors).await {
             let changed = monitors.len() != self.monitors.len()
                 || monitors
                     .iter()
@@ -1470,29 +1661,34 @@ impl Backend {
     }
 
     async fn fetch_metrics(&mut self) {
-        if let Ok(Response::Metrics { metrics }) = svc(Request::GetSystemMetrics).await {
-            let text = format!(
-                "CPU {:.1}% • RAM {:.0} MB free of {} MB • idle {}s • power: {}",
-                metrics.cpu_percent,
-                metrics.avail_ram_mb,
-                metrics.total_ram_mb,
-                metrics.idle_secs,
-                if metrics.on_battery {
-                    match metrics.battery_percent {
-                        Some(p) => format!("battery {p}%"),
-                        None => "battery".to_string(),
-                    }
-                } else {
-                    "AC".to_string()
+        if let Ok(Response::Metrics { metrics }) = svc(self.lang, Request::GetSystemMetrics).await {
+            let lang = self.lang;
+            let power = if metrics.on_battery {
+                match metrics.battery_percent {
+                    Some(p) => tr_fmt(lang, "battery {p}%", &[("p", &p)]),
+                    None => tr(lang, "battery").to_string(),
                 }
+            } else {
+                tr(lang, "AC").to_string()
+            };
+            let text = tr_fmt(
+                lang,
+                "CPU {cpu}% • RAM {ram} MB free of {total} MB • idle {idle}s • power: {power}",
+                &[
+                    ("cpu", &format!("{:.1}", metrics.cpu_percent)),
+                    ("ram", &format!("{:.0}", metrics.avail_ram_mb)),
+                    ("total", &metrics.total_ram_mb),
+                    ("idle", &metrics.idle_secs),
+                    ("power", &power),
+                ],
             );
             ui_call(&self.ui, move |ui| ui.set_metrics_text(text.into()));
         }
     }
 
     async fn fetch_app_metrics(&mut self) {
-        if let Ok(Response::AppMetrics { metrics }) = svc(Request::GetAppMetrics).await {
-            let text = format_app_metrics(&metrics);
+        if let Ok(Response::AppMetrics { metrics }) = svc(self.lang, Request::GetAppMetrics).await {
+            let text = format_app_metrics(self.lang, &metrics);
             ui_call(&self.ui, move |ui| {
                 ui.set_app_monitor_text(text.into());
             });
@@ -1500,7 +1696,7 @@ impl Backend {
     }
 
     async fn fetch_logs(&mut self) {
-        if let Ok(Response::Logs { lines }) = svc(Request::GetLogs { lines: Some(300) }).await {
+        if let Ok(Response::Logs { lines }) = svc(self.lang, Request::GetLogs { lines: Some(300) }).await {
             let tail: Vec<SharedString> = lines.into_iter().rev().take(300).collect::<Vec<_>>().into_iter().rev().map(SharedString::from).collect();
             ui_call(&self.ui, move |ui| {
                 ui.set_log_lines(ModelRc::new(VecModel::from(tail)));
@@ -1509,13 +1705,14 @@ impl Backend {
     }
 
     async fn fetch_schedules(&mut self) {
-        if let Ok(Response::Schedules { schedules }) = svc(Request::GetSchedules).await {
+        if let Ok(Response::Schedules { schedules }) = svc(self.lang, Request::GetSchedules).await {
             self.schedules = schedules;
             self.push_schedules_ui();
         }
     }
 
     fn push_schedules_ui(&self) {
+        let lang = self.lang;
         let rows: Vec<ScheduleRow> = self
             .schedules
             .iter()
@@ -1523,7 +1720,8 @@ impl Backend {
                 id: s.id.clone().into(),
                 name: s.name.clone().into(),
                 mode: s.mode.clone().into(),
-                summary: schedule_summary(s).into(),
+                mode_label: tr(lang, s.mode.as_str()).into(),
+                summary: schedule_summary(lang, s).into(),
                 next: fmt_next_run(&s.next_run_at).into(),
                 enabled: s.enabled,
             })
@@ -1534,11 +1732,12 @@ impl Backend {
     }
 
     fn push_categories_ui(&self) {
+        let lang = self.lang;
         let rows: Vec<ToggleRow> = RANDOM_CATEGORIES
             .iter()
             .map(|c| ToggleRow {
                 key: (*c).into(),
-                label: (*c).into(),
+                label: tr(lang, c).into(),
                 on: self.selected_categories.contains(*c),
             })
             .collect();
@@ -1548,7 +1747,7 @@ impl Backend {
     }
 
     async fn refresh_jobs(&mut self) {
-        let jobs = match svc(Request::GetJobs { limit: Some(40) }).await {
+        let jobs = match svc(self.lang, Request::GetJobs { limit: Some(40) }).await {
             Ok(Response::Jobs { jobs }) => jobs,
             _ => return,
         };
@@ -1595,9 +1794,10 @@ impl Backend {
                 JobRow {
                     id: j.id.clone().into(),
                     title: truncate(&j.params.prompt, 90).into(),
+                    status_label: tr(self.lang, j.status.as_str()).into(),
                     status: j.status.as_str().into(),
                     progress: if matches!(j.status, JobStatus::Running) { progress_frac(j) } else { 0.0 },
-                    detail: job_detail(j).into(),
+                    detail: job_detail(self.lang, j).into(),
                     can_cancel: matches!(j.status, JobStatus::Running),
                     can_retry: terminal,
                     can_remove: terminal || matches!(j.status, JobStatus::Queued),
@@ -1615,7 +1815,7 @@ impl Backend {
             limit: 80,
             offset: 0,
         };
-        let items = match svc(Request::GetHistory { query }).await {
+        let items = match svc(self.lang, Request::GetHistory { query }).await {
             Ok(Response::History { items }) => items,
             _ => return,
         };
@@ -1662,13 +1862,14 @@ impl Backend {
     }
 
     fn publish_history(&self) {
+        let lang = self.lang;
         let rows: Vec<HistPlain> = self
             .history
             .iter()
             .map(|r| HistPlain {
                 id: r.id.clone(),
                 prompt: truncate(&r.prompt, 400),
-                meta: history_meta(r),
+                meta: history_meta(lang, r),
                 path: r.image_path.clone(),
                 status: r.status.clone(),
                 thumb: self.thumb_cache.get(&r.id).cloned(),
@@ -1709,11 +1910,11 @@ impl Backend {
         let title = std::path::Path::new(&rec.image_path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Generated image".to_string());
+            .unwrap_or_else(|| tr(self.lang, "Generated image").to_string());
         self.spawn_preview(
             rec.image_path.clone(),
             title,
-            history_meta(&rec),
+            history_meta(self.lang, &rec),
             rec.prompt.clone(),
             announce,
             navigate,
@@ -1753,25 +1954,25 @@ impl Backend {
             Msg::Generate(form) => self.handle_generate(form).await,
             Msg::CancelActive => {
                 let id = self.active_job_id.clone().unwrap_or_default();
-                match svc(Request::CancelGeneration { job_id: id }).await {
+                match svc(self.lang, Request::CancelGeneration { job_id: id }).await {
                     Ok(_) => {
-                        self.toast("Cancellation requested");
+                        self.toast(tr(self.lang, "Cancellation requested"));
                     }
                     Err(e) => self.toast(e),
                 }
                 self.refresh_jobs().await;
             }
-            Msg::RetryJob(id) => match svc(Request::RetryJob { job_id: id }).await {
+            Msg::RetryJob(id) => match svc(self.lang, Request::RetryJob { job_id: id }).await {
                 Ok(Response::Job { job }) => {
                     let _ = job;
-                    self.toast("Job queued again");
+                    self.toast(tr(self.lang, "Job queued again"));
                 }
                 Ok(_) => {}
                 Err(e) => self.toast(e),
             },
-            Msg::RemoveJob(id) => match svc(Request::RemoveJob { job_id: id }).await {
+            Msg::RemoveJob(id) => match svc(self.lang, Request::RemoveJob { job_id: id }).await {
                 Ok(_) => {
-                    self.toast("Job removed");
+                    self.toast(tr(self.lang, "Job removed"));
                     self.last_jobs_sig.clear();
                     self.refresh_jobs().await;
                 }
@@ -1779,7 +1980,7 @@ impl Backend {
             },
             Msg::ApplyPreview => {
                 if self.preview_path.is_empty() {
-                    self.toast("Generate or select an image first");
+                    self.toast(tr(self.lang, "Generate or select an image first"));
                 } else {
                     self.apply_wallpaper(self.preview_path.clone()).await;
                 }
@@ -1788,45 +1989,55 @@ impl Backend {
                 if let Some(rec) = self.history.iter().find(|h| h.id == id).cloned() {
                     self.apply_wallpaper(rec.image_path).await;
                 } else {
-                    self.toast("The history entry no longer exists");
+                    self.toast(tr(self.lang, "The history entry no longer exists"));
                 }
             }
             Msg::CopyPrompt(text) => {
                 if text.trim().is_empty() {
-                    self.toast("Nothing to copy: the prompt is empty");
+                    self.toast(tr(self.lang, "Nothing to copy: the prompt is empty"));
                 } else {
                     match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-                        Ok(_) => self.toast("Prompt copied to the clipboard"),
-                        Err(e) => self.toast(format!("Could not access the clipboard: {e}")),
+                        Ok(_) => self.toast(tr(self.lang, "Prompt copied to the clipboard")),
+                        Err(e) => {
+                            let e = e.to_string();
+                            self.toast(tr_fmt(
+                                self.lang,
+                                "Could not access the clipboard: {error}",
+                                &[("error", &e)],
+                            ));
+                        }
                     }
                 }
             }
             Msg::SaveImage => {
                 if self.preview_path.is_empty() {
-                    self.toast("Generate or select an image first");
+                    self.toast(tr(self.lang, "Generate or select an image first"));
                 } else {
                     let src = PathBuf::from(&self.preview_path);
-                    let name = src
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "wallpaper.png".to_string());
-                    if let Some(dest) = rfd::FileDialog::new()
-                        .set_title("Save wallpaper image")
-                        .set_file_name(&name)
-                        .add_filter("PNG image", &["png"])
-                        .add_filter("JPEG image", &["jpg", "jpeg"])
-                        .save_file()
-                    {
-                        match std::fs::copy(&src, &dest) {
-                            Ok(_) => self.toast(format!("Image saved to {}", dest.display())),
-                            Err(e) => self.toast(format!("Could not save the image: {e}")),
-                        }
+                    let fallback = format!(
+                        "wallpaperai-{}.png",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    );
+                    self.save_image_file(&src, &fallback);
+                }
+            }
+            Msg::SaveHistoryImage(id) => {
+                let rec = match self.history.iter().find(|h| h.id == id).cloned() {
+                    Some(rec) => Some(rec),
+                    None => self.find_history_record(id.as_str()).await,
+                };
+                match rec {
+                    Some(rec) => {
+                        let src = PathBuf::from(&rec.image_path);
+                        let fallback = format!("wallpaperai-{}.png", id);
+                        self.save_image_file(&src, &fallback);
                     }
+                    None => self.toast(tr(self.lang, "The history entry no longer exists")),
                 }
             }
             Msg::CopyImage => {
                 if self.preview_path.is_empty() {
-                    self.toast("Generate or select an image first");
+                    self.toast(tr(self.lang, "Generate or select an image first"));
                 } else {
                     match image::open(&self.preview_path) {
                         Ok(img) => {
@@ -1838,17 +2049,31 @@ impl Backend {
                                 bytes: std::borrow::Cow::Owned(rgba.into_raw()),
                             };
                             match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
-                                Ok(_) => self.toast("Image copied to the clipboard"),
-                                Err(e) => self.toast(format!("Could not copy the image: {e}")),
+                                Ok(_) => self.toast(tr(self.lang, "Image copied to the clipboard")),
+                                Err(e) => {
+                                    let e = e.to_string();
+                                    self.toast(tr_fmt(
+                                        self.lang,
+                                        "Could not copy the image: {error}",
+                                        &[("error", &e)],
+                                    ));
+                                }
                             }
                         }
-                        Err(e) => self.toast(format!("Could not read the image: {e}")),
+                        Err(e) => {
+                            let e = e.to_string();
+                            self.toast(tr_fmt(
+                                self.lang,
+                                "Could not read the image: {error}",
+                                &[("error", &e)],
+                            ));
+                        }
                     }
                 }
             }
             Msg::ViewDetails(text) => {
                 rfd::MessageDialog::new()
-                    .set_title("Image details")
+                    .set_title(tr(self.lang, "Image details"))
                     .set_description(&text)
                     .set_level(rfd::MessageLevel::Info)
                     .set_buttons(rfd::MessageButtons::Ok)
@@ -1875,7 +2100,14 @@ impl Backend {
                 let _ = std::fs::create_dir_all(&dir);
                 match std::process::Command::new("explorer.exe").arg(&dir).spawn() {
                     Ok(_) => {}
-                    Err(e) => self.toast(format!("Could not open the folder: {e}")),
+                    Err(e) => {
+                        let e = e.to_string();
+                        self.toast(tr_fmt(
+                            self.lang,
+                            "Could not open the folder: {error}",
+                            &[("error", &e)],
+                        ));
+                    }
                 }
             }
             Msg::SelectHistory(id) => {
@@ -1886,7 +2118,7 @@ impl Backend {
                 }
             }
             Msg::DeleteHistory(id) => {
-                match svc(Request::DeleteHistory { id: id.clone(), delete_file: true }).await {
+                match svc(self.lang, Request::DeleteHistory { id: id.clone(), delete_file: true }).await {
                     Ok(_) => {
                         if let Some(rec) = self.history.iter().find(|h| h.id == id) {
                             if rec.image_path == self.preview_path {
@@ -1902,7 +2134,7 @@ impl Backend {
                         }
                         self.last_hist_sig.clear();
                         self.refresh_history().await;
-                        self.toast("History entry deleted (image file removed)");
+                        self.toast(tr(self.lang, "History entry deleted (image file removed)"));
                     }
                     Err(e) => self.toast(e),
                 }
@@ -1935,19 +2167,19 @@ impl Backend {
                     ui_call(&self.ui, move |ui| apply_schedule_to_form(ui, &s2));
                     self.publish_loras_ui();
                 } else {
-                    self.toast("Schedule not found");
+                    self.toast(tr(self.lang, "Schedule not found"));
                 }
             }
             Msg::SaveSchedule(form) => self.save_schedule(form).await,
-            Msg::RunSchedule(id) => match svc(Request::RunScheduleNow { id }).await {
+            Msg::RunSchedule(id) => match svc(self.lang, Request::RunScheduleNow { id }).await {
                 Ok(_) => {
-                    self.toast("Schedule queued for immediate execution");
+                    self.toast(tr(self.lang, "Schedule queued for immediate execution"));
                     self.last_jobs_sig.clear();
                     self.refresh_jobs().await;
                 }
                 Err(e) => self.toast(e),
             },
-            Msg::DeleteSchedule(id) => match svc(Request::DeleteSchedule { id: id.clone() }).await {
+            Msg::DeleteSchedule(id) => match svc(self.lang, Request::DeleteSchedule { id: id.clone() }).await {
                 Ok(_) => {
                     self.schedules.retain(|s| s.id != id);
                     if self.edit_schedule_id == id {
@@ -1955,7 +2187,7 @@ impl Backend {
                         ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
                     }
                     self.push_schedules_ui();
-                    self.toast("Schedule deleted");
+                    self.toast(tr(self.lang, "Schedule deleted"));
                 }
                 Err(e) => self.toast(e),
             },
@@ -1969,15 +2201,18 @@ impl Backend {
             }
             Msg::TogglePause => {
                 let paused = !self.scheduler_paused;
-                match svc(Request::PauseScheduling { paused }).await {
+                match svc(self.lang, Request::PauseScheduling { paused }).await {
                     Ok(_) => {
                         self.scheduler_paused = paused;
                         ui_call(&self.ui, move |ui| ui.set_scheduler_paused(paused));
-                        self.toast(if paused {
-                            "Scheduler paused: scheduled jobs will not start"
-                        } else {
-                            "Scheduler resumed"
-                        });
+                        self.toast(tr(
+                            self.lang,
+                            if paused {
+                                "Scheduler paused: scheduled jobs will not start"
+                            } else {
+                                "Scheduler resumed"
+                            },
+                        ));
                     }
                     Err(e) => self.toast(e),
                 }
@@ -1992,21 +2227,32 @@ impl Backend {
                     if self.settings.default_model_id != old_default {
                         self.publish_models();
                     }
-                    self.toast(format!("Model imported and validated: {message}"));
+                    let message = message.clone();
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "Model imported and validated: {message}",
+                        &[("message", &message)],
+                    ));
                     self.finish_first_run().await;
                 } else {
                     self.fetch_models().await;
-                    self.toast(format!("Model import failed: {message}"));
+                    let message = message.clone();
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "Model import failed: {message}",
+                        &[("message", &message)],
+                    ));
                 }
             }
             Msg::SetDefaultModel(id) => {
                 let mut s = self.settings.clone();
                 s.default_model_id = id;
-                match svc(Request::UpdateSettings { settings: s }).await {
+                match svc(self.lang, Request::UpdateSettings { settings: s }).await {
                     Ok(Response::Settings { settings }) => {
                         self.settings = settings;
+                        self.sync_language();
                         self.publish_models();
-                        self.toast("Default model updated");
+                        self.toast(tr(self.lang, "Default model updated"));
                     }
                     Ok(_) => {}
                     Err(e) => self.toast(e),
@@ -2016,18 +2262,26 @@ impl Backend {
             Msg::ProbeFinished { ok, message } => {
                 self.fetch_models().await;
                 if ok {
-                    self.toast(format!("Model validated: {message}"));
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "Model validated: {message}",
+                        &[("message", &message)],
+                    ));
                 } else {
-                    self.toast(format!("Validation failed: {message}"));
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "Validation failed: {message}",
+                        &[("message", &message)],
+                    ));
                 }
             }
-            Msg::RemoveModel(id) => match svc(Request::RemoveModel { model_id: id }).await {
+            Msg::RemoveModel(id) => match svc(self.lang, Request::RemoveModel { model_id: id }).await {
                 Ok(Response::Models { models, models_dir }) => {
                     self.models = models;
                     self.models_dir = models_dir;
                     self.fetch_settings().await;
                     self.publish_models();
-                    self.toast("Model removed from the library");
+                    self.toast(tr(self.lang, "Model removed from the library"));
                 }
                 Ok(_) => {}
                 Err(e) => self.toast(e),
@@ -2039,23 +2293,25 @@ impl Backend {
                 self.push_settings_ui();
                 self.push_categories_ui();
                 self.publish_models();
+                self.sync_history_after_retention_change().await;
                 self.sync_theme();
-                self.toast("Settings reloaded from the service");
+                self.toast(tr(self.lang, "Settings reloaded from the service"));
             }
             Msg::RefreshAll => {
-                ui_call(&self.ui, |ui| ui.set_toast("Refreshing…".into()));
+                let lang = self.lang;
+                ui_call(&self.ui, move |ui| ui.set_toast(tr(lang, "Refreshing…").into()));
                 self.connected = false; // force reconnect toast/state recompute
                 self.loaded = false;
                 self.last_jobs_sig.clear();
                 self.last_hist_sig.clear();
                 self.on_tick().await;
             }
-            Msg::RestartWorker => match svc(Request::RestartWorker).await {
-                Ok(_) => self.toast("Inference worker restart requested"),
+            Msg::RestartWorker => match svc(self.lang, Request::RestartWorker).await {
+                Ok(_) => self.toast(tr(self.lang, "Inference worker restart requested")),
                 Err(e) => self.toast(e),
             },
-            Msg::RestoreWallpaper => match svc(Request::RestorePreviousWallpaper).await {
-                Ok(_) => self.toast("Previous wallpaper restore requested"),
+            Msg::RestoreWallpaper => match svc(self.lang, Request::RestorePreviousWallpaper).await {
+                Ok(_) => self.toast(tr(self.lang, "Previous wallpaper restore requested")),
                 Err(e) => self.toast(e),
             },
             Msg::ToggleGenLora(id) => {
@@ -2080,7 +2336,7 @@ impl Backend {
                 set_lora_sel_weight(&mut self.default_loras_sel, &id, &w);
             }
             Msg::ImportLora(path) => self.start_import_lora(path),
-            Msg::RemoveLora(id) => match svc(Request::RemoveLora { lora_id: id.clone() }).await {
+            Msg::RemoveLora(id) => match svc(self.lang, Request::RemoveLora { lora_id: id.clone() }).await {
                 Ok(Response::Loras { loras, loras_dir }) => {
                     self.loras = loras;
                     self.loras_dir = loras_dir;
@@ -2090,17 +2346,25 @@ impl Backend {
                     self.push_settings_ui();
                     self.fetch_schedules().await;
                     self.fetch_loras().await;
-                    self.toast("LoRA adapter removed");
+                    self.toast(tr(self.lang, "LoRA adapter removed"));
                 }
-                Ok(_) => self.toast("Unexpected response from the service"),
+                Ok(_) => self.toast(tr(self.lang, "Unexpected response from the service")),
                 Err(e) => self.toast(e),
             },
             Msg::LoraOpFinished { ok, message } => {
                 self.fetch_loras().await;
                 if ok {
-                    self.toast(format!("LoRA imported: {message}"));
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "LoRA imported: {message}",
+                        &[("message", &message)],
+                    ));
                 } else {
-                    self.toast(format!("LoRA import failed: {message}"));
+                    self.toast(tr_fmt(
+                        self.lang,
+                        "LoRA import failed: {message}",
+                        &[("message", &message)],
+                    ));
                 }
             }
             Msg::PreviewReady {
@@ -2126,16 +2390,98 @@ impl Backend {
                     }
                 });
                 if announce {
-                    self.toast("Wallpaper generated");
+                    self.toast(tr(self.lang, "Wallpaper generated"));
                 }
             }
             Msg::ThumbsReady(items) => self.on_thumbs_ready(items).await,
         }
     }
 
+    /// Find a history record by id, falling back to the service when the
+    /// locally cached list is stale.
+    async fn find_history_record(&self, id: &str) -> Option<HistoryRecord> {
+        let mut offset = 0u32;
+        loop {
+            let query = HistoryQuery {
+                text: String::new(),
+                limit: 500,
+                offset,
+            };
+            match svc(self.lang, Request::GetHistory { query }).await {
+                Ok(Response::History { items }) => {
+                    if let Some(rec) = items.iter().find(|h| h.id == id).cloned() {
+                        return Some(rec);
+                    }
+                    if items.len() < 500 || offset >= 5000 {
+                        return None;
+                    }
+                    offset += 500;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Shared "Save image" flow: verify the source exists, ask for a target
+    /// with the native file dialog and copy the image there.
+    fn save_image_file(&mut self, src: &Path, fallback_name: &str) {
+        let lang = self.lang;
+        if !src.is_file() {
+            self.toast(tr(lang, "The image file does not exist"));
+            return;
+        }
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| fallback_name.to_string());
+        let Some(mut dest) = rfd::FileDialog::new()
+            .set_title(tr(lang, "Save wallpaper image"))
+            .set_file_name(&name)
+            .add_filter(tr(lang, "PNG image"), &["png"])
+            .add_filter(tr(lang, "JPEG image"), &["jpg", "jpeg"])
+            .save_file()
+        else {
+            return;
+        };
+        if dest.extension().map_or(true, |ext| ext.is_empty()) {
+            dest.set_extension("png");
+        }
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    let e = e.to_string();
+                    self.toast(tr_fmt(
+                        lang,
+                        "Could not create the destination folder: {error}",
+                        &[("error", &e)],
+                    ));
+                    return;
+                }
+            }
+        }
+        match std::fs::copy(src, &dest) {
+            Ok(_) => {
+                let path = dest.display().to_string();
+                self.toast(tr_fmt(lang, "Image saved to {path}", &[("path", &path)]));
+            }
+            Err(e) => {
+                let e = e.to_string();
+                self.toast(tr_fmt(
+                    lang,
+                    "Could not save the image: {error}",
+                    &[("error", &e)],
+                ));
+            }
+        }
+    }
+
     async fn apply_wallpaper(&mut self, path: String) {
-        match svc(Request::ApplyWallpaper { path, fit: None, monitor_id: None }).await {
-            Ok(_) => self.toast("Wallpaper apply requested — the desktop agent will apply it in a moment"),
+        match svc(self.lang, Request::ApplyWallpaper { path, fit: None, monitor_id: None }).await {
+            Ok(_) => self.toast(tr(
+                self.lang,
+                "Wallpaper apply requested — the desktop agent will apply it in a moment",
+            )),
             Err(e) => self.toast(e),
         }
     }
@@ -2145,7 +2491,7 @@ impl Backend {
         // row model is not mutated by text edits, so use the raw selection.
         let mut form = form;
         form.loras = self.gen_loras.clone();
-        let params = match build_generation_params(&form, &self.settings) {
+        let params = match build_generation_params(self.lang, &form, &self.settings) {
             Ok(p) => p,
             Err(e) => {
                 self.toast(e);
@@ -2153,15 +2499,15 @@ impl Backend {
             }
         };
         ui_call(&self.ui, |ui| ui.set_busy(true));
-        let res = svc(Request::GenerateImage { params, priority: Some(0) }).await;
+        let res = svc(self.lang, Request::GenerateImage { params, priority: Some(0) }).await;
         ui_call(&self.ui, |ui| ui.set_busy(false));
         match res {
             Ok(Response::Job { job }) => {
                 tracing::info!("Queued generation job {} ({}x{} x{} steps)", job.id, job.params.width, job.params.height, job.params.steps);
-                self.toast("Generation queued");
+                self.toast(tr(self.lang, "Generation queued"));
                 self.finish_first_run().await;
             }
-            Ok(_) => self.toast("Unexpected response from the service"),
+            Ok(_) => self.toast(tr(self.lang, "Unexpected response from the service")),
             Err(e) => self.toast(e),
         }
         self.last_jobs_sig.clear();
@@ -2172,31 +2518,49 @@ impl Backend {
         let mut form = form;
         form.default_loras = self.default_loras_sel.clone();
         let has_models = !self.models.is_empty();
-        let new_settings = match merge_settings_form(&self.settings, &form, has_models) {
+        let new_settings = match merge_settings_form(self.lang, &self.settings, &form, has_models) {
             Ok(s) => s,
             Err(e) => {
                 self.toast(e);
                 return;
             }
         };
-        match svc(Request::UpdateSettings { settings: new_settings }).await {
+        match svc(self.lang, Request::UpdateSettings { settings: new_settings }).await {
             Ok(Response::Settings { settings }) => {
                 self.close_to_tray
                     .store(settings.close_to_tray, std::sync::atomic::Ordering::Relaxed);
                 self.selected_categories = settings.random_categories.iter().cloned().collect();
                 self.settings = settings;
+                self.sync_language();
                 self.push_settings_ui();
                 self.push_categories_ui();
                 self.publish_models();
+                self.sync_history_after_retention_change().await;
                 self.sync_theme();
                 self.fetch_devices().await;
                 self.push_settings_ui_after_devices();
                 self.fetch_schedules().await;
                 ui_call(&self.ui, |ui| ui.set_first_run(false));
-                self.toast("Settings saved");
+                self.toast(tr(self.lang, "Settings saved"));
             }
-            Ok(_) => self.toast("Unexpected response from the service"),
+            Ok(_) => self.toast(tr(self.lang, "Unexpected response from the service")),
             Err(e) => self.toast(e),
+        }
+    }
+
+    /// After settings that may prune history are saved/reloaded, refresh the
+    /// history list and drop a preview whose image file was deleted.
+    async fn sync_history_after_retention_change(&mut self) {
+        self.refresh_history().await;
+        if !self.preview_path.is_empty() && !Path::new(&self.preview_path).is_file() {
+            self.preview_path.clear();
+            ui_call(&self.ui, |ui| {
+                ui.set_has_preview(false);
+                ui.set_preview_path("".into());
+                ui.set_preview_title("".into());
+                ui.set_preview_meta("".into());
+                ui.set_preview_prompt("".into());
+            });
         }
     }
 
@@ -2205,7 +2569,7 @@ impl Backend {
         // for fields the user may be editing.
         let s = self.settings.clone();
         let devices = self.devices.clone();
-        let summary = device_summary(&s, &devices);
+        let summary = device_summary(self.lang, &s, &devices);
         let list = device_list(&devices);
         ui_call(&self.ui, move |ui| {
             ui.set_set_device_summary(summary.into());
@@ -2217,10 +2581,38 @@ impl Backend {
         let mut form = form;
         form.loras = self.sch_loras.clone();
         let mode = form.mode.clone();
-        let interval = if form.interval.trim().is_empty() { 1440 } else { match parse_u32(&form.interval, "Interval") { Ok(v) => v, Err(e) => { self.toast(e); return; } } };
-        let width = match parse_opt_u32(&form.width, "Width") { Ok(v) => v, Err(e) => { self.toast(e); return; } };
-        let height = match parse_opt_u32(&form.height, "Height") { Ok(v) => v, Err(e) => { self.toast(e); return; } };
-        let steps = match parse_opt_u32(&form.steps, "Steps") { Ok(v) => v, Err(e) => { self.toast(e); return; } };
+        let interval = if form.interval.trim().is_empty() {
+            1440
+        } else {
+            match parse_u32(self.lang, &form.interval, tr(self.lang, "Interval")) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.toast(e);
+                    return;
+                }
+            }
+        };
+        let width = match parse_opt_u32(self.lang, &form.width, tr(self.lang, "Width")) {
+            Ok(v) => v,
+            Err(e) => {
+                self.toast(e);
+                return;
+            }
+        };
+        let height = match parse_opt_u32(self.lang, &form.height, tr(self.lang, "Height")) {
+            Ok(v) => v,
+            Err(e) => {
+                self.toast(e);
+                return;
+            }
+        };
+        let steps = match parse_opt_u32(self.lang, &form.steps, tr(self.lang, "Steps")) {
+            Ok(v) => v,
+            Err(e) => {
+                self.toast(e);
+                return;
+            }
+        };
 
         let mut params = ScheduleParams::default();
         params.date = form.date.trim().to_string();
@@ -2257,7 +2649,7 @@ impl Backend {
                 let weight = if w.trim().is_empty() {
                     1.0
                 } else {
-                    match parse_f32(w, "LoRA weight") {
+                    match parse_f32(self.lang, w, tr(self.lang, "LoRA weight")) {
                         Ok(v) => v,
                         Err(e) => {
                             self.toast(e);
@@ -2276,7 +2668,7 @@ impl Backend {
         };
         params.require_idle = form.require_idle;
         params.min_idle_minutes = if form.require_idle && !form.min_idle.trim().is_empty() {
-            match parse_u32(&form.min_idle, "Minimum idle minutes") {
+            match parse_u32(self.lang, &form.min_idle, tr(self.lang, "Minimum idle minutes")) {
                 Ok(v) => Some(v),
                 Err(e) => {
                     self.toast(e);
@@ -2290,7 +2682,7 @@ impl Backend {
         params.max_cpu_percent = if form.max_cpu.trim().is_empty() {
             0.0
         } else {
-            match parse_f32(&form.max_cpu, "Max CPU %") {
+            match parse_f32(self.lang, &form.max_cpu, tr(self.lang, "Max CPU %")) {
                 Ok(v) => v,
                 Err(e) => {
                     self.toast(e);
@@ -2301,7 +2693,7 @@ impl Backend {
         params.min_free_ram_mb = if form.min_ram.trim().is_empty() {
             0
         } else {
-            match parse_u64(&form.min_ram, "Minimum free RAM MB") {
+            match parse_u64(self.lang, &form.min_ram, tr(self.lang, "Minimum free RAM MB")) {
                 Ok(v) => v,
                 Err(e) => {
                     self.toast(e);
@@ -2342,7 +2734,7 @@ impl Backend {
         } else {
             Request::UpdateSchedule { schedule }
         };
-        match svc(req).await {
+        match svc(self.lang, req).await {
             Ok(Response::Schedules { schedules }) => {
                 self.schedules = schedules;
                 self.push_schedules_ui();
@@ -2350,27 +2742,38 @@ impl Backend {
                 self.sch_loras = lora_sel_from_refs(&self.settings.default_loras);
                 ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
                 self.publish_loras_ui();
-                self.toast(if creating { "Schedule created" } else { "Schedule updated" });
+                self.toast(tr(
+                    self.lang,
+                    if creating { "Schedule created" } else { "Schedule updated" },
+                ));
             }
-            Ok(_) => self.toast("Unexpected response from the service"),
+            Ok(_) => self.toast(tr(self.lang, "Unexpected response from the service")),
             Err(e) => self.toast(e),
         }
     }
 
     fn start_import(&mut self, path: String) {
         let tx = self.tx.clone();
-        self.toast("Importing model and validating it with the inference engine…");
+        let lang = self.lang;
+        self.toast(tr(lang, "Importing model and validating it with the inference engine…"));
         tokio::spawn(async move {
-            let res = svc_timeout(Request::ImportModel { path }, Duration::from_secs(900)).await;
+            let res = svc_timeout(lang, Request::ImportModel { path }, Duration::from_secs(900)).await;
             let (ok, message) = match res {
                 Ok(Response::Models { models, .. }) => {
                     let name = models
                         .last()
-                        .map(|m| format!("{} ({})", m.file_name, if m.status.is_empty() { "unverified" } else { &m.status }))
-                        .unwrap_or_else(|| "model".to_string());
+                        .map(|m| {
+                            let status = if m.status.is_empty() {
+                                "unverified".to_string()
+                            } else {
+                                m.status.clone()
+                            };
+                            format!("{} ({})", m.file_name, tr(lang, &status))
+                        })
+                        .unwrap_or_else(|| tr(lang, "model").to_string());
                     (true, name)
                 }
-                Ok(_) => (true, "model registered".to_string()),
+                Ok(_) => (true, tr(lang, "model registered").to_string()),
                 Err(e) => (false, e),
             };
             let _ = tx.send(Msg::ImportFinished { ok, message });
@@ -2379,18 +2782,26 @@ impl Backend {
 
     fn start_import_lora(&mut self, path: String) {
         let tx = self.tx.clone();
-        self.toast("Importing LoRA adapter…");
+        let lang = self.lang;
+        self.toast(tr(lang, "Importing LoRA adapter…"));
         tokio::spawn(async move {
-            let res = svc_timeout(Request::ImportLora { path }, Duration::from_secs(300)).await;
+            let res = svc_timeout(lang, Request::ImportLora { path }, Duration::from_secs(300)).await;
             let (ok, message) = match res {
                 Ok(Response::Loras { loras, .. }) => {
                     let name = loras
                         .last()
-                        .map(|l| format!("{} ({})", l.name, if l.status.is_empty() { "unverified" } else { &l.status }))
-                        .unwrap_or_else(|| "LoRA adapter".to_string());
+                        .map(|l| {
+                            let status = if l.status.is_empty() {
+                                "unverified".to_string()
+                            } else {
+                                l.status.clone()
+                            };
+                            format!("{} ({})", l.name, tr(lang, &status))
+                        })
+                        .unwrap_or_else(|| tr(lang, "LoRA adapter").to_string());
                     (true, name)
                 }
-                Ok(_) => (true, "LoRA adapter registered".to_string()),
+                Ok(_) => (true, tr(lang, "LoRA adapter registered").to_string()),
                 Err(e) => (false, e),
             };
             let _ = tx.send(Msg::LoraOpFinished { ok, message });
@@ -2399,19 +2810,24 @@ impl Backend {
 
     fn start_probe(&mut self, id: String) {
         let tx = self.tx.clone();
-        self.toast("Validating the model with the inference engine (this can take a while)…");
+        let lang = self.lang;
+        self.toast(tr(lang, "Validating the model with the inference engine (this can take a while)…"));
         tokio::spawn(async move {
-            let res = svc_timeout(Request::ProbeModel { model_id: id }, Duration::from_secs(700)).await;
+            let res = svc_timeout(lang, Request::ProbeModel { model_id: id }, Duration::from_secs(700)).await;
             let (ok, message) = match res {
                 Ok(Response::ProbeResult { ok, model_name, message }) => {
                     let msg = if message.is_empty() {
-                        if ok { format!("loaded as {model_name}") } else { "the engine could not load the model".to_string() }
+                        if ok {
+                            tr_fmt(lang, "loaded as {model_name}", &[("model_name", &model_name)])
+                        } else {
+                            tr(lang, "the engine could not load the model").to_string()
+                        }
                     } else {
                         message
                     };
                     (ok, msg)
                 }
-                Ok(_) => (false, "unexpected response from the service".to_string()),
+                Ok(_) => (false, tr(lang, "unexpected response from the service").to_string()),
                 Err(e) => (false, e),
             };
             let _ = tx.send(Msg::ProbeFinished { ok, message });
@@ -2433,80 +2849,186 @@ async fn ui_get_page(ui: &Weak<AppWindow>) -> i32 {
     rx.await.unwrap_or(0)
 }
 
-fn build_status_info(s: &ServiceStatus) -> String {
+fn build_status_info(lang: Lang, s: &ServiceStatus) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "Service: Running (v{}) — uptime {} — host {}\n",
-        s.version,
-        fmt_uptime(s.uptime_secs),
-        s.service_host
+    let uptime = fmt_uptime(s.uptime_secs);
+    out.push_str(&tr_fmt(
+        lang,
+        "Service: Running (v{version}) — uptime {uptime} — host {host}\n",
+        &[
+            ("version", &s.version),
+            ("uptime", &uptime),
+            ("host", &s.service_host),
+        ],
     ));
-    out.push_str(&format!(
-        "Worker: {} — stage: {} — restarts: {} — loaded model: {}\n",
-        if s.worker.alive { format!("alive (pid {})", s.worker.pid.unwrap_or(0)) } else { "not running".to_string() },
-        if s.worker.stage.is_empty() { "idle" } else { &s.worker.stage },
-        s.worker.restarts,
-        s.worker.loaded_model.as_deref().unwrap_or("none")
+    let worker_status = if s.worker.alive {
+        tr_fmt(
+            lang,
+            "alive (pid {pid})",
+            &[("pid", &s.worker.pid.unwrap_or(0))],
+        )
+    } else {
+        tr(lang, "not running").to_string()
+    };
+    let stage = if s.worker.stage.is_empty() {
+        tr(lang, "idle")
+    } else {
+        s.worker.stage.as_str()
+    };
+    let loaded_model = s.worker.loaded_model.as_deref().unwrap_or(tr(lang, "none"));
+    let restarts = s.worker.restarts;
+    out.push_str(&tr_fmt(
+        lang,
+        "Worker: {worker} — stage: {stage} — restarts: {restarts} — loaded model: {model}\n",
+        &[
+            ("worker", &worker_status),
+            ("stage", &stage),
+            ("restarts", &restarts),
+            ("model", &loaded_model),
+        ],
     ));
     if let Some(err) = &s.worker.last_error {
-        out.push_str(&format!("Worker last error: {err}\n"));
+        out.push_str(&tr_fmt(
+            lang,
+            "Worker last error: {error}\n",
+            &[("error", err)],
+        ));
     }
     match &s.active_job {
-        Some(a) => out.push_str(&format!(
-            "Active job: {} — {} ({}) — {}×{} • {} steps • {} elapsed\n",
-            a.id,
-            a.stage,
-            truncate(&a.params.prompt, 60),
-            a.params.width,
-            a.params.height,
-            a.params.steps,
-            fmt_ms(a.elapsed_ms)
-        )),
-        None => out.push_str("Active job: none\n"),
-    }
-    out.push_str(&format!("Queue: {} job(s) waiting\n", s.queued_jobs.len()));
-    out.push_str(&format!(
-        "Scheduler: {}\n",
-        if s.scheduler_paused { "paused" } else { "active" }
-    ));
-    out.push_str(&format!(
-        "Desktop agent: {}\n",
-        if s.agent_online { "online (interactive session)" } else { "offline (wallpaper apply is queued until it is running)" }
-    ));
-    out.push_str(&format!(
-        "Interactive user: {}{}\n",
-        if s.active_user.is_empty() {
-            "none".to_string()
-        } else {
-            format!(
-                "{} (session {}){}",
-                s.active_user,
-                s.active_session.unwrap_or(0),
-                if s.session_locked { " — desktop locked" } else { "" }
-            )
-        },
-        if s.presence_detail.is_empty() || s.active_user.is_empty() {
-            String::new()
-        } else {
-            format!(" — {}", s.presence_detail)
+        Some(a) => {
+            let prompt = truncate(&a.params.prompt, 60);
+            let elapsed = fmt_ms(a.elapsed_ms);
+            out.push_str(&tr_fmt(
+                lang,
+                "Active job: {id} — {stage} ({prompt}) — {width}×{height} • {steps} steps • {elapsed} elapsed\n",
+                &[
+                    ("id", &a.id),
+                    ("stage", &a.stage),
+                    ("prompt", &prompt),
+                    ("width", &a.params.width),
+                    ("height", &a.params.height),
+                    ("steps", &a.params.steps),
+                    ("elapsed", &elapsed),
+                ],
+            ));
         }
+        None => out.push_str(tr(lang, "Active job: none\n")),
+    }
+    out.push_str(&tr_fmt(
+        lang,
+        "Queue: {count} job(s) waiting\n",
+        &[("count", &s.queued_jobs.len())],
     ));
-    out.push_str(&format!(
-        "Wallpaper: {}{}{}\n",
-        s.wallpaper
-            .last_applied_path
-            .as_deref()
-            .map(|p| format!("last applied {} at {}", std::path::Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p), s.wallpaper.last_applied_at.clone().map(|t| local_time(&t)).unwrap_or_default()))
-            .unwrap_or_else(|| "not applied yet".to_string()),
-        if s.wallpaper.pending { " — apply pending" } else { "" },
-        s.wallpaper.last_error.as_deref().map(|e| format!(" — last error: {e}")).unwrap_or_default()
+    let scheduler = if s.scheduler_paused {
+        tr(lang, "paused")
+    } else {
+        tr(lang, "active")
+    };
+    out.push_str(&tr_fmt(
+        lang,
+        "Scheduler: {state}\n",
+        &[("state", &scheduler)],
     ));
-    out.push_str(&format!("Backend: {}\n", s.device_summary));
-    out.push_str(&format!("Model: {}", s.model_summary));
+    let agent = if s.agent_online {
+        tr(lang, "online (interactive session)")
+    } else {
+        tr(lang, "offline (wallpaper apply is queued until it is running)")
+    };
+    out.push_str(&tr_fmt(
+        lang,
+        "Desktop agent: {state}\n",
+        &[("state", &agent)],
+    ));
+    let user = if s.active_user.is_empty() {
+        tr(lang, "none").to_string()
+    } else {
+        let session = s.active_session.unwrap_or(0);
+        let locked = if s.session_locked {
+            tr(lang, " — desktop locked")
+        } else {
+            ""
+        };
+        tr_fmt(
+            lang,
+            "{user} (session {session}){locked}",
+            &[
+                ("user", &s.active_user),
+                ("session", &session),
+                ("locked", &locked),
+            ],
+        )
+    };
+    let detail = if s.presence_detail.is_empty() || s.active_user.is_empty() {
+        String::new()
+    } else {
+        tr_fmt(
+            lang,
+            " — {detail}",
+            &[("detail", &s.presence_detail)],
+        )
+    };
+    out.push_str(&tr_fmt(
+        lang,
+        "Interactive user: {user}{detail}\n",
+        &[("user", &user), ("detail", &detail)],
+    ));
+    let wallpaper_state = s
+        .wallpaper
+        .last_applied_path
+        .as_deref()
+        .map(|p| {
+            let name = Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(p)
+                .to_string();
+            let time = s
+                .wallpaper
+                .last_applied_at
+                .clone()
+                .map(|t| local_time(&t))
+                .unwrap_or_default();
+            tr_fmt(
+                lang,
+                "last applied {name} at {time}",
+                &[("name", &name), ("time", &time)],
+            )
+        })
+        .unwrap_or_else(|| tr(lang, "not applied yet").to_string());
+    let pending = if s.wallpaper.pending {
+        tr(lang, " — apply pending")
+    } else {
+        ""
+    };
+    let error = s
+        .wallpaper
+        .last_error
+        .as_deref()
+        .map(|e| tr_fmt(lang, " — last error: {error}", &[("error", &e)]))
+        .unwrap_or_default();
+    out.push_str(&tr_fmt(
+        lang,
+        "Wallpaper: {state}{pending}{error}\n",
+        &[
+            ("state", &wallpaper_state),
+            ("pending", &pending),
+            ("error", &error),
+        ],
+    ));
+    out.push_str(&tr_fmt(
+        lang,
+        "Backend: {summary}\n",
+        &[("summary", &s.device_summary)],
+    ));
+    out.push_str(&tr_fmt(
+        lang,
+        "Model: {summary}",
+        &[("summary", &s.model_summary)],
+    ));
     out
 }
 
-fn device_summary(s: &Settings, devices: &[DeviceInfo]) -> String {
+fn device_summary(lang: Lang, s: &Settings, devices: &[DeviceInfo]) -> String {
     if !s.device.trim().is_empty() {
         if let Some(d) = devices
             .iter()
@@ -2514,15 +3036,19 @@ fn device_summary(s: &Settings, devices: &[DeviceInfo]) -> String {
         {
             return d.description.clone();
         }
-        return format!("{} (not detected)", s.device);
+        return tr_fmt(
+            lang,
+            "{device} (not detected)",
+            &[("device", &s.device)],
+        );
     }
     if let Some(d) = devices.iter().find(|d| s.backend == "auto" || d.backend == s.backend) {
         return d.description.clone();
     }
     if devices.is_empty() {
-        "no devices detected".to_string()
+        tr(lang, "no devices detected").to_string()
     } else {
-        format!("automatic ({})", devices[0].id)
+        tr_fmt(lang, "automatic ({id})", &[("id", &devices[0].id)])
     }
 }
 
@@ -2534,12 +3060,31 @@ fn device_list(devices: &[DeviceInfo]) -> String {
         .join("; ")
 }
 
-fn schedule_summary(s: &Schedule) -> String {
+fn view_details_text(lang: Lang, title: &str, meta: &str, prompt: &str, path: &str) -> String {
+    tr_fmt(
+        lang,
+        "{title}\n{meta}\n\nPrompt:\n{prompt}\n\nFile:\n{path}",
+        &[
+            ("title", &title),
+            ("meta", &meta),
+            ("prompt", &prompt),
+            ("path", &path),
+        ],
+    )
+}
+
+fn schedule_summary(lang: Lang, s: &Schedule) -> String {
     let p = &s.params;
     let when = match s.mode.as_str() {
         "once" => format!("{} {}", p.date, p.time),
-        "daily" | "weekly" | "seasonal" => format!("at {}", p.time),
-        "random" | "interval" => format!("every {} min", p.interval_minutes),
+        "daily" | "weekly" | "seasonal" => {
+            tr_fmt(lang, "at {time}", &[("time", &p.time)])
+        }
+        "random" | "interval" => tr_fmt(
+            lang,
+            "every {minutes} min",
+            &[("minutes", &p.interval_minutes)],
+        ),
         _ => String::new(),
     };
     let prompt = match s.mode.as_str() {
@@ -2547,37 +3092,56 @@ fn schedule_summary(s: &Schedule) -> String {
             .custom_prompt
             .clone()
             .filter(|x| !x.trim().is_empty())
-            .unwrap_or_else(|| "random prompt from selected categories".to_string()),
+            .unwrap_or_else(|| {
+                tr(lang, "random prompt from selected categories").to_string()
+            }),
         "seasonal" => {
             if s.prompt.trim().is_empty() {
-                format!("built-in seasonal prompt ({})", p.season)
+                tr_fmt(
+                    lang,
+                    "built-in seasonal prompt ({season})",
+                    &[("season", &p.season)],
+                )
             } else {
                 s.prompt.clone()
             }
         }
         _ => s.prompt.clone(),
     };
+    let backend = p
+        .backend
+        .as_ref()
+        .map(|b| tr_fmt(lang, " • backend {backend}", &[("backend", b)]))
+        .unwrap_or_default();
+    let idle = if p.require_idle {
+        match p.min_idle_minutes {
+            Some(minutes) => tr_fmt(lang, " • idle {minutes}m", &[("minutes", &minutes)]),
+            None => tr(lang, " • idle globalm").to_string(),
+        }
+    } else {
+        String::new()
+    };
     let flags = format!(
         "{}{}{}{}{}{}{}",
-        if p.quiet { " • quiet" } else { "" },
-        if p.apply_wallpaper { " • apply" } else { "" },
-        p.backend
-            .as_ref()
-            .map(|b| format!(" • backend {}", b))
-            .unwrap_or_default(),
-        if p.model_id.is_some() { " • custom model" } else { "" },
-        if p.loras.is_some() { " • custom LoRA" } else { "" },
-        if p.require_idle {
-            format!(
-                " • idle {}m",
-                p.min_idle_minutes.map(|v| v.to_string()).unwrap_or_else(|| "global".into())
-            )
-        } else {
-            String::new()
-        },
-        if p.require_locked { " • locked" } else { "" }
+        if p.quiet { tr(lang, " • quiet") } else { "" },
+        if p.apply_wallpaper { tr(lang, " • apply") } else { "" },
+        backend,
+        if p.model_id.is_some() { tr(lang, " • custom model") } else { "" },
+        if p.loras.is_some() { tr(lang, " • custom LoRA") } else { "" },
+        idle,
+        if p.require_locked { tr(lang, " • locked") } else { "" }
     );
-    format!("{} • {}{} • {}", s.mode, when, flags, truncate(&prompt, 60))
+    let prompt = truncate(&prompt, 60);
+    tr_fmt(
+        lang,
+        "{mode} • {when}{flags} • {prompt}",
+        &[
+            ("mode", &tr(lang, s.mode.as_str())),
+            ("when", &when),
+            ("flags", &flags),
+            ("prompt", &prompt),
+        ],
+    )
 }
 
 fn fmt_next_run(next: &Option<String>) -> String {
@@ -2593,6 +3157,7 @@ fn fmt_next_run(next: &Option<String>) -> String {
 
 fn apply_settings_to_ui(
     ui: &AppWindow,
+    lang: Lang,
     s: &Settings,
     devices: &[DeviceInfo],
     monitors: &[MonitorInfo],
@@ -2600,6 +3165,8 @@ fn apply_settings_to_ui(
     selected: &BTreeSet<String>,
 ) {
     ui.set_theme(s.theme.clone().into());
+    ui.set_set_language(s.language.clone().into());
+    ui.set_set_history_limit(s.history_limit.to_string().into());
     ui.set_set_prompt(s.prompt.clone().into());
     ui.set_set_negative(s.negative_prompt.clone().into());
     ui.set_set_width(s.width.to_string().into());
@@ -2616,7 +3183,7 @@ fn apply_settings_to_ui(
     ui.set_set_scheduler(s.scheduler.clone().into());
     ui.set_set_fit(s.wallpaper_fit.clone().into());
     ui.set_set_monitor(s.wallpaper_monitor.clone().into());
-    ui.set_set_device_summary(device_summary(s, devices).into());
+    ui.set_set_device_summary(device_summary(lang, s, devices).into());
     ui.set_set_device_list(device_list(devices).into());
     ui.set_set_rotation_enabled(s.rotation_enabled);
     ui.set_set_rotation_interval(s.rotation_interval_minutes.to_string().into());
@@ -2641,7 +3208,6 @@ fn apply_settings_to_ui(
     ui.set_set_auto_fit(s.auto_fit_desktop);
     ui.set_set_upscale(s.upscale_to_desktop);
     ui.set_set_lock_generation(s.lock_generation_enabled);
-    ui.set_set_device_list(device_list(devices).into());
     ui.set_settings_loaded(true);
 
     let mon_rows: Vec<MonitorRow> = monitors
@@ -2654,7 +3220,7 @@ fn apply_settings_to_ui(
         .iter()
         .map(|c| ToggleRow {
             key: c.as_str().into(),
-            label: c.as_str().into(),
+            label: tr(lang, c.as_str()).into(),
             on: selected.contains(c),
         })
         .collect();
@@ -2779,6 +3345,8 @@ fn collect_settings_form(ui: &AppWindow) -> SettingsForm {
     }
     SettingsForm {
         theme: ui.get_theme().to_string(),
+        language: ui.get_set_language().to_string(),
+        history_limit: ui.get_set_history_limit().to_string(),
         prompt: ui.get_set_prompt().to_string(),
         negative: ui.get_set_negative().to_string(),
         width: ui.get_set_width().to_string(),
@@ -2884,8 +3452,10 @@ async fn backend_loop(
     tx: mpsc::UnboundedSender<Msg>,
     mut rx: mpsc::UnboundedReceiver<Msg>,
     close_to_tray: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    lang_code: Arc<AtomicU8>,
+    startup_lang: Lang,
 ) {
-    let mut backend = Backend::new(ui, tx, close_to_tray);
+    let mut backend = Backend::new(ui, tx, close_to_tray, lang_code, startup_lang);
     let mut ticker = tokio::time::interval(Duration::from_millis(1200));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // First tick fires immediately; run initial connection attempt right away.
@@ -3003,6 +3573,19 @@ fn main() {
         }
     };
 
+    let startup_lang = Lang::from_setting(&Settings::default().language);
+    if let Err(e) = slint::select_bundled_translation(startup_lang.bundle_code()) {
+        tracing::warn!(
+            "Failed to select bundled UI translation '{}': {e}",
+            startup_lang.bundle_code()
+        );
+    }
+    let lang_code = Arc::new(AtomicU8::new(startup_lang.code()));
+
+    // Initial form defaults; the service-provided settings replace these once loaded.
+    ui.set_set_language(Settings::default().language.into());
+    ui.set_set_history_limit(Settings::default().history_limit.to_string().into());
+
     // Apply the Windows-following theme before the first frame is drawn.
     apply_theme(&ui, windows_apps_dark(), windows_accent_color());
 
@@ -3087,14 +3670,16 @@ fn main() {
     {
         let tx = tx.clone();
         let w = ui.as_weak();
+        let lang_code = lang_code.clone();
         ui.on_view_details(move || {
             let Some(ui) = w.upgrade() else { return };
-            let text = format!(
-                "{}\n{}\n\nPrompt:\n{}\n\nFile:\n{}",
-                ui.get_preview_title(),
-                ui.get_preview_meta(),
-                ui.get_preview_prompt(),
-                ui.get_preview_path()
+            let lang = Lang::from_code(lang_code.load(Ordering::Relaxed));
+            let text = view_details_text(
+                lang,
+                &ui.get_preview_title(),
+                &ui.get_preview_meta(),
+                &ui.get_preview_prompt(),
+                &ui.get_preview_path(),
             );
             let _ = tx.send(Msg::ViewDetails(text));
         });
@@ -3127,6 +3712,12 @@ fn main() {
         let tx = tx.clone();
         ui.on_delete_history(move |id| {
             let _ = tx.send(Msg::DeleteHistory(id.to_string()));
+        });
+    }
+    {
+        let tx = tx.clone();
+        ui.on_save_history_image(move |id| {
+            let _ = tx.send(Msg::SaveHistoryImage(id.to_string()));
         });
     }
     {
@@ -3182,10 +3773,15 @@ fn main() {
     }
     {
         let tx = tx.clone();
+        let lang_code = lang_code.clone();
         ui.on_import_model(move || {
+            let lang = Lang::from_code(lang_code.load(Ordering::Relaxed));
             let file = rfd::FileDialog::new()
-                .set_title("Import an image generation model")
-                .add_filter("Image models (*.gguf, *.safetensors, *.ckpt)", &["gguf", "safetensors", "ckpt", "bin"])
+                .set_title(tr(lang, "Import an image generation model"))
+                .add_filter(
+                    tr(lang, "Image models (*.gguf, *.safetensors, *.ckpt)"),
+                    &["gguf", "safetensors", "ckpt", "bin"],
+                )
                 .pick_file();
             if let Some(p) = file {
                 let _ = tx.send(Msg::ImportModel(p.to_string_lossy().to_string()));
@@ -3294,11 +3890,13 @@ fn main() {
     }
     {
         let tx = tx.clone();
+        let lang_code = lang_code.clone();
         ui.on_import_lora(move || {
+            let lang = Lang::from_code(lang_code.load(Ordering::Relaxed));
             let file = rfd::FileDialog::new()
-                .set_title("Import a LoRA adapter")
+                .set_title(tr(lang, "Import a LoRA adapter"))
                 .add_filter(
-                    "LoRA adapters (*.safetensors, *.ckpt, *.pt, *.pth, *.gguf, *.bin)",
+                    tr(lang, "LoRA adapters (*.safetensors, *.ckpt, *.pt, *.pth, *.gguf, *.bin)"),
                     &["safetensors", "ckpt", "pt", "pth", "gguf", "bin"],
                 )
                 .pick_file();
@@ -3347,7 +3945,14 @@ fn main() {
     }
 
     // ---------------- start backend ----------------
-    rt.spawn(backend_loop(ui.as_weak(), tx.clone(), rx, close_to_tray.clone()));
+    rt.spawn(backend_loop(
+        ui.as_weak(),
+        tx.clone(),
+        rx,
+        close_to_tray.clone(),
+        lang_code,
+        startup_lang,
+    ));
 
     // `run_event_loop_until_quit` (not `ui.run()`) keeps the process alive
     // when the last window is hidden, which is what close-to-tray needs. The
@@ -3384,6 +3989,55 @@ mod tests {
         }
     }
 
+    fn sample_settings_form(s: &Settings) -> SettingsForm {
+        SettingsForm {
+            theme: s.theme.clone(),
+            language: s.language.clone(),
+            history_limit: s.history_limit.to_string(),
+            prompt: s.prompt.clone(),
+            negative: s.negative_prompt.clone(),
+            width: s.width.to_string(),
+            height: s.height.to_string(),
+            steps: s.steps.to_string(),
+            cfg: format!("{:.1}", s.cfg_scale),
+            seed: s.seed.to_string(),
+            backend: s.backend.clone(),
+            device: s.device.clone(),
+            threads: s.cpu_threads.to_string(),
+            cpu_cores: s.cpu_cores.clone(),
+            vae: s.vae_path.clone(),
+            sampler: s.sampler.clone(),
+            scheduler: s.scheduler.clone(),
+            fit: s.wallpaper_fit.clone(),
+            monitor: s.wallpaper_monitor.clone(),
+            rotation_enabled: s.rotation_enabled,
+            rotation_interval: s.rotation_interval_minutes.to_string(),
+            apply_manual: s.apply_after_manual,
+            apply_scheduled: s.apply_after_scheduled,
+            quiet_mode: s.quiet_mode,
+            quiet_threads: s.quiet_threads.to_string(),
+            quiet_low_prio: s.quiet_low_priority,
+            quiet_mem: s.quiet_memory_limit_mb.to_string(),
+            quiet_gpu: s.quiet_gpu_limit_mb.to_string(),
+            away_minutes: s.away_minutes.to_string(),
+            idle_enabled: s.idle_generation_enabled,
+            idle_cpu: format!("{:.0}", s.idle_cpu_below),
+            idle_minutes: s.idle_minutes.to_string(),
+            idle_ram: s.idle_min_free_ram_mb.to_string(),
+            pause_battery: s.pause_on_battery,
+            notifications: s.notifications_enabled,
+            close_tray: s.close_to_tray,
+            low_priority: s.low_priority,
+            hemisphere: s.hemisphere.clone(),
+            season_override: s.season_override.clone(),
+            categories: s.random_categories.clone(),
+            auto_fit_desktop: s.auto_fit_desktop,
+            upscale_to_desktop: s.upscale_to_desktop,
+            lock_generation_enabled: s.lock_generation_enabled,
+            default_loras: lora_sel_from_refs(&s.default_loras),
+        }
+    }
+
     #[test]
     fn lora_selection_toggle_and_weight_text_roundtrip() {
         let mut sel = lora_sel_from_refs(&[LoraRef::new("a", 0.75), LoraRef::new("b", 1.0)]);
@@ -3402,13 +4056,47 @@ mod tests {
     #[test]
     fn lora_rows_mark_attached_and_keep_weight_text() {
         let lib = vec![sample_lora("a"), sample_lora("b")];
-        let rows = lora_rows(&lib, &[("b".to_string(), "0.70".to_string())]);
+        let rows = lora_rows(Lang::En, &lib, &[("b".to_string(), "0.70".to_string())]);
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].active);
         assert_eq!(rows[0].weight.as_str(), "1.00");
         assert!(rows[1].active);
         assert_eq!(rows[1].weight.as_str(), "0.70");
         assert_eq!(rows[1].name.as_str(), "lora-b");
+    }
+
+    #[test]
+    fn settings_form_validates_language_and_history_limit() {
+        let base = Settings::default();
+        let mut form = sample_settings_form(&base);
+
+        form.language = " RU ".into();
+        form.history_limit = "250".into();
+        let saved = merge_settings_form(Lang::En, &base, &form, false).expect("valid settings");
+        assert_eq!(saved.language, "ru");
+        assert_eq!(saved.history_limit, 250);
+
+        form.language = "klingon".into();
+        form.history_limit.clear();
+        let saved = merge_settings_form(Lang::En, &base, &form, false).expect("valid settings");
+        assert_eq!(saved.language, "auto");
+        assert_eq!(saved.history_limit, 0);
+
+        form.history_limit = "many".into();
+        let error = merge_settings_form(Lang::Ru, &base, &form, false).unwrap_err();
+        assert!(error.contains("Лимит истории"), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn view_details_text_localizes_labels_and_keeps_english_identical() {
+        assert_eq!(
+            view_details_text(Lang::En, "title", "meta", "prompt", "file.png"),
+            "title\nmeta\n\nPrompt:\nprompt\n\nFile:\nfile.png"
+        );
+        assert_eq!(
+            view_details_text(Lang::Ru, "title", "meta", "prompt", "file.png"),
+            "title\nmeta\n\nПромпт:\nprompt\n\nФайл:\nfile.png"
+        );
     }
 
     #[test]
@@ -3478,7 +4166,7 @@ mod tests {
             allow_upscale: true,
             loras: vec![("l1".to_string(), "0.8".to_string())],
         };
-        let p = build_generation_params(&form, &settings).expect("valid params");
+        let p = build_generation_params(Lang::En, &form, &settings).expect("valid params");
         assert!(p.fit_to_desktop);
         assert!(p.allow_upscale);
         assert_eq!(p.loras.len(), 1);
@@ -3490,6 +4178,6 @@ mod tests {
             loras: vec![("l1".to_string(), "9".to_string())],
             ..form
         };
-        assert!(build_generation_params(&bad, &settings).is_err());
+        assert!(build_generation_params(Lang::En, &bad, &settings).is_err());
     }
 }

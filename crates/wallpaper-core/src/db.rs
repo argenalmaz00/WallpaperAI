@@ -295,6 +295,25 @@ impl Db {
         rec
     }
 
+    /// Delete the oldest history rows so at most `keep` newest remain,
+    /// returning the removed records. `keep == 0` keeps everything.
+    pub fn prune_history(&self, keep: u32) -> Vec<HistoryRecord> {
+        if keep == 0 {
+            return Vec::new();
+        }
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT {HISTORY_COLS} FROM history ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?1"
+        );
+        let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
+        let Ok(rows) = stmt.query_map(params![keep as i64], map_history) else { return Vec::new() };
+        let removed: Vec<HistoryRecord> = rows.filter_map(|r| r.ok()).collect();
+        for rec in &removed {
+            let _ = conn.execute("DELETE FROM history WHERE id=?1", params![rec.id]);
+        }
+        removed
+    }
+
     // ---------------- schedules ----------------
     pub fn upsert_schedule(&self, s: &Schedule) -> rusqlite::Result<()> {
         let conn = self.conn.lock().unwrap();
@@ -479,5 +498,58 @@ mod tests {
         assert!(got.params.loras.is_none());
         assert!(!got.params.require_idle);
         assert_eq!(got.params.max_cpu_percent, 0.0);
+    }
+
+    #[test]
+    fn prune_history_keeps_newest_and_returns_removed() {
+        let dir = std::env::temp_dir().join(format!("wai-db-prune-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("test.db")).unwrap();
+        let make = |id: &str, created_at: &str| HistoryRecord {
+            id: id.into(),
+            job_id: format!("job-{id}"),
+            prompt: format!("prompt {id}"),
+            negative_prompt: String::new(),
+            model_id: "m1".into(),
+            model_name: "model".into(),
+            backend: "cpu".into(),
+            device: String::new(),
+            seed: 1,
+            width: 512,
+            height: 512,
+            steps: 20,
+            cfg_scale: 7.0,
+            sampler: "euler".into(),
+            created_at: created_at.into(),
+            image_path: format!("C:/images/{id}.png"),
+            duration_ms: 100,
+            status: "completed".into(),
+            error: String::new(),
+        };
+        for (id, ts) in [
+            ("h1", "2026-01-01T00:00:01Z"),
+            ("h2", "2026-01-01T00:00:02Z"),
+            ("h3", "2026-01-01T00:00:03Z"),
+        ] {
+            db.insert_history(&make(id, ts)).unwrap();
+        }
+        // keep >= count is a no-op.
+        assert!(db.prune_history(3).is_empty());
+        assert!(db.prune_history(10).is_empty());
+        // keep == 0 is unlimited and returns nothing.
+        assert!(db.prune_history(0).is_empty());
+        // No limit applied yet: all 3 records remain.
+        let q = HistoryQuery { text: String::new(), limit: 10, offset: 0 };
+        assert_eq!(db.list_history(&q).len(), 3);
+        // Pruning to 2 removes exactly the oldest record.
+        let removed = db.prune_history(2);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].id, "h1");
+        let remaining: Vec<String> = db.list_history(&q).into_iter().map(|r| r.id).collect();
+        assert_eq!(remaining, vec!["h3".to_string(), "h2".to_string()]);
+        assert!(db.get_history("h1").is_none());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

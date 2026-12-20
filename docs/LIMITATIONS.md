@@ -303,12 +303,12 @@ claims of failure or success.
   DPI scaling. The main window is resizable (initial client size 1120×664,
   minimum 1000×600; Win32 window style includes `WS_THICKFRAME` and the
   maximize/minimize boxes) and lays out its content responsively; the Backend
-  monitor strip is collapsed to a 28 px header by default and expands to 58 px
-  on click. Resizing was verified programmatically (1320×700) and the minimum
-  size with a simulated mouse drag to 800×500 stopping at 1016×639 window size
-  (1000×600 client); per-monitor DPI scaling and high-contrast themes were not
-  exercised. Accessibility (screen readers) and keyboard navigation were not
-  tested.
+  monitor strip is always visible and expanded (no collapse/hide toggle) and
+  its metrics line wraps. Resizing was verified programmatically (1320×700)
+  and the minimum size with a simulated mouse drag to 800×500 stopping at
+  1016×639 window size (1000×600 client); per-monitor DPI scaling and
+  high-contrast themes were not exercised. Accessibility (screen readers) and
+  keyboard navigation were not tested.
 - All five executables (GUI, service, agent, worker, installer) embed the
   application icon as a Win32 icon resource (multi-size ICO 16–256 px) and the
   GUI also uses the 256 px PNG as its Slint window icon; title-bar and
@@ -365,11 +365,57 @@ claims of failure or success.
   The CPU engine keeps reporting the PDH `0.0%` (it does no GPU work) and
   occasional PDH read failures (`0xC0000BBA`) still yield `gpu_percent = null`
   (`n/a`). Counter names are English-only by design (`PdhAddEnglishCounterW`).
-- The Backend monitor is a collapsible 28 px header bar at the bottom of the
-  window (expanded to a 58 px panel with metrics on click); long values are
-  elided on narrow windows. Disk I/O rates are process transfer counters and
-  include pagefile-backed/file I/O attributed to the service/worker (e.g. model
-  load read spikes and log writes).
+- The Backend monitor is an always-visible, always-expanded panel at the bottom
+  of the window (minimum height about 58 px; the metrics line wraps on narrow
+  windows). It has no collapse/hide control, so it permanently occupies that
+  vertical space on every page. Disk I/O rates are process transfer counters
+  and include pagefile-backed/file I/O attributed to the service/worker (e.g.
+  model load read spikes and log writes).
+
+## Localization, Save image and history retention
+
+- **GUI localization (`Settings.language`, default `auto`)** ships only
+  English and Russian. `auto` reads `GetUserDefaultUILanguage` at GUI startup
+  and when settings are loaded/saved, mapping only the Russian primary language
+  id `0x19` to Russian; every other Windows display language falls back to
+  English. Changing the Windows display language while the GUI is running is
+  not picked up until the GUI restarts or settings are reloaded. Russian
+  coverage is the bundled Slint catalogue (229 entries) plus the Rust string
+  table (`i18n.rs`) for GUI-generated toasts/validation/status text; unknown
+  Rust strings fall back to English, and placeholder substitution uses simple
+  `{name}` replacement without plural or grammatical rules. The agent's tray
+  menu and native Windows toast titles/statuses, service logs and CLI output,
+  engine errors received verbatim, and the Inno Setup installer remain
+  English-only. Native Windows file dialogs follow the OS display language,
+  not the in-app language selector. Only Russian and English were exercised;
+  other Windows UI languages, mixed language packs and translated layouts were
+  not tested. Native toast end-to-end notes are in the section above.
+- **Save image** copies the source PNG bytes with `std::fs::copy` to the path
+  chosen in the native save dialog; it does not transcode. Selecting the JPEG
+  filter only changes the suggested/destination extension — the resulting file
+  still contains PNG bytes. If the chosen filename has no extension `.png` is
+  appended; the destination folder is created if needed, and overwrite
+  confirmation is left to the native dialog. Cancelling the dialog is silent;
+  failures surface as localized toasts. Saving works only when the source file
+  still exists and does not modify history or wallpapers. Saving to a local
+  writable folder and cancelling were verified; permission-denied, disk-full,
+  read-only/network paths, long paths and overwrite edge cases were not tested.
+- **History retention (`Settings.history_limit`)** defaults to 100 for new and
+  legacy settings (`0` = unlimited, clamped by `sanitize` to `0..=100000`).
+  Setting a lower limit prunes immediately on settings update, keeping the
+  newest entries by `created_at DESC, rowid DESC`; the oldest rows and files
+  under `%LocalAppData%\WallpaperAI\images` are deleted permanently (raising the
+  limit later cannot restore them). Pruning also runs at service startup and
+  after a job completion writes history, but not periodically and not on manual
+  history deletion. Only files whose recorded path is inside the service's
+  `images_dir()` are removed; rows pointing elsewhere lose their DB row while
+  the external file is left untouched. Legacy `settings.json` files without the
+  new fields keep working from serde defaults and are not rewritten until
+  settings are saved. Live verification covered pruning on settings save and
+  manual Delete in an isolated profile; pruning at service startup with
+  over-limit data and the job-completion call were not separately observed in
+  the automated no-generation UI run (the row-selection logic is covered by
+  the `prune_history` unit test).
 
 ## Features explicitly out of scope or placeholder
 
@@ -523,8 +569,9 @@ Additional observations fixed at the same time:
 Still out of scope / NOT TESTED in the isolated UI run: any
 generation-dependent path (`Generate`, `Regenerate`, schedule `Run`, job
 `Retry`, `Cancel` active, idle/lock auto-generation, CLI `generate`), real
-Windows tray notifications/menu, multi-monitor/DPI/RDP layouts, and real CUDA
-kernel execution (the CUDA engine is built, staged and installed, but this
-Hyper-V GPU-PV guest still cannot initialize CUDA — `cuInit=2`, 0 devices — so
-the service honestly falls back to Vulkan; see `docs\TEST_RESULTS.md` §13 and
-§15).
+Windows tray notifications/menu, multi-monitor/DPI/RDP layouts, Windows display
+languages other than Russian, saving to unwritable/full/network destinations,
+and real CUDA kernel execution (the CUDA engine is built, staged and installed,
+but this Hyper-V GPU-PV guest still cannot initialize CUDA - `cuInit=2`, 0
+devices - so the service honestly falls back to Vulkan; see
+`docs\TEST_RESULTS.md` §13, §15 and §18).

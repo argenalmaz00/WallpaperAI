@@ -969,6 +969,8 @@ fn complete_job(
     if let Err(e) = state.db.insert_history(&history) {
         tracing::error!("Failed to save history record: {e}");
     }
+    // Apply the configured history limit immediately after a new completion.
+    state.enforce_history_limit();
     // Mark the LoRA adapters used by this completed job as engine-validated.
     for l in &job.params.loras {
         if l.lora_id.is_empty() {

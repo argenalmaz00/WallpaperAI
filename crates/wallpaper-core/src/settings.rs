@@ -98,6 +98,10 @@ pub struct Settings {
     // ---- UI / notifications ----
     /// UI theme: `system` (follow Windows light/dark mode), `light`, `dark`.
     pub theme: String,
+    /// UI language: `auto` (follow system), `en`, `ru`.
+    pub language: String,
+    /// Maximum number of history entries/images retained; `0` = unlimited.
+    pub history_limit: u32,
     pub close_to_tray: bool,
     pub notifications_enabled: bool,
     pub first_run_done: bool,
@@ -153,6 +157,8 @@ impl Default for Settings {
             random_categories: RANDOM_CATEGORIES.iter().map(|s| s.to_string()).collect(),
             random_custom_prompts: Vec::new(),
             theme: "system".into(),
+            language: "auto".into(),
+            history_limit: 100,
             close_to_tray: true,
             notifications_enabled: true,
             first_run_done: false,
@@ -228,6 +234,10 @@ impl Settings {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
         }
+        if !matches!(self.language.as_str(), "auto" | "en" | "ru") {
+            self.language = "auto".into();
+        }
+        self.history_limit = self.history_limit.clamp(0, 100_000);
         if self.random_categories.is_empty() {
             self.random_categories = RANDOM_CATEGORIES.iter().map(|s| s.to_string()).collect();
         }
@@ -425,7 +435,33 @@ mod tests {
         assert!(!s.upscale_to_desktop);
         assert!(!s.lock_generation_enabled);
         assert!(s.default_loras.is_empty());
+        assert_eq!(s.language, "auto");
+        assert_eq!(s.history_limit, 100);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_normalizes_language_and_history_limit() {
+        let mut s = Settings::default();
+        assert_eq!(s.language, "auto");
+        assert_eq!(s.history_limit, 100);
+        s.language = "de".into();
+        s.history_limit = 999_999;
+        s.sanitize();
+        assert_eq!(s.language, "auto");
+        assert_eq!(s.history_limit, 100_000);
+
+        s.language = "ru".into();
+        s.history_limit = 0;
+        s.sanitize();
+        assert_eq!(s.language, "ru");
+        assert_eq!(s.history_limit, 0);
+
+        s.language = "en".into();
+        s.history_limit = 25;
+        s.sanitize();
+        assert_eq!(s.language, "en");
+        assert_eq!(s.history_limit, 25);
     }
 
     #[test]
