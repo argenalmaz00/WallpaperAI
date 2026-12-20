@@ -95,8 +95,21 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 The per-user agent polls `AGENT_POLL` periodically. The response
 `AGENT_ACTIONS` carries `WallpaperAction` entries queued by the service
 (`Apply { path, monitor_id, fit }`, `Restore { paths, fit }`,
-`Notify { title, body }`) and the current `scheduler_paused` value. The agent
-applies the wallpaper in the interactive session and reports the result
+`Notify { title, body }`), the current `scheduler_paused` value, and an optional
+`notification_job: Option<Job>` (`null` when absent, for backwards
+compatibility). When notifications are enabled in settings, the service fills
+`notification_job` with the active job if it is a background job
+(`GenerationParams::is_background()`: `quiet`, schedule, idle, lock or tray
+sources), otherwise with the first queued background job; ordinary manual
+foreground jobs are never reported, so the GUI's own Generate path produces no
+desktop popup. The agent shows this job in its non-activating notification
+popup (title, prompt, live stage/step status, determinate or indeterminate
+progress bar and a Cancel button) and clears it when the field becomes `null`
+or on service loss. Cancel sends the existing `CANCEL_GENERATION { job_id }`
+request; queued jobs are removed from the queue and running jobs are marked
+`cancelling` and stopped by the runner.
+
+The agent applies the wallpaper in the interactive session and reports the result
 through `AgentAck` (`action_id`, `ok`, `error`, `previous_paths`) in its next
 poll. This keeps all SCM-visible work in the service while the actual desktop
 change happens in the user's session.

@@ -10,9 +10,12 @@
 //! Windows Shell APIs and reports back the result. It also owns the tray icon:
 //! a left click opens the app window; the right-click menu offers
 //! Generate, Generate quiet and Exit, and reports user presence (idle time and
-//! desktop lock state) to the service.
+//! desktop lock state) to the service. Quiet/background generation is shown
+//! in an agent-owned non-activating popup with live progress and a Cancel
+//! button; ordinary foreground generation in the open GUI stays silent.
 
 mod icon;
+mod popup;
 mod shell;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +55,7 @@ fn main() {
     };
     runtime.block_on(async move {
         let shell = shell::Shell::new();
+        let popup = popup::NotificationPopup::new();
         let mut pending_ack: Option<AgentAck> = None;
         let mut poll_counter: u64 = 0;
         let mut monitors: Vec<MonitorInfo> = shell.enumerate_monitors();
@@ -63,9 +67,11 @@ fn main() {
         tracing::info!("Wallpaper AI user agent started (pid {})", std::process::id());
 
         loop {
-            // Tray click / menu handling. The tray window lives on this
-            // thread, so pumping messages here keeps the icon interactive.
+            // Tray click / menu handling. The tray window and notification
+            // popup live on this thread, so pumping messages here keeps both
+            // interactive.
             shell::pump_messages();
+            handle_popup_cancel(&popup).await;
             if let Some(action) = shell::take_tray_action() {
                 match action {
                     shell::TrayAction::OpenGui => {
@@ -102,7 +108,12 @@ fn main() {
             };
             let req = Request::AgentPoll { poll };
             match request_timeout(&req, Duration::from_secs(10)).await {
-                Ok(Response::AgentActions { actions, .. }) => {
+                Ok(Response::AgentActions {
+                    actions,
+                    notification_job,
+                    ..
+                }) => {
+                    popup.sync(notification_job.as_ref());
                     for action in actions {
                         let ack = run_action(&shell, &action);
                         pending_ack = Some(ack);
@@ -125,7 +136,8 @@ fn main() {
                 }
                 Ok(Response::Error { message, .. }) => {
                     tracing::warn!("Service rejected agent poll: {message}");
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    popup.sync(None);
+                    sleep_pumping(&popup, Duration::from_millis(1500)).await;
                 }
                 Ok(_) => {
                     // Unexpected response; keep polling.
@@ -134,19 +146,64 @@ fn main() {
                     if poll_counter == 0 || poll_counter % 40 == 0 {
                         tracing::debug!("Waiting for the Wallpaper AI service: {e}");
                     }
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    popup.sync(None);
+                    sleep_pumping(&popup, Duration::from_millis(1200)).await;
                 }
             }
             if once {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(700)).await;
+            sleep_pumping(&popup, Duration::from_millis(700)).await;
             if stop.load(Ordering::SeqCst) {
                 break;
             }
         }
+        popup.hide();
         shell.shutdown();
     });
+}
+
+/// Deliver a Cancel click from the quiet-generation popup to the service.
+async fn handle_popup_cancel(popup: &popup::NotificationPopup) {
+    let Some(job_id) = popup.take_cancel_request() else {
+        return;
+    };
+    match request_timeout(
+        &Request::CancelGeneration {
+            job_id: job_id.clone(),
+        },
+        Duration::from_secs(5),
+    )
+    .await
+    {
+        Ok(Response::Ok) => {
+            tracing::info!("Cancellation requested for job {job_id} from the notification popup")
+        }
+        Ok(Response::Error { message, .. }) => {
+            tracing::warn!("Cancel request for job {job_id} was rejected: {message}");
+            popup.cancel_failed();
+        }
+        Ok(_) => {
+            tracing::warn!("Unexpected response to cancel request for job {job_id}");
+            popup.cancel_failed();
+        }
+        Err(e) => {
+            tracing::warn!("Cancel request for job {job_id} failed: {e}");
+            popup.cancel_failed();
+        }
+    }
+}
+
+/// Sleep while keeping the tray icon and notification popup responsive.
+async fn sleep_pumping(popup: &popup::NotificationPopup, total: Duration) {
+    let mut left = total;
+    while !left.is_zero() {
+        let step = left.min(Duration::from_millis(50));
+        tokio::time::sleep(step).await;
+        left = left.saturating_sub(step);
+        shell::pump_messages();
+        handle_popup_cancel(popup).await;
+    }
 }
 
 fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {    let mut ack = AgentAck {
@@ -250,14 +307,9 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
     )
     .await
     {
-        Ok(Response::Job { .. }) => shell.notify(
-            "Wallpaper AI",
-            if quiet {
-                "Quiet wallpaper generation started"
-            } else {
-                "Wallpaper generation started"
-            },
-        ),
+        // The live progress popup (with Cancel for quiet/background work) is
+        // driven from the agent's next poll; no immediate "started" balloon.
+        Ok(Response::Job { .. }) => {}
         Ok(Response::Error { message, .. }) => {
             shell.notify("Wallpaper AI", &format!("Cannot start generation: {message}"))
         }

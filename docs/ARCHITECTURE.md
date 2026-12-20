@@ -117,8 +117,18 @@ inference, or cloud API is part of the product.
   device-wide utilization with a matching `gpu_note`. The sampler lives behind
   a `Mutex` in `AppState`.
 - **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
-  `RestoreWallpaper`) are queued in state and fetched by `AgentPoll`; the agent
-  reports online status, wallpaper result and scheduler-pause state.
+  `RestoreWallpaper`, completion `Notify`) are queued in state and fetched by
+  `AgentPoll`; the agent reports online status, wallpaper result and
+  scheduler-pause state. Each `AgentPoll` response also carries
+  `notification_job`, computed by `AppState::notification_job()`: when
+  `notifications_enabled` is true it selects the active background job or else
+  the first queued background job (`is_background()`: quiet / schedule / idle /
+  lock / tray), never a manual foreground GUI job. Completion notifications in
+  `runner::complete_job` are gated by the same background predicate, while the
+  agent's popup (`popup.rs`, `NotificationPopup`) shows live stage, step
+  progress, a GDI progress bar and a real Cancel button driven by that job; it
+  stays on the agent's UI thread, is topmost with `WS_EX_NOACTIVATE` and
+  `WS_EX_TOOLWINDOW`, and sends `CancelGeneration { job_id }` when clicked.
 
 ### Data directory resolution
 
@@ -224,6 +234,19 @@ inference, or cloud API is part of the product.
   `source = "tray"` job (quiet forced for `Generate quiet`), `Exit` signals
   `Local\WallpaperAI.GuiQuit` and stops the agent loop, removing the tray icon.
   Only one GUI instance exists per session (`Local\WallpaperAI.Gui` mutex).
+- **Quiet/background generation popup** (`popup.rs`): while a quiet or
+  background job is active or queued (and `notifications_enabled` is true), the
+  agent shows its own topmost, non-activating card in the bottom-right corner
+  of the work area: title (Quiet/Background generation), prompt, live
+  stage/step/elapsed status, a GDI progress bar (determinate while sampling
+  steps are reported, indeterminate for queued/loading/starting/cancelling) and
+  a real `Cancel` button. Clicking Cancel sends `CancelGeneration { job_id }`
+  to the service and disables the button with `Cancelling...`; the popup hides
+  when the job finishes, fails, is cancelled, notifications are turned off, the
+  service is lost or the agent exits. Manual foreground generation in the open
+  GUI window does not show a popup. The tray's Generate actions do not show an
+  immediate "started" balloon any more; completion notifications for
+  background/quiet jobs remain ordinary tray balloons from the service.
 - Agent heartbeat expires after a few seconds so Status can report `online=false`
   if the agent is not running.
 

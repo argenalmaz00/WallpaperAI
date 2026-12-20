@@ -1038,17 +1038,37 @@ fn complete_job(
             monitor_id: settings.wallpaper_monitor.clone(),
             fit: settings.wallpaper_fit.clone(),
         });
-        if settings.notifications_enabled {
-            state.push_action(WallpaperActionKind::Notify {
-                title: "Wallpaper AI".into(),
-                body: format!("Wallpaper updated: {}", job.params.prompt.chars().take(80).collect::<String>()),
-            });
-        }
-    } else if settings.notifications_enabled {
-        state.push_action(WallpaperActionKind::Notify {
+    }
+    if let Some(notify) = completion_notify(job, settings.notifications_enabled, should_apply) {
+        state.push_action(notify);
+    }
+}
+
+/// Desktop notification raised when a job finishes. Only quiet/background jobs
+/// notify; ordinary foreground generation in the open GUI window stays silent.
+/// The quiet job's live progress popup in the agent is driven separately by the
+/// service's poll response.
+fn completion_notify(
+    job: &Job,
+    notifications_enabled: bool,
+    should_apply: bool,
+) -> Option<WallpaperActionKind> {
+    if !notifications_enabled || !job.params.is_background() {
+        return None;
+    }
+    if should_apply {
+        Some(WallpaperActionKind::Notify {
+            title: "Wallpaper AI".into(),
+            body: format!(
+                "Wallpaper updated: {}",
+                job.params.prompt.chars().take(80).collect::<String>()
+            ),
+        })
+    } else {
+        Some(WallpaperActionKind::Notify {
             title: "Wallpaper AI".into(),
             body: "Image generated".into(),
-        });
+        })
     }
 }
 
@@ -1269,5 +1289,54 @@ mod tests {
         let mut bad = ScheduleParams::default();
         bad.min_idle_minutes = Some(0);
         assert!(sample_schedule(bad).validate().is_err());
+    }
+
+    fn notify_test_job(prompt: &str, source: &str, quiet: bool) -> Job {
+        let mut params = GenerationParams::default();
+        params.prompt = prompt.into();
+        params.source = source.into();
+        params.quiet = quiet;
+        Job {
+            id: "job-1".into(),
+            status: JobStatus::Completed,
+            priority: 0,
+            params,
+            created_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            error: None,
+            image_path: None,
+            history_id: None,
+            attempts: 1,
+            stage: "completed".into(),
+            progress_step: 0,
+            progress_total: 0,
+            elapsed_ms: 0,
+            worker_pid: None,
+        }
+    }
+
+    #[test]
+    fn completion_notify_is_gated_to_quiet_and_background_jobs() {
+        // Foreground manual GUI generation never raises a desktop notification.
+        let manual = notify_test_job("a cat", "manual", false);
+        assert!(completion_notify(&manual, true, true).is_none());
+        assert!(completion_notify(&manual, true, false).is_none());
+
+        // Quiet/background jobs notify when the setting is enabled.
+        for (source, quiet) in [("manual", true), ("tray", false), ("schedule:s1", false), ("idle", false), ("lock", false)] {
+            let job = notify_test_job("a cat", source, quiet);
+            match completion_notify(&job, true, true) {
+                Some(WallpaperActionKind::Notify { body, .. }) => {
+                    assert!(body.starts_with("Wallpaper updated: a cat"), "{body}");
+                }
+                other => panic!("expected updated notification for {source}/{quiet}, got {other:?}"),
+            }
+            match completion_notify(&job, true, false) {
+                Some(WallpaperActionKind::Notify { body, .. }) => assert_eq!(body, "Image generated"),
+                other => panic!("expected generated notification for {source}/{quiet}, got {other:?}"),
+            }
+            assert!(completion_notify(&job, false, true).is_none());
+        }
     }
 }

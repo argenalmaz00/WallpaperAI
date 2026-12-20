@@ -2334,3 +2334,61 @@ CUDA Toolkit установлен в систему, CUDA-движок `stable-d
 - Скрипты перепроверки: `build\ui_test\fix_verify1.py`, `fix_verify1b.py`, `fix_verify2b.py`, `fix_verify3.py`, `fix_verify_warn.py`, `fix_verify_close_b.py`, `fix_seed_job.py`, `fix_start.py`.
 - Журналы: `build\ui_fix_cuda_build.log`, `build\ui_fix_build2.log`, `build\ui_fix_tests.log`, `build\ui_test\fix_svc_out.log`, `build\ui_test\warn_once_evidence.txt`, `build\ui_test\install_fix_out.txt`, `build\ui_test\install_fix_result.txt`.
 - Скриншоты: `build\ui_test\shots\331`–`348`.
+
+## 16. Уведомления о тихой/фоновой генерации с прогресс-баром и кнопкой Cancel (20.12.2026)
+
+### 16.1. Что реализовано
+
+- **Протокол агента.** `Response::AgentActions` (`crates\wallpaper-ipc\src\protocol.rs`) дополнен полем `notification_job: Option<Job>` с `#[serde(default)]` (обратная совместимость: старые ответы без поля читаются как `null`). Служба (`crates\wallpaper-service\src\server.rs`, `state.rs::notification_job`) на каждый `AgentPoll` возвращает активное фоновое задание либо первое ожидающее фоновое задание — только если в настройках включены уведомления (`notifications_enabled`). Фоновыми считаются задания `GenerationParams::is_background()`: `quiet`, источник `schedule*`, `idle`, `lock`, `tray`; ручные задания из GUI (`source = "manual"`, `quiet = false`) в `notification_job` никогда не попадают. Завершающие всплывающие уведомления службы (`runner::completion_notify`) также ограничены только фоновыми/тихими заданиями; ручная генерация в открытом окне GUI уведомлений не показывает.
+- **Окно уведомления агента.** Новый модуль `crates\wallpaper-agent\src\popup.rs` (`NotificationPopup`) создаёт собственное окно Win32 `WallpaperAINotifyWindow` в правом нижнем углу рабочей области: `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, `WS_POPUP`, `WM_MOUSEACTIVATE → MA_NOACTIVATE` (не забирает фокус), фон рисуется GDI. В окне: заголовок (`Wallpaper AI - Quiet generation` / `Wallpaper AI - Background generation`), промпт (одна строка с эллипсисом), живой статус стадии/шага/времени (`Waiting in queue`, `Starting inference worker`, `Loading model`, `Generating image - step s/t (pct%) - elapsed`, `Cancelling...`), прогресс-бар (определённый по `progress_step/progress_total` во время сэмплирования; бегущий сегмент для очереди/загрузки/старта/отмены) и настоящая дочерняя кнопка `BUTTON` `Cancel`. Нажатие Cancel отправляет службе `Request::CancelGeneration { job_id }` (очередное задание удаляется из очереди, выполняющееся переходит в `cancelling` и останавливается), кнопка отключается и показывает `Cancelling...`; при ошибке доставки кнопка снова активна. Окно скрывается при завершении/ошибке/отмене задания, отключении уведомлений, потере службы или выходе агента; при уничтожении окна таймер, шрифты и дочерние ресурсы освобождаются.
+- **Цикл агента.** `crates\wallpaper-agent\src\main.rs` синхронизирует попап с `notification_job` на каждом успешном `AgentPoll`, скрывает его при ошибке/потере службы и опрашивает отмену во время пауз между опросами (сон разбит на шаги по 50 мс с прокачкой сообщений Win32, чтобы кнопка и перерисовка реагировали без задержки). Пункты трея `Generate`/`Generate quiet` больше не показывают мгновенный шарик «generation started» — его заменяет попап; шарик о завершении фонового/тихого задания сохранён.
+- **Юнит-тесты.** Добавлены: `types::tests::background_predicate_selects_quiet_and_background_jobs_only` (`wallpaper-core`), `state::tests::notification_job_prefers_active_background_and_skips_manual_foreground` и `runner::tests::completion_notify_is_gated_to_quiet_and_background_jobs` (`wallpaper-service`), `popup::tests::status_and_progress_render_live_stage_and_steps` и `popup::tests::quiet_and_background_jobs_get_distinct_titles` (`wallpaper-agent`). `cargo test --workspace` — EXIT=0, **52 теста пройдено, 0 провалено** (`build\notify_tests.log`).
+
+### 16.2. Проверка реального окна на синтетических данных (без запуска генерации)
+
+Добавлен отладочный пример `crates\wallpaper-agent\examples\popup_probe.rs` и скрипт `build\notify_verify.py`: пример получает только синтетический `Job` (промпт, шаг 7/20, 5.3 с, стадия `sampling`; второй запуск — `queued`), не обращается к службе, не отправляет запросы генерации и не меняет обои. Скрипт проверяет реальное окно `WallpaperAINotifyWindow`, реальную дочернюю кнопку и выполняет настоящий клик мышью (`mouse_event`) по кнопке Cancel. Результат: **10 проверок PASS, 0 FAIL** (`build\notify_verify.log`, `build\ui_test\notify_verify.json`, `build\popup_probe_build.log`).
+
+| Проверка | Результат | Доказательство |
+| --- | --- | --- |
+| `popup_visible_on_synthetic_quiet_job`, `popup_bottom_right_sized` | Окно видимо, прямоугольник `(928, 542)–(1348, 702)` = 420×160, правый нижний угол | `shots\400_popup_quiet_sampling.png` |
+| `popup_topmost_toolwindow_noactivate` | `exstyle=0x8000088` = `WS_EX_TOPMOST(0x8) | WS_EX_TOOLWINDOW(0x80) | WS_EX_NOACTIVATE(0x08000000)` | `notify_verify.json` |
+| `popup_does_not_activate_or_steal_foreground` | До и после показа `fg=197096` (окно не активируется) | `notify_verify.json` |
+| `cancel_button_exists_enabled` | Дочерний `BUTTON` с текстом `Cancel`, `IsWindowEnabled=True` | `notify_verify.json` |
+| `cancel_click_disables_button_and_sets_text` | После реального клика мышью: `text='Cancelling...'`, `enabled=False` | `shots\401_popup_cancelling_after_real_click.png` |
+| `cancel_click_delivered_job_id` | Пример получил `CANCEL_REQUEST probe-job-1` (готовый запрос отмены для службы) | `build\ui_test\popup_probe_out.txt` |
+| `popup_destroyed_after_probe_exit` | После выхода процесса окно уничтожено | `notify_verify.json` |
+| `queued_popup_visible`, `queued_popup_no_cancel_click` | Очередь показывает попап с бегущим индикатором; без клика отмены нет | `shots\402_popup_queued_indeterminate.png` |
+
+**Честная граница проверки:** сквозной сценарий «реальная тихая/фоновая генерация → автоматический попап от службы → отмена реального задания кнопкой Cancel» в этом прогоне **NOT TESTED**: правило изолированного UI-теста запрещает запускать генерацию, а пример `popup_probe` намеренно не подключается к службе. Проверены юнит-тестами выбор/гейтинг заданий и форматирование статуса, а также реальное окно/прогресс-бар/кнопка и доставка запроса отмены на синтетическом задании. Ручная проверка с реальным `Generate quiet`/расписанием описана в `docs\TESTING.md` §9b. Реальное исполнение CUDA-ядер по-прежнему NOT TESTED (`cuInit=2`, 0 устройств в GPU-PV госте); уведомления не зависят от бэкенда.
+
+### 16.3. Пересборка, установка и итоговые артефакты
+
+- Тесты: `cargo test --workspace` — EXIT=0, 52/52 (`build\notify_tests.log`).
+- Сборка: `scripts\build.ps1 -Backends cpu,cuda,vulkan -SkipEngine -SkipTests` — EXIT=0 (`build\notify_build.log`), движки не пересобирались (закреплённый `stable-diffusion.cpp` `4aaf34b9868d73d60405e241e1f448428e38f941`, `engines\{cpu,cuda,vulkan}` уже собраны).
+- Установка повышенными правами: `build\notify_install.ps1` → `scripts\install-app.ps1 -NoStart`, результат `OK` (`build\notify_install_result.txt`, `build\notify_install_out.txt`), затем запуск службы `build\notify_start_service.ps1` → `OK Running` (`build\notify_start_service_result.txt`). Установленные `C:\Program Files\WallpaperAI\*.exe`, `tools\wai-cli.exe`, все три `engines\{cpu,cuda,vulkan}\stable-diffusion.dll` и `README.md` совпадают с `dist` по SHA-256; в `engines` только `cpu`, `cuda`, `vulkan`, вложенной `engines\engines` нет.
+
+| Файл (`dist\WallpaperAI`, если не указано иное) | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `WallpaperAI.exe` | 21 078 528 | `F8537EEFFF0EFDD5A8764B9EC21FF7E827C578FB9A0898E4C8B511538875BE05` |
+| `WallpaperAIService.exe` | 5 268 480 | `3D38CAB54751015C0A13809451BC9CCCFB1943FA538DA30E5D548A2E9AB0FCA2` |
+| `WallpaperAIUserAgent.exe` | 2 390 528 | `A939D1E7D295D7581D3ED8BBE31C0C3D05A352938D7BFF7EE43B7964C85B9D85` |
+| `WallpaperAIInferenceWorker.exe` | 1 738 240 | `EEE414D283E0784AD65AD87C7F96B599810852D5C7542B667BE1CD4C4CF92C85` |
+| `tools\wai-cli.exe` | 1 713 664 | `03D0C51A2478B227815E568AD01C2DD8134497EDF4A30E5C041B609F78E896AB` |
+| `WallpaperAI-Setup.exe` (`dist\`) | 543 215 796 | `E2122042F5A27F6765062A276E11B59E0B42F27100B98C2829877223C4DE55F4` |
+| `engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7950625FCE5ED610E8409511366B508C1885147989B1F1E09` |
+| `engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21BD5235375EFFCA0BD7A867ACF1419E27B0A8A2210E2B878CB` |
+| `engines\cuda\stable-diffusion.dll` | 81 856 000 | `C7F567637AACDC30CCBC881AFD85EBF8BE74A64E5E292942AC4167CA396825ED` |
+
+### 16.4. Состояние продакшн-установки после переустановки
+
+- Служба `WallpaperAIService`: Running, `Automatic`, pid 9900, сеанс 0, путь `C:\Program Files\WallpaperAI\WallpaperAIService.exe`. Агент `WallpaperAIUserAgent` pid 2992 (сеанс 1), GUI `WallpaperAI` pid 2392 (сеанс 1); `wai-cli status`: `agent_online=true`, `active_session=1`, модель `stable-diffusion-v1-5-Q4_0.gguf (1494 MB, ready)` готова, устройство `vulkan` (2 devices; честный fallback из-за недоступности CUDA в GPU-PV), worker при простое не запущен (`alive=false`) — поднимается по пробе/заданию. Видимых окон `WallpaperAINotifyWindow` в простое нет (активных тихих/фоновых заданий нет).
+- Реестр обоев совпадает с исходным: `WallPaper=C:\Users\user\AppData\Local\WallpaperAI\images\wallpaper-20261219-165504-0a84a7a4.png`, `WallpaperStyle=10`, `TileWallpaper=0`.
+- `settings.json` не изменён: 1523 байта, mtime 2026-12-19 15:56:48, SHA-256 `6a45a008c8265ba0…`.
+- `wallpaper.db` на момент проверки: 172 032 байта, mtime 2026-12-20 10:47:24, SHA-256 `99df5f82d68f15c4…`; в БД history 67, jobs 89, schedules 1, models 1, loras 0. Отличие от исходного снимка (163 840 байт, 64/86) объясняется тремя ручными заданиями (`source="manual"`, промпт `green car,grass car`), завершёнными в продакшн-службе 20.12.2026 в 10:03, 10:04 и 10:10 до переустановки (в журнале службы — `Job … completed`, история 64→67, jobs 86→89), и применением WAL при остановке службы во время переустановки. Тесты уведомлений (юнит-тесты и `popup_probe`/`notify_verify.py`) генерацию не запускали, к продакшн-службе не обращались и продакшн-данные не изменяли.
+
+### 16.5. Файлы доказательств (§16)
+
+- Код: `crates\wallpaper-agent\src\popup.rs`, `crates\wallpaper-agent\src\main.rs`, `crates\wallpaper-agent\examples\popup_probe.rs`, `crates\wallpaper-agent\Cargo.toml`, `crates\wallpaper-ipc\src\protocol.rs`, `crates\wallpaper-service\src\{state.rs,server.rs,runner.rs}`, `crates\wallpaper-core\src\types.rs`.
+- Тесты/сборка: `build\notify_tests.log`, `build\notify_build.log`, `build\popup_probe_build.log`.
+- Проверка попапа: `build\notify_verify.py`, `build\notify_verify.log`, `build\ui_test\notify_verify.json`, `build\ui_test\popup_probe_out.txt`, `build\ui_test\shots\400_popup_quiet_sampling.png`, `401_popup_cancelling_after_real_click.png`, `402_popup_queued_indeterminate.png`.
+- Установка/проверка: `build\notify_install.ps1`, `build\notify_install_result.txt`, `build\notify_install_out.txt`, `build\notify_start_service.ps1`, `build\notify_start_service_result.txt`.

@@ -1102,6 +1102,30 @@ impl AppState {
             body: "New wallpaper generated".into(),
         });
     }
+
+    /// Job the per-user agent should describe in its live notification, if
+    /// desktop notifications are enabled. Prefers the active quiet/background
+    /// job, otherwise the first queued one; manual foreground jobs are ignored.
+    pub fn notification_job(&self) -> Option<Job> {
+        if !self.settings_snapshot().notifications_enabled {
+            return None;
+        }
+        let inner = self.inner.lock().unwrap();
+        pick_notification_job(inner.active.as_ref(), &inner.queue)
+    }
+}
+
+/// Pick the quiet/background job shown in the agent's progress notification.
+fn pick_notification_job(active: Option<&Job>, queued: &[Job]) -> Option<Job> {
+    if let Some(a) = active {
+        if a.params.is_background() {
+            return Some(a.clone());
+        }
+    }
+    queued
+        .iter()
+        .find(|j| j.params.is_background())
+        .cloned()
 }
 
 /// Small helper trait so `status()` can attach the resolved scheduler hint
@@ -1154,7 +1178,65 @@ fn pick_backend(
 
 #[cfg(test)]
 mod tests {
-    use super::{backend_candidates, pick_backend};
+    use super::{backend_candidates, pick_backend, pick_notification_job};
+    use wallpaper_core::*;
+
+    fn test_job(id: &str, source: &str, quiet: bool) -> Job {
+        let mut params = GenerationParams::default();
+        params.source = source.into();
+        params.quiet = quiet;
+        Job {
+            id: id.into(),
+            status: JobStatus::Running,
+            priority: 0,
+            params,
+            created_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            error: None,
+            image_path: None,
+            history_id: None,
+            attempts: 0,
+            stage: "sampling".into(),
+            progress_step: 3,
+            progress_total: 20,
+            elapsed_ms: 1200,
+            worker_pid: None,
+        }
+    }
+
+    #[test]
+    fn notification_job_prefers_active_background_and_skips_manual_foreground() {
+        let quiet_active = test_job("q1", "manual", true);
+        let manual_active = test_job("m1", "manual", false);
+        let tray_queued = test_job("t1", "tray", false);
+        let quiet_queued = test_job("q2", "tray", true);
+
+        assert_eq!(
+            pick_notification_job(Some(&quiet_active), &[]).map(|j| j.id),
+            Some("q1".into())
+        );
+        assert_eq!(
+            pick_notification_job(Some(&manual_active), &[]).map(|j| j.id),
+            None
+        );
+        // A quiet/background job queued behind foreground work still gets a
+        // notification (its Cancel removes the queued job).
+        assert_eq!(
+            pick_notification_job(Some(&manual_active), &[tray_queued.clone(), quiet_queued.clone()])
+                .map(|j| j.id),
+            Some("t1".into())
+        );
+        assert_eq!(
+            pick_notification_job(None, &[test_job("m2", "manual", false), quiet_queued.clone()])
+                .map(|j| j.id),
+            Some("q2".into())
+        );
+        assert_eq!(
+            pick_notification_job(None, &[test_job("m2", "manual", false)]).map(|j| j.id),
+            None
+        );
+    }
 
     #[test]
     fn backend_candidates_fall_back_from_cuda_only() {

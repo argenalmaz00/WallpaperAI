@@ -431,6 +431,49 @@ Not covered: real CUDA kernel execution (the CUDA engine is built and shipped,
 but the driver in this Hyper-V GPU-PV VM still fails `cuInit` with error 2);
 see `docs\LIMITATIONS.md` and `docs\TEST_RESULTS.md` §13.
 
+## 9b. Quiet/background notification popup tests (20.12.2026)
+
+The agent-owned notification popup is covered without starting generation:
+
+- `cargo test --workspace` runs the unit tests: `wallpaper-core`
+  `types::tests::background_predicate_selects_quiet_and_background_jobs_only`,
+  service `state::tests::notification_job_prefers_active_background_and_skips_manual_foreground`
+  and `runner::tests::completion_notify_is_gated_to_quiet_and_background_jobs`,
+  and agent `popup::tests::status_and_progress_render_live_stage_and_steps` /
+  `quiet_and_background_jobs_get_distinct_titles` (52 tests total in the
+  workspace test run). These verify that only quiet/background jobs are
+  reported for notifications, completion balloons are gated to the same jobs,
+  manual foreground GUI jobs are ignored, and status/progress text is built
+  from live `Job` fields.
+- Real-window probe (synthetic `Job` data only; it never contacts the service,
+  never submits generation and never touches the wallpaper):
+
+```powershell
+cargo build -p wallpaper-agent --example popup_probe
+python build\notify_verify.py
+```
+
+  `build\notify_verify.py` launches `target\debug\examples\popup_probe.exe`
+  with a synthetic quiet sampling job (prompt, step 7/20, 5.3 s elapsed) and a
+  synthetic queued job, checks the real `WallpaperAINotifyWindow` window
+  (visible, 420×160, `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, does
+  not steal foreground), checks the real child `BUTTON` (`Cancel`, enabled),
+  performs a real mouse click on it, verifies the button becomes disabled
+  `Cancelling...`, the probe receives `CANCEL_REQUEST probe-job-1`, the queued
+  popup is visible without a click, and the window is destroyed on exit. It
+  writes `build\ui_test\notify_verify.json` and screenshots
+  `build\ui_test\shots\400_popup_quiet_sampling.png` .. `402_popup_queued_indeterminate.png`.
+  In the recorded run all 10 checks passed.
+- Manual check with real generation (not run by the automated UI test):
+  with the installed service and agent running and notifications enabled,
+  right-click the tray icon → `Generate quiet` (or wait for a scheduled/idle/
+  lock background job). The bottom-right popup should appear with live status
+  and progress; click `Cancel` to verify the job moves to cancelling/stopped.
+  Launching ordinary generation from the open GUI window should show no popup.
+  Turning notifications off in Settings should suppress the popup. Because the
+  isolated UI test suite never triggers generation, this real end-to-end path
+  was not executed in the recorded test run; see `docs\TEST_RESULTS.md` §16.
+
 ## 10. Isolated click-through UI test suite (`build\ui_test`)
 
 An isolated, scripted UI test that walks every GUI screen and verifies each

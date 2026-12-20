@@ -375,9 +375,26 @@ claims of failure or success.
 
 - **Weather page** is a placeholder. Wallpaper AI 1.0 does not fetch or display
   weather data and does not select wallpapers by weather condition.
-- Notifications from the agent use the Windows notification area/balloon path
-  available via the tray; they were not exhaustively tested across Windows
-  focus-assist settings.
+- Desktop notifications from the agent are a custom agent-owned Win32 popup
+  window (topmost, non-activating, bottom-right of the work area) for quiet and
+  background generation (quiet flag, schedules, idle, lock and tray sources)
+  when `notifications_enabled` is true. It shows title, prompt, live
+  stage/step/elapsed status, a GDI progress bar and a real `Cancel` button
+  (which sends `CancelGeneration`). Ordinary manual foreground generation in
+  the open GUI window intentionally shows no popup. Completion notifications
+  for background/quiet jobs still use tray balloons, while tray `Generate`
+  actions no longer show an immediate "started" balloon. The custom popup is
+  not routed through Windows Action Center, so Focus Assist/Do Not Disturb and
+  notification-area settings do not hide it; its layout is a fixed
+  420×160 DIPs scaled by the primary display DPI. If popup creation fails, the
+  agent logs a warning and generation continues (completion balloon still
+  applies). The automated UI test suite never starts generation, so it did not
+  exercise the popup during a real quiet/background job or cancellation of a
+  real job; those paths are covered by unit tests (job selection, completion
+  gating, status formatting) and a synthetic-job window probe
+  (`build\notify_verify.py`) that clicked the real Cancel button and verified
+  the agent's cancel request, but end-to-end popup behavior during real
+  generation was not executed in this test session.
 - The scheduler runs while the service is running; scheduled jobs missed while
   the machine was off are not back-filled. On a running machine the scheduler
   ticks every 10 s, so a due job can start up to 10 s after its scheduled time

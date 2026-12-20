@@ -90,7 +90,14 @@ pub enum Response {
     Logs { lines: Vec<String> },
     Metrics { metrics: SystemMetrics },
     AppMetrics { metrics: AppMetrics },
-    AgentActions { actions: Vec<WallpaperAction>, scheduler_paused: bool },
+    AgentActions {
+        actions: Vec<WallpaperAction>,
+        scheduler_paused: bool,
+        /// Quiet/background job to describe in the agent's live progress
+        /// notification (with Cancel), when notifications are enabled.
+        #[serde(default)]
+        notification_job: Option<Job>,
+    },
     Monitors { monitors: Vec<MonitorInfo> },
     ProbeResult { ok: bool, model_name: String, message: String },
     Loras { loras: Vec<LoraRecord>, loras_dir: String },

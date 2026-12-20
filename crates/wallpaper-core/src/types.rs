@@ -221,8 +221,10 @@ impl GenerationParams {
     }
 
     /// True for background-style work (quiet jobs, schedules, idle and tray
-    /// generation). These jobs are cancelled when another user signs in and
-    /// are subject to the full-power boost while the user is away/locked.
+    /// generation). These jobs are cancelled when another user signs in, are
+    /// subject to the full-power boost while the user is away/locked, and are
+    /// the only jobs that raise desktop notifications: ordinary manual
+    /// generation in the open GUI window stays silent.
     pub fn is_background(&self) -> bool {
         self.quiet
             || self.source.starts_with("schedule")
@@ -733,4 +735,28 @@ pub struct AgentPoll {
     /// True when the agent's desktop session is locked.
     #[serde(default)]
     pub session_locked: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn background_predicate_selects_quiet_and_background_jobs_only() {
+        let mut p = GenerationParams::default();
+        assert!(!p.is_background()); // manual, not quiet
+        p.source = "manual".into();
+        assert!(!p.is_background());
+        p.quiet = true;
+        assert!(p.is_background()); // GUI "Quiet mode" checkbox
+        p.quiet = false;
+        for source in ["tray", "schedule:s1", "schedule", "idle", "lock"] {
+            p.source = source.into();
+            assert!(p.is_background(), "source {source} must be background");
+        }
+        p.source = "retry".into();
+        assert!(!p.is_background());
+        p.quiet = true;
+        assert!(p.is_background());
+    }
 }

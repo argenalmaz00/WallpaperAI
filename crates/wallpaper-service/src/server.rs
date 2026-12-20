@@ -263,9 +263,11 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::AgentPoll { poll } => {
             let actions = state.agent_take_actions(&poll);
             let paused = state.inner.lock().unwrap().scheduler_paused;
+            let notification_job = state.notification_job();
             Response::AgentActions {
                 actions,
                 scheduler_paused: paused,
+                notification_job,
             }
         }
     }
