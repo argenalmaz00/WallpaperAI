@@ -430,3 +430,23 @@ the 16 GB configuration and was not repeated on this 7.8 GB run.
 Not covered: real CUDA kernel execution (the CUDA engine is built and shipped,
 but the driver in this Hyper-V GPU-PV VM still fails `cuInit` with error 2);
 see `docs\LIMITATIONS.md` and `docs\TEST_RESULTS.md` §13.
+
+## 10. Isolated click-through UI test suite (`build\ui_test`)
+
+An isolated, scripted UI test that walks every GUI screen and verifies each
+action without ever starting image generation lives in `build\ui_test`
+(see `build\ui_test\README.md`). It launches the installed binaries with
+`WALLPAPER_AI_DATA_DIR` pointing at `build\ui_test\data`, keeps the production
+service stopped, drives the GUI with window messages (`PostMessage`) and real
+`SendInput` for the title-bar close button, takes `PrintWindow` screenshots and
+checks the database, `wai-cli` output, files and wallpaper registry after every
+step. `build\ui_test\results.jsonl` is the machine-readable log
+(`ts, id, name, status, detail, evidence`); the full report with six open
+defects is in `docs\TEST_RESULTS.md` ?14.
+
+Run order used on 20.12.2026: `prod_baseline.py` ? `start_iso_service.py` ?
+`start_iso_gui.py` ? scripts `s1.py`?`s129.py` (stateful, in order) ?
+cleanup/registry restore ? `start_service_elev.ps1` ? production service,
+agent and GUI verification. Generation-dependent paths (`Generate`,
+`Regenerate`, schedule `Run`, job `Retry`, `Cancel` active, idle/lock
+auto-generation) are intentionally NOT exercised by this suite.

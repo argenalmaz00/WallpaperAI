@@ -432,3 +432,47 @@ claims of failure or success.
 - A `LICENSE.txt` for the application itself is not provided; third-party
   licenses (stable-diffusion.cpp, ggml, Rust crates, Slint, Inno Setup) apply to
   their respective components.
+
+## Known UI defects found by the isolated click-through UI test (20.12.2026)
+
+A scripted UI test (`build\ui_test`, 149 checks — 139 PASS; details, screenshots and
+root-cause notes in `docs\TEST_RESULTS.md` §14) exercised every screen of the
+installed GUI without triggering image generation. It found six reproducible
+application defects that are still open in the binaries of 20.12.2026:
+
+- **History search with zero matches keeps stale rows.** The service returns
+  an empty list, but the GUI keeps showing the previous history rows. Both
+  `refresh_history()` and `refresh_jobs()` early-return when the freshly
+  computed signature is the empty string, which is exactly the value callers
+  store before refreshing after a cleared search or a job removal.
+- **History "Show" does not open the Generate page.** The preview is prepared
+  but the user stays on History with no visible change until switching to
+  Generate manually (`PreviewReady` never sets `current_page = 0`).
+- **"Restore previous wallpaper" does not restore the real previous image.**
+  The agent records the previous wallpaper through
+  `IDesktopWallpaper::GetWallpaper`, which returns
+  `…\Themes\TranscodedWallpaper` — a file Windows overwrites with the newly
+  applied image. Restore therefore re-applies the just-applied image (and
+  leaves the registry `WallPaper` pointing at `TranscodedWallpaper`) instead
+  of returning to the previous desktop picture. Reproduced twice.
+- **"Restart worker" stops the worker without respawning it.**
+  `JobCommand::RestartWorker` kills the worker and clears its status
+  (`alive=false`, `pid=null`, `restarts=0`), and the periodic session check
+  returns early when no worker exists. The status panel stays on
+  "Worker: not running — stage: idle"; the worker only comes back on the next
+  model validation (Probe) or job.
+- **Removing the last completed job leaves a ghost row** in "Queue & recent
+  jobs" even though the database, `wai-cli jobs` and a fresh GUI show no jobs.
+  Refresh and page re-entry do not clear it; restarting the GUI does.
+- **"Close button hides to tray" is not honored.** With `close_to_tray=true`
+  (the default), a real mouse click on the title-bar X terminates the GUI
+  process with exit code 0 instead of hiding the window and keeping it in the
+  tray. The event loop ends as soon as the last window is hidden; this was
+  reproduced with normal launches and with an `--autostart` instance.
+
+Additional observation: while the GUI polls the service status (about every
+1.2 s), the service logs the same CUDA-fallback `WARN` line on every poll,
+which makes `service.log` grow quickly (reproduced in the production service
+log as well). Also, the isolated run did NOT test any generation-dependent
+path (Generate/Regenerate, schedule Run, job Retry, Cancel active, idle/lock
+auto-generation).
