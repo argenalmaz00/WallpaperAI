@@ -328,6 +328,29 @@ inference, or cloud API is part of the product.
   Schedules `Delete` uses the same red danger style. Settings adds the
   `Language` selector (`Auto`/`English`/`Русский`) and `History image limit`
   field (`0 = unlimited`).
+- **Schedules page and dialog**: the page itself contains only the scheduler
+  header (status and `Pause`/`Resume`), a primary `New schedule` button and a
+  full-width scrollable list of schedule cards (name, mode badge, `Disabled`
+  badge when disabled, summary/next run, `Edit`/`Run`/red `Delete`); with no
+  schedules a centered empty-state card shows an icon, explanation and a
+  primary `New schedule` button. Create/edit use one in-window modal overlay
+  (centered panel, max width 760 px, 24 px margins, height-capped body with
+  scrolling while header/footer stay visible); the main UI is disabled and
+  backdrop clicks are blocked while it is open. `X`/`Cancel` close without
+  calling the service; validation and IPC errors are shown inline above the
+  footer (dialog stays open); a successful save closes the dialog, refreshes
+  the list and shows a toast. Fields are grouped as Time & mode (name,
+  six-mode switch, mode-specific fields; time for Once/Daily/Weekly, date for
+  Once, weekdays for Weekly, time + season for Seasonal, interval for
+  Interval/Random), Prompt (multiline prompt and negative prompt textareas),
+  Image parameters (width, height, steps + hint that empty uses Settings),
+  Model & backend (backend `Global`/`Auto`/`CPU`/`Vulkan`/`CUDA`,
+  full-width wrapping selectable model rows incl. Default, default-LoRA
+  checkbox or selectable adapter rows with weights) and Launch conditions
+  (enabled, quiet mode, apply as wallpaper, require desktop locked, require
+  idle with idle minutes shown only when enabled, max CPU %, min free RAM MB).
+  Existing schedule form state/callbacks and all scheduler/service/IPC/storage
+  semantics are reused unchanged; new strings are localized (RU/EN).
 - Windows 11 Fluent-style appearance with light and dark palettes switched at
   runtime through the Slint `AppColors` global (`in-out` properties set from
   Rust). `Settings.theme` is `system` (default), `light` or `dark`. `system`
@@ -336,9 +359,12 @@ inference, or cloud API is part of the product.
   (1.2 s), so toggling Windows dark mode updates the window without a restart.
 - The Generate page is intentionally minimal: large preview card with in-card
   progress/Cancel only while a job is active, one compact action row, and a
-  prompt card (prompt, negative prompt, one-line quick settings, Generate).
+  prompt card (multiline prompt textarea that auto-grows smoothly from 56 to
+  120 px and then scrolls internally with cursor-follow and wheel, a
+  fixed-height negative prompt textarea, one-line quick settings, Generate).
   Backend, sampler, quiet mode and model/device links are collapsed behind
-  "Advanced"; the job queue lives on Status & Logs.
+  "Advanced"; the job queue lives on Status & Logs. Generation logic and the
+  backend are unchanged.
 - **Localization**: UI literals in `appwindow.slint` are wrapped in `@tr(...)`
   and compiled with bundled gettext catalogues by `slint-build`
   (`with_bundled_translations("translations")`). The Russian catalogue

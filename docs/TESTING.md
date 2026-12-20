@@ -625,3 +625,56 @@ Checks:
   the `runner::complete_job` pruning call after a real job is not exercised
   here (covered by code and the `prune_history` unit test only), and real
   generated-image save paths are not exercised; see `docs\LIMITATIONS.md`.
+
+## 12. Schedules redesign and Generate prompt — verification cases (to be run)
+
+Planned isolated UI verification scenarios for the Schedules page/dialog
+redesign and the auto-growing Generate prompt, without image generation. These
+are the checks to run; results are to be recorded in `docs\TEST_RESULTS.md`
+after execution. Use the isolated profile (`WALLPAPER_AI_DATA_DIR=build\ui_test\data`,
+production service stopped, isolated service + GUI via
+`build\ui_test\start_iso_service.py` / `start_iso_gui.py`) and do not click
+**Generate**, **Regenerate**, schedule **Run**, job **Retry** or an active
+job's **Cancel**.
+
+Run the Schedules and Generate checks at both supported window sizes — initial
+1120×664 and minimum 1000×600 — and in both languages (Russian and English,
+switched in Settings → Language):
+
+- **Schedules empty state:** with no schedules in the isolated DB, the page
+  shows the scheduler header (status + Pause/Resume), a primary `New schedule`
+  button and the centered empty-state card with icon, explanation and a primary
+  `New schedule` button; no schedule form is embedded in the page.
+- **Schedules list:** with seeded schedules, the full-width scrollable list
+  shows cards with name, mode badge, `Disabled` badge for disabled schedules,
+  summary/next run and `Edit`/`Run`/red `Delete`; long names wrap and the list
+  scrolls independently of the header.
+- **Dialog open/layout:** `New schedule` opens the in-window modal overlay
+  (centered panel, max width 760 px, 24 px margins); the page behind it is
+  disabled, backdrop clicks do not reach the page, the body scrolls while
+  header and footer stay visible, and labels/model/adapter rows wrap without
+  clipped text.
+- **Mode switching:** switch through all six modes and check that
+  mode-specific fields appear as expected (Once: date + time; Daily: time;
+  Weekly: weekdays + time; Seasonal: time + season; Interval/Random: interval)
+  and that model/backend/LoRA rows fit at both widths.
+- **Cancel creation (no DB change):** open `New schedule`, fill a draft, close
+  via `Cancel` and via the `X`; the dialog closes, the schedule list and the
+  `schedules` table in `wallpaper.db` remain unchanged.
+- **Create schedule:** create a schedule with non-default fields (mode,
+  prompt/negative prompt, size/steps, backend/model/LoRA, conditions) via
+  `Create schedule`; the dialog closes, the list refreshes, a toast appears,
+  and the new row's fields in the isolated DB and `wai-cli` schedule listing
+  match what was entered.
+- **Edit existing schedule:** open a card with `Edit`, check that fields are
+  prefilled, change values and save via `Save schedule`; the dialog closes, the
+  card summary updates and the DB/CLI reflect the edit. Closing with
+  `Cancel`/`X` leaves the stored row unchanged.
+- **Validation/IPC error inline:** submit invalid input (and an unreachable
+  service case) and verify the error is shown inline above the footer in the
+  dialog's language, the dialog stays open and no schedule is created.
+- **Long prompt growth/scroll:** on Generate, type/paste a long prompt and
+  verify the Prompt field grows smoothly from 56 px up to 120 px, then scrolls
+  internally (wheel and cursor-follow) while the Negative prompt field keeps
+  its fixed height and no generation starts; repeat in RU and EN at both
+  window sizes.

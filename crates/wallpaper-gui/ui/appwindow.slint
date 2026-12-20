@@ -160,6 +160,10 @@ component PInput inherits Rectangle {
     in property <bool> is-enabled: true;
     callback edited(string);
 
+    public function focus-editor() {
+        ti.focus();
+    }
+
     height: 32px;
     border-radius: 5px;
     background: root.is-enabled ? AppColors.input : AppColors.input-disabled;
@@ -191,27 +195,58 @@ component PInput inherits Rectangle {
 component PTextArea inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
+    // Auto-growing multiline editor (Generate prompt): the height tracks the
+    // wrapped content smoothly between min-height and max-height. Once the cap
+    // is reached (or for fixed editors) the text scrolls inside the field and
+    // the caret is kept visible.
+    in property <bool> auto-grow: false;
+    in property <length> grow-min-height: 56px;
+    in property <length> grow-max-height: 120px;
+    in property <length> min-content-height: 40px;
+    out property <length> wanted-height: te.preferred-height + 18px;
+
+    height: root.auto-grow ? clamp(root.wanted-height, root.grow-min-height, root.grow-max-height) : root.min-content-height;
+    animate height { duration: 130ms; easing: ease-out; }
 
     border-radius: 5px;
     background: AppColors.input;
     border-width: 1px;
     border-color: te.has-focus ? AppColors.accent : AppColors.border-strong;
 
-    te := TextInput {
+    sv := ScrollView {
         x: 9px;
         y: 8px;
         width: parent.width - 18px;
         height: parent.height - 16px;
-        color: AppColors.text;
-        font-size: 13px;
-        text <=> root.text;
-        wrap: TextWrap.word-wrap;
-        single-line: false;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, te.preferred-height);
+        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+        mouse-drag-pan-enabled: false;
+
+        te := TextInput {
+            width: sv.visible-width;
+            color: AppColors.text;
+            font-size: 13px;
+            text <=> root.text;
+            wrap: TextWrap.word-wrap;
+            single-line: false;
+            page-height: sv.visible-height;
+            cursor-position-changed(cpos) => {
+                if (sv.content-height <= sv.visible-height) {
+                    sv.content-y = 0px;
+                } else if (cpos.y + sv.content-y < 0px) {
+                    sv.content-y = min(0px, max(sv.visible-height - self.height, -cpos.y));
+                } else if (cpos.y + sv.content-y > sv.visible-height - 20px) {
+                    sv.content-y = min(0px, max(sv.visible-height - self.height, sv.visible-height - cpos.y - 20px));
+                }
+            }
+        }
     }
     if root.text == "" : Text {
         x: 9px;
         y: 8px;
-        width: parent.width - 18px;
+        width: parent.width - 24px;
         text: root.placeholder;
         color: AppColors.faint;
         font-size: 13px;
@@ -277,6 +312,80 @@ component Icon inherits Path {
     stroke: root.tint;
     stroke-width: 1.4px;
     fill: root.filled ? root.tint : transparent;
+}
+
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <color> fg: AppColors.accent;
+    in property <color> bg: AppColors.accent-soft;
+
+    height: 20px;
+    width: text.preferred-width + 16px;
+    border-radius: 10px;
+    background: root.bg;
+
+    text := Text {
+        x: 8px;
+        y: 0px;
+        height: parent.height;
+        text: root.label;
+        color: root.fg;
+        font-size: 11px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// Full-width selectable row with a radio indicator. The label wraps instead of
+// eliding so long model names stay readable inside narrow windows.
+component ChoiceRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: max(34px, lbl.preferred-height + 14px);
+    border-radius: 6px;
+    background: root.selected ? AppColors.accent-soft : (ta.has-hover ? AppColors.hover : AppColors.input);
+    border-width: 1px;
+    border-color: root.selected ? AppColors.accent : AppColors.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                background: AppColors.panel;
+                border-width: 1.5px;
+                border-color: root.selected ? AppColors.accent : AppColors.border-strong;
+                if root.selected : Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: AppColors.accent;
+                }
+            }
+        }
+        lbl := Text {
+            text: root.label;
+            color: AppColors.text;
+            font-size: 12.5px;
+            font-weight: root.selected ? 600 : 400;
+            wrap: TextWrap.word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 component NavItem inherits Rectangle {
@@ -431,6 +540,10 @@ export component AppWindow inherits Window {
     in-out property <string> sch-min-ram;
     in-out property <bool> scheduler-paused: false;
 
+    // Schedule dialog (single shared modal for create and edit)
+    in-out property <bool> schedule-dialog-open: false;
+    in-out property <string> sch-error;
+
     // Settings form
     in-out property <bool> settings-loaded: false;
     in-out property <string> theme: "system";
@@ -531,6 +644,13 @@ export component AppWindow inherits Window {
     callback import-lora();
     callback remove-lora(string);
     callback open-loras-folder();
+
+    // Close the schedule dialog without touching the service. The next open
+    // rebuilds the form from defaults (New) or the stored schedule (Edit).
+    function close-schedule-dialog() {
+        root.schedule-dialog-open = false;
+        root.sch-error = "";
+    }
 
     // =====================================================================
     HorizontalLayout {
@@ -799,14 +919,16 @@ export component AppWindow inherits Window {
 
                             FieldLabel { text: @tr("Prompt"); }
                             PTextArea {
-                                height: 56px;
+                                auto-grow: true;
+                                grow-min-height: 56px;
+                                grow-max-height: 120px;
                                 text <=> root.prompt;
                                 placeholder: @tr("Describe the wallpaper you want…");
                             }
 
                             FieldLabel { text: @tr("Negative prompt"); }
                             PTextArea {
-                                height: 40px;
+                                min-content-height: 40px;
                                 text <=> root.negative-prompt;
                                 placeholder: @tr("blurry, low quality, watermark…");
                             }
@@ -951,220 +1073,163 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
 
+                    // Header: title, scheduler state, pause/resume and the
+                    // single prominent action for creating a schedule.
                     HorizontalLayout {
-                        height: 32px;
+                        height: 36px;
                         spacing: 8px;
                         Text { text: @tr("Schedules"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
                         VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.scheduler-paused ? AppColors.warn : AppColors.ok; } }
                         Text { text: root.scheduler-paused ? @tr("Scheduler paused") : @tr("Scheduler active"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
                         PButton { label: root.scheduler-paused ? @tr("Resume") : @tr("Pause"); small: true; clicked => { root.toggle-pause(); } }
+                        Rectangle { width: 4px; background: transparent; }
+                        PButton { label: @tr("New schedule"); primary: true; min-w: 136px; clicked => { root.new-schedule(); } }
                     }
 
-                    HorizontalLayout {
-                        spacing: 18px;
+                    // Empty state: no schedules yet.
+                    if root.schedules.length == 0 : Rectangle {
                         vertical-stretch: 1;
-
-                        // Schedule list
+                        border-radius: 8px;
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border;
                         VerticalLayout {
-                            width: 360px;
-                            spacing: 8px;
-                            ScrollView {
-                                vertical-stretch: 1;
-                                VerticalLayout {
-                                    spacing: 8px;
-                                    for s in root.schedules : Rectangle {
-                                        height: 88px;
-                                        border-radius: 8px;
-                                        background: AppColors.panel;
-                                        border-width: 1px;
-                                        border-color: root.editing-schedule-id == s.id ? AppColors.accent : AppColors.border;
-                                        VerticalLayout {
-                                            padding: 10px;
-                                            spacing: 2px;
-                                            HorizontalLayout {
-                                                height: 20px;
-                                                spacing: 8px;
-                                                Text { text: s.name; color: s.enabled ? AppColors.text : AppColors.muted; font-size: 13px; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
-                                                Text { text: s.mode-label; color: AppColors.faint; font-size: 11px; vertical-alignment: center; }
-                                            }
-                                            Text { text: s.summary; color: AppColors.muted; font-size: 11.5px; overflow: elide; height: 16px; }
-                                            HorizontalLayout {
-                                                height: 28px;
-                                                spacing: 4px;
-                                                Text { text: @tr("Next: ") + s.next; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                                PButton { label: @tr("Edit"); small: true; clicked => { root.edit-schedule(s.id); } }
-                                                PButton { label: @tr("Run"); small: true; clicked => { root.run-schedule(s.id); } }
-                                                PButton { label: @tr("Delete"); small: true; danger: true; clicked => { root.delete-schedule(s.id); } }
-                                            }
-                                        }
+                            alignment: center;
+                            spacing: 10px;
+                            padding: 28px;
+                            HorizontalLayout {
+                                alignment: center;
+                                height: 56px;
+                                Rectangle {
+                                    width: 56px;
+                                    height: 56px;
+                                    border-radius: 28px;
+                                    background: AppColors.accent-soft;
+                                    Icon {
+                                        x: 14px;
+                                        y: 14px;
+                                        width: 28px;
+                                        height: 28px;
+                                        commands: "M8 2 C11.3 2 14 4.7 14 8 C14 11.3 11.3 14 8 14 C4.7 14 2 11.3 2 8 C2 4.7 4.7 2 8 2 Z M8 4.6 L8 8 L10.6 9.6";
+                                        tint: AppColors.accent;
+                                        stroke-width: 1.6px;
                                     }
-                                    if root.schedules.length == 0 : Text { text: @tr("No schedules yet."); color: AppColors.faint; font-size: 12px; }
                                 }
                             }
-                            PButton { label: @tr("New schedule"); clicked => { root.new-schedule(); } }
+                            Text {
+                                text: @tr("No schedules yet");
+                                color: AppColors.text;
+                                font-size: 18px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: @tr("Create your first schedule to generate wallpapers automatically at the right time.");
+                                color: AppColors.muted;
+                                font-size: 13px;
+                                wrap: TextWrap.word-wrap;
+                                horizontal-alignment: center;
+                            }
+                            Rectangle { height: 4px; background: transparent; }
+                            HorizontalLayout {
+                                alignment: center;
+                                height: 34px;
+                                PButton {
+                                    label: @tr("New schedule");
+                                    primary: true;
+                                    min-w: 160px;
+                                    clicked => { root.new-schedule(); }
+                                }
+                            }
                         }
+                    }
 
-                        // Schedule form
-                        ScrollView {
-                            horizontal-stretch: 1;
-                            vertical-stretch: 1;
-                            VerticalLayout {
-                                spacing: 8px;
-                                padding-right: 10px;
-                                SectionTitle { text: root.editing-schedule-id == "" ? @tr("New schedule") : @tr("Edit schedule"); }
+                    // Existing schedules: one full-width card per schedule.
+                    if root.schedules.length > 0 : ScrollView {
+                        vertical-stretch: 1;
+                        content-width: self.visible-width;
+                        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                        VerticalLayout {
+                            spacing: 8px;
+                            padding-right: 6px;
+                            padding-bottom: 4px;
+                            for s in root.schedules : Rectangle {
+                                height: max(76px, s-card.preferred-height);
+                                border-radius: 8px;
+                                background: AppColors.panel;
+                                border-width: 1px;
+                                border-color: AppColors.border;
+                                s-card := HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 12px;
+                                    padding-top: 10px;
+                                    padding-bottom: 10px;
+                                    spacing: 12px;
 
-                                FieldLabel { text: @tr("Name"); }
-                                PInput { text <=> root.sch-name; placeholder: @tr("Morning landscape"); }
-
-                                FieldLabel { text: @tr("Mode"); }
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    height: 28px;
-                                    for m in [{ k: "once", l: @tr("Once") }, { k: "daily", l: @tr("Daily") }, { k: "weekly", l: @tr("Weekly") }, { k: "seasonal", l: @tr("Seasonal") }, { k: "random", l: @tr("Random") }, { k: "interval", l: @tr("Interval") }] : PButton {
-                                        label: m.l;
-                                        small: true;
-                                        active: root.sch-mode == m.k;
-                                        clicked => { root.sch-mode = m.k; }
+                                    // Enabled state stripe
+                                    Rectangle {
+                                        width: 3px;
+                                        border-radius: 1.5px;
+                                        background: s.enabled ? AppColors.accent : AppColors.border-strong;
                                     }
-                                }
 
-                                if root.sch-mode == "once" || root.sch-mode == "daily" || root.sch-mode == "weekly" : HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 52px;
-                                    VerticalLayout { width: 110px; spacing: 3px; FieldLabel { text: @tr("Time (HH:MM)"); } PInput { text <=> root.sch-time; placeholder: "09:00"; } }
-                                    if root.sch-mode == "once" : VerticalLayout { width: 140px; spacing: 3px; FieldLabel { text: @tr("Date (YYYY-MM-DD)"); } PInput { text <=> root.sch-date; placeholder: "2026-12-31"; } }
-                                }
-                                if root.sch-mode == "random" || root.sch-mode == "interval" : HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 52px;
-                                    VerticalLayout { width: 150px; spacing: 3px; FieldLabel { text: @tr("Every N minutes"); } PInput { text <=> root.sch-interval; placeholder: "1440"; } }
-                                }
-                                if root.sch-mode == "weekly" : VerticalLayout {
-                                    spacing: 3px;
-                                    FieldLabel { text: @tr("Weekdays"); }
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        height: 26px;
-                                        PCheck { label: @tr("Mo"); checked <=> root.sch-mon; width: 46px; }
-                                        PCheck { label: @tr("Tu"); checked <=> root.sch-tue; width: 46px; }
-                                        PCheck { label: @tr("We"); checked <=> root.sch-wed; width: 46px; }
-                                        PCheck { label: @tr("Th"); checked <=> root.sch-thu; width: 46px; }
-                                        PCheck { label: @tr("Fr"); checked <=> root.sch-fri; width: 46px; }
-                                        PCheck { label: @tr("Sa"); checked <=> root.sch-sat; width: 46px; }
-                                        PCheck { label: @tr("Su"); checked <=> root.sch-sun; width: 46px; }
-                                    }
-                                }
-                                if root.sch-mode == "seasonal" : VerticalLayout {
-                                    spacing: 3px;
-                                    FieldLabel { text: @tr("Season (Auto follows the calendar and hemisphere)"); }
-                                    HorizontalLayout {
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
                                         spacing: 4px;
-                                        height: 28px;
-                                        for s in [{ k: "auto", l: @tr("Auto") }, { k: "spring", l: @tr("Spring") }, { k: "summer", l: @tr("Summer") }, { k: "autumn", l: @tr("Autumn") }, { k: "winter", l: @tr("Winter") }] : PButton {
-                                            label: s.l;
-                                            small: true;
-                                            active: root.sch-season == s.k;
-                                            clicked => { root.sch-season = s.k; }
+                                        HorizontalLayout {
+                                            height: max(20px, s-name.preferred-height);
+                                            spacing: 6px;
+                                            s-name := Text {
+                                                text: s.name;
+                                                color: s.enabled ? AppColors.text : AppColors.muted;
+                                                font-size: 14px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                wrap: TextWrap.word-wrap;
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Pill { label: s.mode-label; }
+                                            }
+                                            if !s.enabled : VerticalLayout {
+                                                alignment: center;
+                                                Pill { label: @tr("Disabled"); fg: AppColors.muted; bg: AppColors.hover; }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            height: 18px;
+                                            spacing: 10px;
+                                            Text {
+                                                text: s.summary;
+                                                color: AppColors.muted;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: @tr("Next: ") + s.next;
+                                                color: AppColors.faint;
+                                                font-size: 11.5px;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            height: 28px;
+                                            PButton { label: @tr("Edit"); small: true; clicked => { root.edit-schedule(s.id); } }
+                                            PButton { label: @tr("Run"); small: true; clicked => { root.run-schedule(s.id); } }
+                                            PButton { label: @tr("Delete"); small: true; danger: true; clicked => { root.delete-schedule(s.id); } }
                                         }
                                     }
                                 }
-
-                                FieldLabel { text: root.sch-mode == "random" ? @tr("Prompt (optional; empty picks a random category prompt)") : (root.sch-mode == "seasonal" ? @tr("Prompt (optional; empty uses the built-in seasonal prompt)") : @tr("Prompt")); }
-                                PInput { text <=> root.sch-prompt; placeholder: root.sch-mode == "random" ? @tr("Fixed prompt for every run") : @tr("Describe the wallpaper"); }
-
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 52px;
-                                    VerticalLayout { horizontal-stretch: 1; spacing: 3px; FieldLabel { text: @tr("Negative prompt (optional)"); } PInput { text <=> root.sch-negative; placeholder: @tr("Default"); } }
-                                    VerticalLayout { width: 68px; spacing: 3px; FieldLabel { text: @tr("Width"); } PInput { text <=> root.sch-width; placeholder: @tr("Default"); } }
-                                    VerticalLayout { width: 68px; spacing: 3px; FieldLabel { text: @tr("Height"); } PInput { text <=> root.sch-height; placeholder: @tr("Default"); } }
-                                    VerticalLayout { width: 58px; spacing: 3px; FieldLabel { text: @tr("Steps"); } PInput { text <=> root.sch-steps; placeholder: @tr("Default"); } }
-                                }
-
-                                FieldLabel { text: @tr("Generation backend & model for this schedule"); }
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    height: 28px;
-                                    Text { text: @tr("Backend"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 58px; }
-                                    for b in [{ k: "", l: @tr("Global") }, { k: "auto", l: @tr("Auto") }, { k: "cpu", l: "CPU" }, { k: "vulkan", l: "Vulkan" }, { k: "cuda", l: "CUDA" }] : PButton {
-                                        label: b.l;
-                                        small: true;
-                                        active: root.sch-backend == b.k;
-                                        clicked => { root.sch-backend = b.k; }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    height: 28px;
-                                    Text { text: @tr("Model"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 58px; }
-                                    PButton { label: @tr("Default"); small: true; active: root.sch-model == ""; clicked => { root.sch-model = ""; } }
-                                    for m in root.models : PButton {
-                                        label: m.name;
-                                        small: true;
-                                        active: root.sch-model == m.id;
-                                        clicked => { root.sch-model = m.id; }
-                                    }
-                                }
-
-                                FieldLabel { text: @tr("LoRA adapters"); }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 28px;
-                                    PCheck { label: @tr("Use default LoRA selection"); checked <=> root.sch-lora-default; width: 214px; }
-                                    Text { text: @tr("untick to choose adapters just for this schedule"); color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                }
-                                if !root.sch-lora-default : VerticalLayout {
-                                    spacing: 4px;
-                                    if root.sch-loras.length == 0 : Text { text: @tr("No LoRA adapters imported yet (add them in Settings)."); color: AppColors.faint; font-size: 11px; }
-                                    for l in root.sch-loras : HorizontalLayout {
-                                        spacing: 6px;
-                                        height: 28px;
-                                        PButton { label: l.name; small: true; active: l.active; clicked => { root.toggle-sch-lora(l.id); } }
-                                        if l.active : PInput { width: 64px; text: l.weight; edited(t) => { root.set-sch-lora-weight(l.id, t); } }
-                                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                                    }
-                                }
-
-                                FieldLabel { text: @tr("Pre-run conditions (checked by the service before EVERY scheduled run)"); }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 28px;
-                                    PCheck { label: @tr("Require desktop locked"); checked <=> root.sch-require-locked; width: 190px; }
-                                    PCheck { label: @tr("Require idle"); checked <=> root.sch-require-idle; width: 108px; }
-                                    PInput { width: 78px; text <=> root.sch-min-idle; placeholder: @tr("idle min"); }
-                                    Text { text: @tr("minutes (blank = global idle minutes)"); color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 52px;
-                                    VerticalLayout { width: 122px; spacing: 3px; FieldLabel { text: @tr("Max CPU % (0 = off)"); } PInput { text <=> root.sch-max-cpu; placeholder: "0"; } }
-                                    VerticalLayout { width: 142px; spacing: 3px; FieldLabel { text: @tr("Min free RAM MB (0 = off)"); } PInput { text <=> root.sch-min-ram; placeholder: "0"; } }
-                                    Text {
-                                        text: @tr("If a condition is not met the run is deferred and logged; other schedules retry for up to 15 minutes, locked schedules wait for the lock event.");
-                                        color: AppColors.faint;
-                                        font-size: 11px;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 18px;
-                                    height: 26px;
-                                    PCheck { label: @tr("Quiet mode"); checked <=> root.sch-quiet; width: 112px; }
-                                    PCheck { label: @tr("Apply as wallpaper"); checked <=> root.sch-apply; width: 162px; }
-                                    PCheck { label: @tr("Enabled"); checked <=> root.sch-enabled; width: 92px; }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    height: 34px;
-                                    PButton { label: root.editing-schedule-id == "" ? @tr("Create schedule") : @tr("Save changes"); primary: true; clicked => { root.save-schedule(); } }
-                                    PButton { label: @tr("New"); clicked => { root.new-schedule(); } }
-                                }
-                                Rectangle { height: 8px; background: transparent; }
                             }
                         }
                     }
@@ -1798,6 +1863,489 @@ export component AppWindow inherits Window {
                 height: 16px;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+        }
+
+    }
+
+    // ======================= SCHEDULE DIALOG (modal overlay) =======================
+    // One shared in-window modal for creating and editing schedules. The main
+    // layout is disabled while it is open; the backdrop absorbs clicks and the
+    // panel keeps a fixed header/footer with a scrollable form body.
+    if root.schedule-dialog-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: rgba(0, 0, 0, 0.45);
+
+        init => { name-input.focus-editor(); }
+        TouchArea { clicked => { } }
+
+        dialog-panel := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: min(root.width - 48px, 760px);
+            height: min(root.height - 48px, 680px);
+            border-radius: 10px;
+            background: AppColors.panel;
+            border-width: 1px;
+            border-color: AppColors.border-strong;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: rgba(0, 0, 0, 0.38);
+
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+
+                // ---------- Fixed header ----------
+                Rectangle {
+                    height: 58px;
+                    background: transparent;
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 12px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: AppColors.accent-soft;
+                                Icon {
+                                    x: 7px;
+                                    y: 7px;
+                                    width: 18px;
+                                    height: 18px;
+                                    commands: "M8 2 C11.3 2 14 4.7 14 8 C14 11.3 11.3 14 8 14 C4.7 14 2 11.3 2 8 C2 4.7 4.7 2 8 2 Z M8 4.6 L8 8 L10.6 9.6";
+                                    tint: AppColors.accent;
+                                    stroke-width: 1.6px;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.editing-schedule-id == "" ? @tr("New schedule") : @tr("Edit schedule");
+                            color: AppColors.text;
+                            font-size: 18px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 6px;
+                                background: close-touch.pressed ? AppColors.pressed : (close-touch.has-hover ? AppColors.hover : transparent);
+                                Text {
+                                    text: "×";
+                                    color: AppColors.muted;
+                                    font-size: 20px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                close-touch := TouchArea {
+                                    clicked => { root.close-schedule-dialog(); }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: AppColors.border; }
+
+                // ---------- Scrollable body, grouped by meaning ----------
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+
+                    VerticalLayout {
+                        padding-left: 20px;
+                        padding-right: 30px;
+                        padding-top: 14px;
+                        padding-bottom: 16px;
+                        spacing: 10px;
+
+                        // ---------- Time & mode ----------
+                        SectionTitle { text: @tr("Time & mode"); }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Name"); }
+                            name-input := PInput { text <=> root.sch-name; placeholder: @tr("Morning landscape"); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Mode"); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 28px;
+                                for m in [{ k: "once", l: @tr("Once") }, { k: "daily", l: @tr("Daily") }, { k: "weekly", l: @tr("Weekly") }, { k: "seasonal", l: @tr("Seasonal") }, { k: "random", l: @tr("Random") }, { k: "interval", l: @tr("Interval") }] : PButton {
+                                    label: m.l;
+                                    small: true;
+                                    active: root.sch-mode == m.k;
+                                    preferred-width: 108px;
+                                    horizontal-stretch: 1;
+                                    min-w: 0px;
+                                    clicked => { root.sch-mode = m.k; }
+                                }
+                            }
+                        }
+
+                        if root.sch-mode == "once" || root.sch-mode == "daily" || root.sch-mode == "weekly" : HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Time (HH:MM)"); }
+                                PInput { text <=> root.sch-time; placeholder: "09:00"; }
+                            }
+                            if root.sch-mode == "once" : VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Date (YYYY-MM-DD)"); }
+                                PInput { text <=> root.sch-date; placeholder: "2026-12-31"; }
+                            }
+                        }
+
+                        if root.sch-mode == "random" || root.sch-mode == "interval" : VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Every N minutes"); }
+                            PInput { text <=> root.sch-interval; placeholder: "1440"; }
+                        }
+
+                        if root.sch-mode == "weekly" : VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Weekdays"); }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                height: 26px;
+                                PCheck { label: @tr("Mo"); checked <=> root.sch-mon; horizontal-stretch: 1; }
+                                PCheck { label: @tr("Tu"); checked <=> root.sch-tue; horizontal-stretch: 1; }
+                                PCheck { label: @tr("We"); checked <=> root.sch-wed; horizontal-stretch: 1; }
+                                PCheck { label: @tr("Th"); checked <=> root.sch-thu; horizontal-stretch: 1; }
+                                PCheck { label: @tr("Fr"); checked <=> root.sch-fri; horizontal-stretch: 1; }
+                                PCheck { label: @tr("Sa"); checked <=> root.sch-sat; horizontal-stretch: 1; }
+                                PCheck { label: @tr("Su"); checked <=> root.sch-sun; horizontal-stretch: 1; }
+                            }
+                        }
+
+                        if root.sch-mode == "seasonal" : HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Season (Auto follows the calendar and hemisphere)"); }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 28px;
+                                    for s in [{ k: "auto", l: @tr("Auto") }, { k: "spring", l: @tr("Spring") }, { k: "summer", l: @tr("Summer") }, { k: "autumn", l: @tr("Autumn") }, { k: "winter", l: @tr("Winter") }] : PButton {
+                                        label: s.l;
+                                        small: true;
+                                        active: root.sch-season == s.k;
+                                        preferred-width: 96px;
+                                        horizontal-stretch: 1;
+                                        clicked => { root.sch-season = s.k; }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                width: 176px;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Season start time (HH:MM)"); }
+                                PInput { text <=> root.sch-time; placeholder: "09:00"; }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: AppColors.border; }
+
+                        // ---------- Prompt ----------
+                        SectionTitle { text: @tr("Prompt"); }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel {
+                                text: root.sch-mode == "random" ? @tr("Prompt (optional; empty picks a random category prompt)") : (root.sch-mode == "seasonal" ? @tr("Prompt (optional; empty uses the built-in seasonal prompt)") : @tr("Prompt"));
+                            }
+                            PTextArea {
+                                min-content-height: 64px;
+                                text <=> root.sch-prompt;
+                                placeholder: root.sch-mode == "random" ? @tr("Fixed prompt for every run") : @tr("Describe the wallpaper");
+                            }
+                            if root.sch-mode == "random" : Text {
+                                text: @tr("If empty, a random prompt from the selected categories is used.");
+                                color: AppColors.faint;
+                                font-size: 11px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                            if root.sch-mode == "seasonal" : Text {
+                                text: @tr("If empty, the built-in prompt for the selected season is used.");
+                                color: AppColors.faint;
+                                font-size: 11px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Negative prompt (optional)"); }
+                            PInput {
+                                text <=> root.sch-negative;
+                                placeholder: @tr("Leave empty to use the default negative prompt.");
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: AppColors.border; }
+
+                        // ---------- Image parameters ----------
+                        SectionTitle { text: @tr("Image parameters"); }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Width"); } PInput { text <=> root.sch-width; placeholder: @tr("Default"); } }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Height"); } PInput { text <=> root.sch-height; placeholder: @tr("Default"); } }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Steps"); } PInput { text <=> root.sch-steps; placeholder: @tr("Default"); } }
+                        }
+                        Text {
+                            text: @tr("Leave a field empty to use the value from Settings.");
+                            color: AppColors.faint;
+                            font-size: 11px;
+                            wrap: TextWrap.word-wrap;
+                        }
+
+                        Rectangle { height: 1px; background: AppColors.border; }
+
+                        // ---------- Model & backend ----------
+                        SectionTitle { text: @tr("Model & backend"); }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Backend"); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                height: 28px;
+                                for b in [{ k: "", l: @tr("Global") }, { k: "auto", l: @tr("Auto") }, { k: "cpu", l: "CPU" }, { k: "vulkan", l: "Vulkan" }, { k: "cuda", l: "CUDA" }] : PButton {
+                                    label: b.l;
+                                    small: true;
+                                    active: root.sch-backend == b.k;
+                                    preferred-width: 96px;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.sch-backend = b.k; }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Model"); }
+                            ChoiceRow {
+                                label: @tr("Default");
+                                selected: root.sch-model == "";
+                                clicked => { root.sch-model = ""; }
+                            }
+                            for m in root.models : ChoiceRow {
+                                label: m.name;
+                                selected: root.sch-model == m.id;
+                                clicked => { root.sch-model = m.id; }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            FieldLabel { text: @tr("LoRA adapters"); }
+                            PCheck {
+                                label: @tr("Use default LoRA selection");
+                                checked <=> root.sch-lora-default;
+                            }
+                            Text {
+                                text: @tr("Uncheck to choose adapters only for this schedule.");
+                                color: AppColors.faint;
+                                font-size: 11px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                            if !root.sch-lora-default : VerticalLayout {
+                                spacing: 4px;
+                                if root.sch-loras.length == 0 : Text {
+                                    text: @tr("No LoRA adapters imported yet (add them in Settings).");
+                                    color: AppColors.faint;
+                                    font-size: 11px;
+                                    wrap: TextWrap.word-wrap;
+                                }
+                                for l in root.sch-loras : Rectangle {
+                                    height: max(36px, lora-name.preferred-height + 12px);
+                                    border-radius: 6px;
+                                    background: l.active ? AppColors.accent-soft : AppColors.input;
+                                    border-width: 1px;
+                                    border-color: l.active ? AppColors.accent : AppColors.border;
+
+                                    // Clicking the row toggles the adapter; the weight
+                                    // editor on the right stays independent.
+                                    TouchArea {
+                                        width: parent.width - (l.active ? 150px : 0px);
+                                        clicked => { root.toggle-sch-lora(l.id); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 16px;
+                                                height: 16px;
+                                                border-radius: 4px;
+                                                background: l.active ? AppColors.accent : AppColors.panel;
+                                                border-width: 1px;
+                                                border-color: l.active ? AppColors.accent : AppColors.border-strong;
+                                                if l.active : Text {
+                                                    text: "✓";
+                                                    color: AppColors.on-accent;
+                                                    font-size: 11px;
+                                                    font-weight: 700;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                        lora-name := Text {
+                                            text: l.name;
+                                            color: AppColors.text;
+                                            font-size: 12.5px;
+                                            font-weight: l.active ? 600 : 400;
+                                            wrap: TextWrap.word-wrap;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                        }
+                                        if l.active : HorizontalLayout {
+                                            spacing: 6px;
+                                            VerticalLayout { alignment: center; Text { text: @tr("Weight"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; } }
+                                            VerticalLayout { alignment: center; PInput { width: 72px; text: l.weight; edited(t) => { root.set-sch-lora-weight(l.id, t); } } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: AppColors.border; }
+
+                        // ---------- Launch conditions ----------
+                        SectionTitle { text: @tr("Launch conditions"); }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            height: 26px;
+                            PCheck { label: @tr("Enabled"); checked <=> root.sch-enabled; horizontal-stretch: 1; }
+                            PCheck { label: @tr("Quiet mode"); checked <=> root.sch-quiet; horizontal-stretch: 1; }
+                            PCheck { label: @tr("Apply as wallpaper"); checked <=> root.sch-apply; horizontal-stretch: 1; }
+                        }
+
+                        Text {
+                            text: @tr("Pre-run conditions are checked by the service before every scheduled run.");
+                            color: AppColors.muted;
+                            font-size: 12px;
+                            wrap: TextWrap.word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            height: 26px;
+                            PCheck { label: @tr("Require desktop locked"); checked <=> root.sch-require-locked; horizontal-stretch: 1; }
+                            PCheck { label: @tr("Require idle"); checked <=> root.sch-require-idle; horizontal-stretch: 1; }
+                        }
+
+                        if root.sch-require-idle : VerticalLayout {
+                            width: 320px;
+                            spacing: 4px;
+                            FieldLabel { text: @tr("Idle minutes (blank = default)"); }
+                            PInput { text <=> root.sch-min-idle; placeholder: @tr("Default"); }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Max CPU % (0 = off)"); }
+                                PInput { text <=> root.sch-max-cpu; placeholder: "0"; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                FieldLabel { text: @tr("Min free RAM MB (0 = off)"); }
+                                PInput { text <=> root.sch-min-ram; placeholder: "0"; }
+                            }
+                        }
+                        Text {
+                            text: @tr("If a condition is not met the run is deferred and logged; other schedules retry for up to 15 minutes, locked schedules wait for the lock event.");
+                            color: AppColors.faint;
+                            font-size: 11px;
+                            wrap: TextWrap.word-wrap;
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: AppColors.border; }
+
+                // ---------- Fixed footer: inline error, then actions ----------
+                VerticalLayout {
+                    padding: 0px;
+                    spacing: 0px;
+
+                    if root.sch-error != "" : HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 12px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: sch-error-text.preferred-height + 16px;
+                            border-radius: 6px;
+                            background: AppColors.danger-soft;
+                            border-width: 1px;
+                            border-color: AppColors.danger;
+                            sch-error-text := Text {
+                                x: 10px;
+                                y: 8px;
+                                width: parent.width - 20px;
+                                text: root.sch-error;
+                                color: AppColors.danger;
+                                font-size: 12px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 20px;
+                        padding-right: 20px;
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        PButton {
+                            label: @tr("Cancel");
+                            min-w: 96px;
+                            clicked => { root.close-schedule-dialog(); }
+                        }
+                        PButton {
+                            label: root.editing-schedule-id == "" ? @tr("Create schedule") : @tr("Save schedule");
+                            primary: true;
+                            min-w: 160px;
+                            clicked => { root.save-schedule(); }
+                        }
+                    }
+                }
             }
         }
     }

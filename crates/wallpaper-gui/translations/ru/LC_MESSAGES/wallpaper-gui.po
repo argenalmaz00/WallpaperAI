@@ -927,3 +927,95 @@ msgstr "Монитор бэкенда"
 msgctxt "AppWindow"
 msgid "none"
 msgstr "нет"
+
+msgctxt "AppWindow"
+msgid "No schedules yet"
+msgstr "Расписаний пока нет"
+
+msgctxt "AppWindow"
+msgid "Create your first schedule to generate wallpapers automatically at the right time."
+msgstr "Создайте первое расписание, чтобы Wallpaper AI автоматически менял обои в нужное время."
+
+msgctxt "AppWindow"
+msgid "Disabled"
+msgstr "Отключено"
+
+msgctxt "AppWindow"
+msgid "Time & mode"
+msgstr "Время и режим"
+
+msgctxt "AppWindow"
+msgid "Image parameters"
+msgstr "Параметры изображения"
+
+msgctxt "AppWindow"
+msgid "Model & backend"
+msgstr "Модель и backend"
+
+msgctxt "AppWindow"
+msgid "Launch conditions"
+msgstr "Условия запуска"
+
+msgctxt "AppWindow"
+msgid "Season start time (HH:MM)"
+msgstr "Время начала сезона (ЧЧ:ММ)"
+
+msgctxt "AppWindow"
+msgid "Auto follows the calendar and hemisphere."
+msgstr "«Авто» следует календарю и полушарию."
+
+msgctxt "AppWindow"
+msgid "If empty, a random prompt from the selected categories is used."
+msgstr "Если оставить поле пустым, будет выбран случайный промпт из выбранных категорий."
+
+msgctxt "AppWindow"
+msgid "If empty, the built-in prompt for the selected season is used."
+msgstr "Если оставить поле пустым, будет использован встроенный промпт для выбранного сезона."
+
+msgctxt "AppWindow"
+msgid "Leave empty to use the default negative prompt."
+msgstr "Оставьте поле пустым, чтобы использовать негативный промпт по умолчанию."
+
+msgctxt "AppWindow"
+msgid "Leave a field empty to use the value from Settings."
+msgstr "Оставьте поле пустым, чтобы использовать значение из настроек."
+
+msgctxt "AppWindow"
+msgid "Uncheck to choose adapters only for this schedule."
+msgstr "Снимите флажок, чтобы выбрать адаптеры только для этого расписания."
+
+msgctxt "AppWindow"
+msgid "Pre-run conditions are checked by the service before every scheduled run."
+msgstr "Условия перед запуском проверяются службой перед каждым запуском расписания."
+
+msgctxt "AppWindow"
+msgid "Idle minutes (blank = default)"
+msgstr "Минуты простоя (пусто = по умолчанию)"
+
+msgctxt "AppWindow"
+msgid "Save schedule"
+msgstr "Сохранить расписание"
+
+msgctxt "AppWindow"
+msgid "Prompt is too long (max 8000 characters)"
+msgstr "?????? ??????? ??????? (?? ????? 8000 ????????)"
+
+msgctxt "AppWindow"
+msgid "Image size must be at least 64x64"
+msgstr "?????? ??????????? ?????? ???? ?? ?????? 64x64"
+
+msgctxt "AppWindow"
+msgid "Image size is too large (max 8192x8192)"
+msgstr "?????? ??????????? ??????? ??????? (???????? 8192x8192)"
+
+msgctxt "AppWindow"
+msgid "Width and height must be multiples of 8"
+msgstr "?????? ? ?????? ?????? ???? ?????? 8"
+
+msgctxt "AppWindow"
+msgid "Steps must be between 1 and 150"
+msgstr "????? ????? ?????? ???? ?? 1 ?? 150"
+
+msgctxt "AppWindow"
+msgid "Resolution is too large: memory requirements would be excessive"
+msgstr "?????????? ??????? ???????: ??????????? ??????? ????? ??????"

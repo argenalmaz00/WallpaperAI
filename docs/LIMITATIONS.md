@@ -266,6 +266,12 @@ claims of failure or success.
   while a user is signed in. Battery policy (`Pause schedules on battery`)
   still postpones schedules by 10 minutes. A condition that remains false is
   never bypassed.
+- **Schedule dialog**: creating and editing a schedule happens in an in-window
+  Slint modal overlay, not in a separate OS window (it cannot be moved outside
+  the main window). Time and date are plain text fields; there are no native
+  time-picker/date-picker controls. Dialog layout at the supported sizes and
+  languages (1120×664 and 1000×600, RU/EN) is checked manually rather than by
+  automated layout assertions.
 - **Lock-triggered background generation** (`Generate when the desktop gets
   locked`) fires from a real unlocked→locked transition reported by the
   presence snapshot, after the same pre-checks as idle generation (user signed

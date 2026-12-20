@@ -102,6 +102,40 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
             "Значение «{name}» должно быть числом (получено '{value}')"
         }
 
+        // ---- schedule validation errors ----
+        "Schedule name must not be empty" => "Название расписания не должно быть пустым",
+        "Time must be in HH:MM format" => "Время должно быть в формате ЧЧ:ММ",
+        "Date must be in YYYY-MM-DD format" => "Дата должна быть в формате ГГГГ-ММ-ДД",
+        "Select at least one weekday" => "Выберите хотя бы один день недели",
+        "Interval must be at least 1 minute" => "Интервал должен быть не меньше 1 минуты",
+        "Random generation interval must be at least 1 minute" => {
+            "Интервал случайной генерации должен быть не меньше 1 минуты"
+        }
+        "At most 16 LoRA adapters can be attached to a schedule" => {
+            "К расписанию можно прикрепить не более 16 LoRA-адаптеров"
+        }
+        "CPU condition must be between 0 and 100 percent" => {
+            "Ограничение CPU должно быть от 0 до 100 %"
+        }
+        "Minimum idle minutes must be at least 1" => {
+            "Минимальное время простоя должно быть не меньше 1 минуты"
+        }
+        "The selected date/time is in the past" => "Выбранные дата и время уже прошли",
+
+        // ---- generation parameter errors surfaced in the schedule dialog ----
+        "Prompt is too long (max 8000 characters)" => {
+            "Промпт слишком длинный (не более 8000 символов)"
+        }
+        "Image size must be at least 64x64" => "Размер изображения должен быть не меньше 64x64",
+        "Image size is too large (max 8192x8192)" => {
+            "Размер изображения слишком большой (максимум 8192x8192)"
+        }
+        "Width and height must be multiples of 8" => "Ширина и высота должны быть кратны 8",
+        "Steps must be between 1 and 150" => "Число шагов должно быть от 1 до 150",
+        "Resolution is too large: memory requirements would be excessive" => {
+            "Разрешение слишком большое: потребуется слишком много памяти"
+        }
+
         // ---- general toasts / status ----
         "Connected to the Wallpaper AI service" => "Подключено к службе Wallpaper AI",
         "Connection to the service was lost — trying to reconnect…" => {
@@ -332,6 +366,7 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
         " • idle {minutes}m" => " • простой {minutes}m",
         " • idle globalm" => " • простой (глобально)",
         "{mode} • {when}{flags} • {prompt}" => "{mode} • {when}{flags} • {prompt}",
+        "{when}{flags} • {prompt}" => "{when}{flags} • {prompt}",
         " • locked" => " • заблокирован",
         "once" => "однократно",
         "daily" => "ежедневно",
@@ -404,6 +439,14 @@ mod tests {
         assert_eq!(tr(Lang::Ru, "Settings saved"), "Настройки сохранены");
         assert_eq!(tr(Lang::Ru, "Cancel"), "Cancel");
         assert_eq!(
+            tr(Lang::Ru, "Schedule name must not be empty"),
+            "Название расписания не должно быть пустым"
+        );
+        assert_eq!(
+            tr(Lang::Ru, "Steps must be between 1 and 150"),
+            "Число шагов должно быть от 1 до 150"
+        );
+        assert_eq!(
             tr_fmt(
                 Lang::En,
                 "Image saved to {path}",
@@ -418,6 +461,14 @@ mod tests {
                 &[("path", &"C:/x.png")]
             ),
             "Изображение сохранено в C:/x.png"
+        );
+        assert_eq!(
+            tr_fmt(
+                Lang::Ru,
+                "{when}{flags} • {prompt}",
+                &[("when", &"at 09:00"), ("flags", &""), ("prompt", &"test")]
+            ),
+            "at 09:00 • test"
         );
     }
 }

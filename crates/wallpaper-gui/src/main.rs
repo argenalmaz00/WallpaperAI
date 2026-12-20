@@ -1141,6 +1141,13 @@ impl Backend {
         ui_call(&self.ui, move |ui| ui.set_toast(m));
     }
 
+    /// Show an error inline inside the open schedule dialog. The dialog stays
+    /// open so the entered fields are preserved for correction.
+    fn schedule_error(&mut self, msg: impl Into<String>) {
+        let m = SharedString::from(msg.into());
+        ui_call(&self.ui, move |ui| ui.set_sch_error(m));
+    }
+
     // ------------------------------------------------------------------ tick
 
     async fn on_tick(&mut self) {
@@ -2149,7 +2156,11 @@ impl Backend {
             Msg::NewSchedule => {
                 self.edit_schedule_id.clear();
                 self.sch_loras = lora_sel_from_refs(&self.settings.default_loras);
-                ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
+                ui_call(&self.ui, move |ui| {
+                    apply_schedule_form_new(ui);
+                    ui.set_sch_error("".into());
+                    ui.set_schedule_dialog_open(true);
+                });
                 self.publish_loras_ui();
             }
             Msg::EditSchedule(id) => {
@@ -2164,7 +2175,11 @@ impl Backend {
                     };
                     self.sch_loras = sel;
                     let s2 = s.clone();
-                    ui_call(&self.ui, move |ui| apply_schedule_to_form(ui, &s2));
+                    ui_call(&self.ui, move |ui| {
+                        apply_schedule_to_form(ui, &s2);
+                        ui.set_sch_error("".into());
+                        ui.set_schedule_dialog_open(true);
+                    });
                     self.publish_loras_ui();
                 } else {
                     self.toast(tr(self.lang, "Schedule not found"));
@@ -2587,7 +2602,7 @@ impl Backend {
             match parse_u32(self.lang, &form.interval, tr(self.lang, "Interval")) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.toast(e);
+                    self.schedule_error(e);
                     return;
                 }
             }
@@ -2595,21 +2610,21 @@ impl Backend {
         let width = match parse_opt_u32(self.lang, &form.width, tr(self.lang, "Width")) {
             Ok(v) => v,
             Err(e) => {
-                self.toast(e);
+                self.schedule_error(e);
                 return;
             }
         };
         let height = match parse_opt_u32(self.lang, &form.height, tr(self.lang, "Height")) {
             Ok(v) => v,
             Err(e) => {
-                self.toast(e);
+                self.schedule_error(e);
                 return;
             }
         };
         let steps = match parse_opt_u32(self.lang, &form.steps, tr(self.lang, "Steps")) {
             Ok(v) => v,
             Err(e) => {
-                self.toast(e);
+                self.schedule_error(e);
                 return;
             }
         };
@@ -2652,14 +2667,14 @@ impl Backend {
                     match parse_f32(self.lang, w, tr(self.lang, "LoRA weight")) {
                         Ok(v) => v,
                         Err(e) => {
-                            self.toast(e);
+                            self.schedule_error(e);
                             return;
                         }
                     }
                 };
                 let l = LoraRef::new(id.clone(), weight);
                 if let Err(e) = l.validate() {
-                    self.toast(e);
+                    self.schedule_error(tr(self.lang, &e));
                     return;
                 }
                 list.push(l);
@@ -2671,7 +2686,7 @@ impl Backend {
             match parse_u32(self.lang, &form.min_idle, tr(self.lang, "Minimum idle minutes")) {
                 Ok(v) => Some(v),
                 Err(e) => {
-                    self.toast(e);
+                    self.schedule_error(e);
                     return;
                 }
             }
@@ -2685,7 +2700,7 @@ impl Backend {
             match parse_f32(self.lang, &form.max_cpu, tr(self.lang, "Max CPU %")) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.toast(e);
+                    self.schedule_error(e);
                     return;
                 }
             }
@@ -2696,7 +2711,7 @@ impl Backend {
             match parse_u64(self.lang, &form.min_ram, tr(self.lang, "Minimum free RAM MB")) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.toast(e);
+                    self.schedule_error(e);
                     return;
                 }
             }
@@ -2725,7 +2740,7 @@ impl Backend {
             created_at: String::new(),
         };
         if let Err(e) = schedule.validate() {
-            self.toast(e);
+            self.schedule_error(tr(self.lang, &e));
             return;
         }
         let creating = schedule.id.is_empty();
@@ -2740,15 +2755,19 @@ impl Backend {
                 self.push_schedules_ui();
                 self.edit_schedule_id.clear();
                 self.sch_loras = lora_sel_from_refs(&self.settings.default_loras);
-                ui_call(&self.ui, move |ui| apply_schedule_form_new(ui));
+                ui_call(&self.ui, move |ui| {
+                    apply_schedule_form_new(ui);
+                    ui.set_sch_error("".into());
+                    ui.set_schedule_dialog_open(false);
+                });
                 self.publish_loras_ui();
                 self.toast(tr(
                     self.lang,
                     if creating { "Schedule created" } else { "Schedule updated" },
                 ));
             }
-            Ok(_) => self.toast(tr(self.lang, "Unexpected response from the service")),
-            Err(e) => self.toast(e),
+            Ok(_) => self.schedule_error(tr(self.lang, "Unexpected response from the service")),
+            Err(e) => self.schedule_error(e),
         }
     }
 
@@ -3132,11 +3151,12 @@ fn schedule_summary(lang: Lang, s: &Schedule) -> String {
         if p.require_locked { tr(lang, " • locked") } else { "" }
     );
     let prompt = truncate(&prompt, 60);
+    // The mode is already shown as a badge on the card, so the summary only
+    // carries the timing, flags and prompt preview.
     tr_fmt(
         lang,
-        "{mode} • {when}{flags} • {prompt}",
+        "{when}{flags} • {prompt}",
         &[
-            ("mode", &tr(lang, s.mode.as_str())),
             ("when", &when),
             ("flags", &flags),
             ("prompt", &prompt),
@@ -3738,6 +3758,8 @@ fn main() {
         ui.on_save_schedule(move || {
             let Some(ui) = w.upgrade() else { return };
             let form = collect_schedule_form(&ui);
+            // A new attempt clears the previous inline error immediately.
+            ui.set_sch_error("".into());
             let _ = tx.send(Msg::SaveSchedule(form));
         });
     }
