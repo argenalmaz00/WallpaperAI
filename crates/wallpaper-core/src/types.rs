@@ -711,6 +711,10 @@ pub struct AgentAck {
     /// Wallpaper paths captured before applying, per monitor device path.
     #[serde(default)]
     pub previous_paths: BTreeMap<String, String>,
+    /// Desktop fit mode (center/tile/stretch/fit/span/fill) that was active
+    /// before applying, so "Restore previous wallpaper" restores the layout too.
+    #[serde(default)]
+    pub previous_fit: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

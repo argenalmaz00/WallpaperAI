@@ -216,6 +216,7 @@ enum Msg {
         prompt: String,
         image: RawImage,
         announce: bool,
+        navigate: bool,
     },
     ThumbsReady(Vec<(String, RawImage)>),
 }
@@ -451,12 +452,18 @@ fn fmt_uptime(secs: u64) -> String {
 }
 
 fn fmt_size(bytes: u64) -> String {
-    const MB: f64 = 1024.0 * 1024.0;
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * KB;
     const GB: f64 = 1024.0 * MB;
-    if bytes as f64 >= GB {
-        format!("{:.2} GB", bytes as f64 / GB)
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.0} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
     } else {
-        format!("{:.0} MB", bytes as f64 / MB)
+        format!("{bytes} B")
     }
 }
 
@@ -1244,7 +1251,7 @@ impl Backend {
                         .cloned();
                     if let Some(rec) = rec {
                         actual_backend = Some(rec.backend.clone()).filter(|b| !b.is_empty());
-                        self.show_preview_record(rec, announce);
+                        self.show_preview_record(rec, announce, false);
                     } else if let Some(path) = job.image_path.clone() {
                         self.spawn_preview(
                             path.clone(),
@@ -1258,6 +1265,7 @@ impl Backend {
                             ),
                             job.params.prompt.clone(),
                             announce,
+                            false,
                         );
                     }
                 }
@@ -1544,21 +1552,26 @@ impl Backend {
             Ok(Response::Jobs { jobs }) => jobs,
             _ => return,
         };
-        let sig: String = jobs
-            .iter()
-            .map(|j| {
-                format!(
-                    "{}|{}|{}|{}|{}|{}",
-                    j.id,
-                    j.status.as_str(),
-                    j.stage,
-                    j.progress_step,
-                    j.progress_total,
-                    if matches!(j.status, JobStatus::Running) { j.elapsed_ms / 1000 } else { 0 }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(";");
+        // The length prefix keeps an empty list's signature ("n=0;") distinct
+        // from the cleared marker (""), so removing the last job refreshes UI.
+        let sig: String = format!(
+            "n={};{}",
+            jobs.len(),
+            jobs.iter()
+                .map(|j| {
+                    format!(
+                        "{}|{}|{}|{}|{}|{}",
+                        j.id,
+                        j.status.as_str(),
+                        j.stage,
+                        j.progress_step,
+                        j.progress_total,
+                        if matches!(j.status, JobStatus::Running) { j.elapsed_ms / 1000 } else { 0 }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(";")
+        );
         if sig == self.last_jobs_sig {
             return;
         }
@@ -1606,11 +1619,17 @@ impl Backend {
             Ok(Response::History { items }) => items,
             _ => return,
         };
-        let sig: String = items
-            .iter()
-            .map(|r| format!("{}|{}|{}", r.id, r.status, r.image_path))
-            .collect::<Vec<_>>()
-            .join(";");
+        // Length prefix: an empty result ("n=0;") must differ from the cleared
+        // marker (""), otherwise a search with zero matches keeps stale rows.
+        let sig: String = format!(
+            "n={};{}",
+            items.len(),
+            items
+                .iter()
+                .map(|r| format!("{}|{}|{}", r.id, r.status, r.image_path))
+                .collect::<Vec<_>>()
+                .join(";")
+        );
         if sig == self.last_hist_sig {
             return;
         }
@@ -1686,7 +1705,7 @@ impl Backend {
 
     // ------------------------------------------------------------- previews
 
-    fn show_preview_record(&mut self, rec: HistoryRecord, announce: bool) {
+    fn show_preview_record(&mut self, rec: HistoryRecord, announce: bool, navigate: bool) {
         let title = std::path::Path::new(&rec.image_path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1697,10 +1716,19 @@ impl Backend {
             history_meta(&rec),
             rec.prompt.clone(),
             announce,
+            navigate,
         );
     }
 
-    fn spawn_preview(&mut self, path: String, title: String, meta: String, prompt: String, announce: bool) {
+    fn spawn_preview(
+        &mut self,
+        path: String,
+        title: String,
+        meta: String,
+        prompt: String,
+        announce: bool,
+        navigate: bool,
+    ) {
         let tx = self.tx.clone();
         let path2 = path.clone();
         tokio::task::spawn_blocking(move || {
@@ -1712,6 +1740,7 @@ impl Backend {
                     prompt,
                     image,
                     announce,
+                    navigate,
                 });
             }
         });
@@ -1851,7 +1880,9 @@ impl Backend {
             }
             Msg::SelectHistory(id) => {
                 if let Some(rec) = self.history.iter().find(|h| h.id == id).cloned() {
-                    self.show_preview_record(rec, false);
+                    // "Show" opens the Generate page so the user actually sees
+                    // the preview that was loaded for the history entry.
+                    self.show_preview_record(rec, false, true);
                 }
             }
             Msg::DeleteHistory(id) => {
@@ -2079,6 +2110,7 @@ impl Backend {
                 prompt,
                 image,
                 announce,
+                navigate,
             } => {
                 self.preview_path = path.clone();
                 let path_s = path.clone();
@@ -2089,6 +2121,9 @@ impl Backend {
                     ui.set_preview_title(title.into());
                     ui.set_preview_meta(meta.into());
                     ui.set_preview_prompt(prompt.into());
+                    if navigate {
+                        ui.set_current_page(0);
+                    }
                 });
                 if announce {
                     self.toast("Wallpaper generated");
@@ -2409,7 +2444,7 @@ fn build_status_info(s: &ServiceStatus) -> String {
     out.push_str(&format!(
         "Worker: {} — stage: {} — restarts: {} — loaded model: {}\n",
         if s.worker.alive { format!("alive (pid {})", s.worker.pid.unwrap_or(0)) } else { "not running".to_string() },
-        if s.worker.stage.is_empty() { "unknown" } else { &s.worker.stage },
+        if s.worker.stage.is_empty() { "idle" } else { &s.worker.stage },
         s.worker.restarts,
         s.worker.loaded_model.as_deref().unwrap_or("none")
     ));
@@ -3314,11 +3349,17 @@ fn main() {
     // ---------------- start backend ----------------
     rt.spawn(backend_loop(ui.as_weak(), tx.clone(), rx, close_to_tray.clone()));
 
-    let run_result = if start_hidden {
-        slint::run_event_loop()
-    } else {
-        ui.run()
-    };
+    // `run_event_loop_until_quit` (not `ui.run()`) keeps the process alive
+    // when the last window is hidden, which is what close-to-tray needs. The
+    // event loop still ends on `quit_event_loop()` (Quit button, tray Exit,
+    // or the close button when `close_to_tray` is disabled).
+    if !start_hidden {
+        if let Err(e) = ui.show() {
+            eprintln!("Wallpaper AI UI error: {e}");
+            std::process::exit(1);
+        }
+    }
+    let run_result = slint::run_event_loop_until_quit();
     rt.shutdown_background();
     if let Err(e) = run_result {
         eprintln!("Wallpaper AI UI error: {e}");
@@ -3368,6 +3409,15 @@ mod tests {
         assert!(rows[1].active);
         assert_eq!(rows[1].weight.as_str(), "0.70");
         assert_eq!(rows[1].name.as_str(), "lora-b");
+    }
+
+    #[test]
+    fn fmt_size_handles_bytes_kb_mb_and_gb() {
+        assert_eq!(fmt_size(0), "0 B");
+        assert_eq!(fmt_size(512), "512 B");
+        assert_eq!(fmt_size(8192), "8 KB");
+        assert_eq!(fmt_size(2 * 1024 * 1024), "2 MB");
+        assert_eq!(fmt_size(2 * 1024 * 1024 * 1024), "2.00 GB");
     }
 
     #[test]

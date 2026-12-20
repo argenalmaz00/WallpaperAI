@@ -2221,8 +2221,9 @@ CUDA Toolkit установлен в систему, CUDA-движок `stable-d
 - Всего записей в `results.jsonl`: **149** (PASS — **139**, FAIL — **10**).
 - 3 записи FAIL — ошибки координат самого теста (клик мимо кнопки из-за неверно оценённого центра): `C4.LorasFolder` (первый клик не открыл проводник), `C5.SM.Heun`, `C5.SM.LCM` (пилюли семплеров). Они перепроведены с верными координатами и получили PASS; дефектами приложения не являются.
 - 7 записей FAIL — **6 реальных дефектов приложения** (см. 14.3). Остальные сценарии прошли.
+- Примечание (добавлено после исправлений): все 6 дефектов, 3 наблюдения из 14.4 и вложенное копирование `engines\engines` в `scripts\install-app.ps1` исправлены; повторная сборка, установка и точечная проверка исправлений — в §15. Исторические 10 FAIL-строк оставлены в `results.jsonl` как запись состояния до исправления.
 
-### 14.3. Найденные дефекты (FAIL)
+### 14.3. Найденные дефекты (FAIL; все исправлены и перепроверены в §15)
 
 | ID | Дефект | Причина и подтверждение |
 | --- | --- | --- |
@@ -2270,3 +2271,66 @@ CUDA Toolkit установлен в систему, CUDA-движок `stable-d
 - Тест-программа: `build\ui_test\driver.py`, `pm.py`, `tlib.py`, сценарии `s1.py`–`s129.py`, `launch_mon.py`, `prod_baseline.py`, `prod_final_check.py`, `README.md`.
 - Изолированный профиль: `build\ui_test\data\` (`wallpaper.db`, `settings.json`, `logs\service.log`, `images\`).
 - Восстановление и проверка: `build\ui_test\start_service_elev.ps1`, `start_service_result.txt`, `306_transcoded_after_final_restore.png`, `307_production_gui.png`.
+
+## 15. Исправление дефектов UI-теста, пересборка с CUDA-движком и точечная перепроверка (20.12.2026)
+
+### 15.1. Внесённые исправления
+
+- **Поиск по истории / удаление последнего задания.** В `crates\wallpaper-gui\src\main.rs` сигнатуры кеша `refresh_history()` и `refresh_jobs()` стали префиксованными по длине (пустой список больше не совпадает с «ещё не загружено»). Поиск без совпадений очищает список до «No generated wallpapers yet.», очистка запроса возвращает строки; после удаления последнего задания сразу отображается «No jobs yet.».
+- **`Show` в истории.** `PreviewReady.navigate` переключает `current_page` на Generate, так что подготовленное превью сразу открывается на экране генерации.
+- **«Restore previous wallpaper».** В `crates\wallpaper-agent\src\shell.rs` добавлено чтение реестра `HKCU\Control Panel\Desktop\WallPaper` (`desktop_reg_string`, `resolve_previous_path`, `is_transcoded_wallpaper`, `registry_fit`, `desktop_fit`), `previous_fit` в `AgentAck` (`crates\wallpaper-core\src\types.rs`), запись fit-стиля в `apply()` и глобальное восстановление через `IDesktopWallpaper::SetWallpaper(NULL, path)` + `SetPosition`/`SetDesktopTile`/`set_desktop_style` в `restore()`, когда все записанные мониторы указывают на один существующий файл (разные пути — прежний цикл по мониторам). В `crates\wallpaper-service\src\{state.rs,server.rs,runner.rs}` сохраняется и используется `previous_fit`. Добавлены юнит-тесты `transcoded_wallpaper_is_detected`, `previous_path_prefers_real_source_over_transcoded`.
+- **`Restart worker`.** `JobCommand::RestartWorker` в `crates\wallpaper-service\src\runner.rs` пересоздаёт `WorkerProc`, отслеживает `restarts`, stage, pid и сессию; `state.rs`/`server.rs` сбрасывают `last_error` и ставят `stage=idle` при пробе. `restart-worker` действительно поднимает новый процесс worker.
+- **Закрытие в трей.** В `crates\wallpaper-gui\src\main.rs` цикл событий `run_event_loop_until_quit` продолжает работу, пока приложение не завершено явно (`Quit`): клик по X скрывает окно, процесс остаётся жив, повторный запуск показывает то же окно.
+- **WARN-спам CUDA-fallback.** В `crates\wallpaper-service\src\runner.rs` множество `backend_warned` пишет предупреждение один раз на конфигурацию, а не на каждый опрос статуса.
+- **Статус worker при простое.** Пустая строка stage в `build_status_info` отображается как `idle`.
+- **Размер LoRA.** `fmt_size` обрабатывает байты/КБ/МБ/ГБ (юнит-тест `fmt_size_handles_bytes_kb_mb_and_gb`), 8-КБ адаптер показывается как `8 KB`.
+- **Вложенное копирование движков.** `scripts\install-app.ps1` удаляет целевую папку перед копированием, поэтому `engines\engines` и устаревшие DLL не возникают.
+
+### 15.2. Пересборка и установка
+
+- CUDA-движок пересобран из закреплённого `stable-diffusion.cpp` `4aaf34b9868d73d60405e241e1f448428e38f941` с `WAI_CUDA_CUTLASS=0`, `-Jobs 1` (`build\ui_fix_cuda_build.log`): configure выполнен, `engines\cuda` = 7 файлов, `stable-diffusion.dll` 81 856 000 байт, `cudart64_12.dll`, `cublas64_12.dll`, `cublasLt64_12.dll`, `sd-cli.exe`, `sd-server.exe`, `vocab_data\`. Как и ранее, в этом GPU-PV госте реальные CUDA-ядра не исполняются (`cuInit=2`, 0 устройств) — движок собран, установлен, а служба честно переключается на Vulkan; реальное исполнение CUDA-ядер NOT TESTED.
+- `cargo test --workspace` — EXIT=0, все юнит-тесты прошли (`build\ui_fix_tests.log`), включая новые тесты агента и GUI.
+- Финальная сборка `build\ui_fix_build2.log` — exit 0 (release-бинарники, `dist\WallpaperAI`, `dist\WallpaperAI-Setup.exe`), затем установка повышенными правами (`build\ui_test\install_fix.ps1`, результат `OK`).
+- Установленные `C:\Program Files\WallpaperAI\*.exe`, `tools\wai-cli.exe` и все три `engines\{cpu,cuda,vulkan}\stable-diffusion.dll` совпадают с `dist` по SHA-256; в `C:\Program Files\WallpaperAI\engines` только `cpu`, `cuda`, `vulkan`, вложенной `engines\engines` нет.
+
+### 15.3. Точечная перепроверка (изолированный профиль, без запуска генерации)
+
+Добавлено 9 PASS-записей `R1–R9` в `build\ui_test\results.jsonl`; всего теперь **158 записей: 148 PASS, 10 FAIL** (10 FAIL — исторические строки до исправления, оставлены как исходная запись §14).
+
+| ID | Проверка и результат | Доказательства |
+| --- | --- | --- |
+| `R7.WorkerStage` | Свежая служба: worker не запущен (`alive=false`, `pid=null`, stage пуст) → Status показывает `Worker: not running - stage: idle - restarts: 0 - loaded model: none`. | `shots\331_status_initial_stage_idle.png` |
+| `R8.LoraSize` | `TestAdapter` 8192 байта → Settings показывает `8 KB` (было `0 MB`). | `shots\332_settings_lora_8kb.png` |
+| `R4.RestartWorker` | После безопасной валидации модели worker pid 3100 жив; клик `Restart worker` → старый pid завершился, новый pid 5740 жив, `stage=idle`, `restarts=1`, `last_error=None`, БД не изменилась. | `shots\334b_…`, `335_restart_clicked.png`, `336_after_restart_worker_settled.png` |
+| `R1.SearchNoMatch` | Ввод `zzzz-no-match` в поиск истории → список очищен («No generated wallpapers yet.»), `wai-cli history zzzz-no-match` → 0 записей; очистка поиска возвращает 2 строки. | `shots\338_history_nomatch_empty.png`, `339_history_cleared_restored.png` |
+| `R2.ShowNavigate` | Клик `Show` в строке истории → переход на Generate с готовым превью 1280×720. | `shots\340_history_show_now_generate.png` |
+| `R3.RestorePrevious` | `Apply` фикстура → реестр `WallPaper` = фикстур, `TranscodedWallpaper` совпадает с ним; `Restore` → реестр вернулся на продакшн-путь `…\images\wallpaper-20261219-165504-0a84a7a4.png`, `TranscodedWallpaper` совпадает с продакшн-эталоном (diff 0.0), `WallpaperStyle=10`, `TileWallpaper=0`; БД не изменилась. | `shots\341_…`, `342_settings_restore_button.png`, `343_after_restore_previous.png`, `343b_transcoded_matches_prod.png` |
+| `R9.RemoveLastJob` | В изолированную БД добавлена одна синтетическая завершённая строка (`fix_seed_job.py`, без генерации); удаление последнего задания → jobs 1→0, `wai-cli jobs` → `[]`, панель показывает «No jobs yet.» без призрачной строки. | `shots\344_…`, `345_after_remove_last_job.png`, `345b_…`, `345c_…` |
+| `R6.WarnOnce` | В журнале изолированной службы ровно один `WARN … CUDA inference engine is installed but exposes no usable CUDA device…`; после 8 дополнительных опросов `wai-cli status` и 8 с опроса GUI счётчик остался 1. | `fix_svc_out.log`, `warn_once_evidence.txt` |
+| `R5.CloseToTray` | Реальный клик мышью (`SendInput`/`mouse_event`, курсор и `WindowFromPoint` проверены) по X титлбара: окно скрыто (`IsWindowVisible=False`), процессы GUI/службы/агента/worker живы; повторный запуск `WallpaperAI.exe` (exited 0) показал то же окно; `Quit` завершил GUI чисто, служба и worker остались живы. | `shots\346_before_x_click.png`, `347_after_x_hidden_desktop.png`, `348_reopened_after_second_launch.png` |
+
+### 15.4. Итоговые артефакты (`dist\WallpaperAI`, 20.12.2026)
+
+| Файл | Размер, байт | SHA-256 |
+| --- | ---: | --- |
+| `WallpaperAI.exe` | 21 071 872 | `CD106E9D440088575454C91D58776CF6D888BDB58DCAAF1ACCB44FF2DB58731D` |
+| `WallpaperAIService.exe` | 5 419 008 | `A5F0B5335FECF06DD3B40E537E6697EB01573B193C83F3ED11BEE70FAA5A718B` |
+| `WallpaperAIUserAgent.exe` | 2 351 104 | `58FDA199DEBE1DBDE1FD4E1CD30839C1EF8390F865356B4E7447709E144E452A` |
+| `WallpaperAIInferenceWorker.exe` | 1 738 240 | `378F157270464E77B67F60F54FA8F05B51B41772A5432B6ACDC5A595A3720769` |
+| `tools\wai-cli.exe` | 1 711 616 | `B2A87D330548EDA4A9AF75E89529D33FB1EECE77213D4CA8A7227C38E1443F9B` |
+| `WallpaperAI-Setup.exe` | 543 218 170 | `EBA8E080CC3780F362A7F0F60CE8F8EC47B8C4724A3086DDC8404A482BC924DC` |
+| `engines\cpu\stable-diffusion.dll` | 11 693 056 | `20C1BB226B74E5B7950625FCE5ED610E8409511366B508C1885147989B1F1E09` |
+| `engines\vulkan\stable-diffusion.dll` | 54 495 744 | `9B38A35377F4B21BD5235375EFFCA0BD7A867ACF1419E27B0A8A2210E2B878CB` |
+| `engines\cuda\stable-diffusion.dll` | 81 856 000 | `C7F567637AACDC30CCBC881AFD85EBF8BE74A64E5E292942AC4167CA396825ED` |
+
+### 15.5. Восстановление продакшн-состояния после перепроверки
+
+- Изолированные процессы остановлены; запущена продакшн-служба `WallpaperAIService` (Running, `Automatic`, сеанс 0), продакшн-агент и GUI (сеанс 1, `agent_online=true`, модель `stable-diffusion-v1-5-Q4_0.gguf` готова, backend `vulkan`).
+- Реестр обоев совпадает с исходным эталоном: `WallPaper=C:\Users\user\AppData\Local\WallpaperAI\images\wallpaper-20261219-165504-0a84a7a4.png`, `WallpaperStyle=10`, `TileWallpaper=0`.
+- Продакшн-данные не изменены: `settings.json` — 1523 байта, mtime 2026-12-19 15:56:48, SHA-256 `6a45a008c8265ba0…`; `wallpaper.db` — 163 840 байт, mtime 2026-12-19 23:54:34, SHA-256 `87c50df4e8c8d093…`; в БД history 64, jobs 86, schedules 1, models 1, loras 0.
+
+### 15.6. Файлы доказательств (§15)
+
+- Скрипты перепроверки: `build\ui_test\fix_verify1.py`, `fix_verify1b.py`, `fix_verify2b.py`, `fix_verify3.py`, `fix_verify_warn.py`, `fix_verify_close_b.py`, `fix_seed_job.py`, `fix_start.py`.
+- Журналы: `build\ui_fix_cuda_build.log`, `build\ui_fix_build2.log`, `build\ui_fix_tests.log`, `build\ui_test\fix_svc_out.log`, `build\ui_test\warn_once_evidence.txt`, `build\ui_test\install_fix_out.txt`, `build\ui_test\install_fix_result.txt`.
+- Скриншоты: `build\ui_test\shots\331`–`348`.

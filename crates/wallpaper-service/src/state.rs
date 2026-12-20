@@ -23,6 +23,9 @@ pub struct AppState {
     /// CUDA device in the active user session (including negative results, so
     /// a failing probe is not re-run on every status/metrics call).
     pub cuda_probe_cache: Mutex<std::collections::HashMap<String, (Instant, bool)>>,
+    /// Backend-fallback warnings already logged, so periodic status polls do
+    /// not repeat the same WARN line on every tick.
+    pub backend_warned: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -48,6 +51,8 @@ pub struct Inner {
     pub job_owner_user: BTreeMap<String, Option<String>>,
     pub monitors: Vec<MonitorInfo>,
     pub previous_wallpapers: BTreeMap<String, String>,
+    /// Fit mode recorded with `previous_wallpapers`.
+    pub previous_fit: Option<String>,
     pub rotation_index: usize,
     pub device_summary: String,
     pub model_summary: String,
@@ -143,6 +148,7 @@ impl AppState {
             app_metrics: Mutex::new(app_metrics),
             probe_cache: Mutex::new(std::collections::HashMap::new()),
             cuda_probe_cache: Mutex::new(std::collections::HashMap::new()),
+            backend_warned: Mutex::new(std::collections::HashSet::new()),
         });
         // Register model files that are present on disk but not in the DB yet.
         state.scan_models_dir(&user_data.join("models"));
@@ -678,15 +684,30 @@ impl AppState {
             // Selecting CUDA (or auto preferring it) still generates an image
             // by using the next installed engine; the worker reports the
             // actual backend in the completed job/history, never a faked
-            // "cuda" label.
-            if installed("cuda") {
-                tracing::warn!(
-                    "CUDA inference engine is installed but exposes no usable CUDA device in the active session; using the '{k}' engine instead (the job history records the actual backend)"
-                );
+            // "cuda" label. Log the warning once per configuration instead of
+            // on every status poll.
+            let (warn_key, message) = if installed("cuda") {
+                (
+                    format!("cuda-device-unusable->{k}"),
+                    format!(
+                        "CUDA inference engine is installed but exposes no usable CUDA device in the active session; using the '{k}' engine instead (the job history records the actual backend)"
+                    ),
+                )
             } else if want == "cuda" {
-                tracing::warn!(
-                    "CUDA inference engine is not installed; using the '{k}' engine instead (the job history records the actual backend)"
-                );
+                (
+                    format!("cuda-engine-missing->{k}"),
+                    format!(
+                        "CUDA inference engine is not installed; using the '{k}' engine instead (the job history records the actual backend)"
+                    ),
+                )
+            } else {
+                (String::new(), String::new())
+            };
+            if !warn_key.is_empty() {
+                let first = self.backend_warned.lock().unwrap().insert(warn_key);
+                if first {
+                    tracing::warn!("{message}");
+                }
             }
         }
         let dir = self.app_home.join("engines").join(k);
@@ -1024,6 +1045,9 @@ impl AppState {
                             inner.wallpaper.last_error = None;
                             if !ack.previous_paths.is_empty() {
                                 inner.previous_wallpapers = ack.previous_paths.clone();
+                            }
+                            if ack.previous_fit.is_some() {
+                                inner.previous_fit = ack.previous_fit.clone();
                             }
                         } else {
                             inner.wallpaper.last_error = Some(ack.error.clone());

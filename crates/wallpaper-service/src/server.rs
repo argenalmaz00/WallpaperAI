@@ -221,7 +221,10 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
                 let inner = state.inner.lock().unwrap();
                 (
                     inner.previous_wallpapers.clone(),
-                    state.settings_snapshot().wallpaper_fit,
+                    inner
+                        .previous_fit
+                        .clone()
+                        .unwrap_or_else(|| state.settings_snapshot().wallpaper_fit.clone()),
                 )
             };
             if prev.is_empty() {

@@ -364,12 +364,41 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
             }
             JobCommand::RestartWorker => {
                 if let Some(mut w) = worker.take() {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), w.send(&json!({"type":"Shutdown"}))).await;
                     w.kill().await;
                 }
-                state.inner.lock().unwrap().worker.alive = false;
-                state.inner.lock().unwrap().worker.pid = None;
-                state.inner.lock().unwrap().worker.session_id = None;
-                state.inner.lock().unwrap().worker.stage = "idle".into();
+                restarts += 1;
+                set_worker_status(&state, |s| {
+                    s.alive = false;
+                    s.pid = None;
+                    s.session_id = None;
+                    s.stage = "restarting".into();
+                    s.restarts = restarts;
+                    s.last_error = None;
+                });
+                match WorkerProc::spawn(&state).await {
+                    Ok(w) => {
+                        set_worker_status(&state, |s| {
+                            s.alive = true;
+                            s.pid = Some(w.pid);
+                            s.session_id = w.session;
+                            s.stage = "idle".into();
+                            s.restarts = restarts;
+                            s.last_error = None;
+                        });
+                        worker = Some(w);
+                    }
+                    Err(e) => {
+                        tracing::warn!("Inference worker restart requested from the GUI failed: {e}");
+                        set_worker_status(&state, |s| {
+                            s.alive = false;
+                            s.pid = None;
+                            s.session_id = None;
+                            s.stage = "idle".into();
+                            s.last_error = Some(e);
+                        });
+                    }
+                }
             }
             JobCommand::Probe { model_id, model_path, respond } => {
                 if state.inner.lock().unwrap().active.is_some() {
@@ -492,6 +521,8 @@ async fn probe_with_worker(
                     s.alive = true;
                     s.pid = Some(w.pid);
                     s.session_id = w.session;
+                    s.stage = "idle".into();
+                    s.last_error = None;
                 });
                 *worker = Some(w);
             }

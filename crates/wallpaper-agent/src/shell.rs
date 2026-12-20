@@ -180,6 +180,97 @@ fn position_from_fit(fit: &str) -> DESKTOP_WALLPAPER_POSITION {
     }
 }
 
+/// Read a REG_SZ value under `HKCU\Control Panel\Desktop`.
+fn desktop_reg_string(value: &str) -> Option<String> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wv = wide(value);
+    let sub = w!("Control Panel\\Desktop");
+    let mut size: u32 = 0;
+    // SAFETY: valid subkey/value names; first call queries the required size.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub,
+            PCWSTR(wv.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS || size < 2 {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize) / 2 + 1];
+    let mut len_bytes = (buf.len() * 2) as u32;
+    // SAFETY: buffer is sized from the previous query; NUL terminated REG_SZ.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub,
+            PCWSTR(wv.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut len_bytes),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// Fit mode currently stored in the desktop registry (`WallpaperStyle` /
+/// `TileWallpaper`), matching the values written by `set_desktop_style`.
+fn registry_fit() -> Option<String> {
+    let style = desktop_reg_string("WallpaperStyle").unwrap_or_else(|| "10".into());
+    let tile = desktop_reg_string("TileWallpaper").unwrap_or_else(|| "0".into());
+    if tile == "1" {
+        return Some("tile".into());
+    }
+    Some(
+        match style.as_str() {
+            "0" => "center",
+            "2" => "stretch",
+            "6" => "fit",
+            "22" => "span",
+            _ => "fill",
+        }
+        .to_string(),
+    )
+}
+
+/// Windows keeps its internal re-encoded copy in `TranscodedWallpaper` and
+/// overwrites it on every apply; it must never be recorded as the "previous"
+/// wallpaper because restoring it would just re-apply the latest image.
+fn is_transcoded_wallpaper(path: &str) -> bool {
+    let lower = path.replace('/', "\\").to_ascii_lowercase();
+    lower.ends_with("\\themes\\transcodedwallpaper") || lower == "transcodedwallpaper"
+}
+
+/// Resolve the real previous wallpaper source file: prefer the per-monitor
+/// `IDesktopWallpaper` path unless it is the volatile transcoded copy, then
+/// the registry `WallPaper` value that Windows updates to the applied file.
+fn resolve_previous_path(candidate: &str, registry_wallpaper: &str) -> Option<String> {
+    let usable = |p: &str| !p.is_empty() && std::path::Path::new(p).is_file();
+    if usable(candidate) && !is_transcoded_wallpaper(candidate) {
+        return Some(candidate.to_string());
+    }
+    if usable(registry_wallpaper) && !is_transcoded_wallpaper(registry_wallpaper) {
+        return Some(registry_wallpaper.to_string());
+    }
+    if usable(candidate) {
+        return Some(candidate.to_string());
+    }
+    if usable(registry_wallpaper) {
+        return Some(registry_wallpaper.to_string());
+    }
+    None
+}
+
 fn style_for_fit(fit: &str) -> (&'static str, &'static str) {
     // (WallpaperStyle, TileWallpaper) registry values for the SPI fallback.
     match fit {
@@ -373,6 +464,10 @@ impl Shell {
             return Err(format!("Wallpaper file does not exist: {path}"));
         }
         let mut previous = BTreeMap::new();
+        let registry_wallpaper = desktop_reg_string("WallPaper").unwrap_or_default();
+        tracing::info!(
+            "Capturing previous wallpaper before applying {path}; registry WallPaper='{registry_wallpaper}'"
+        );
         if let Some(dwp) = &self.dwp {
             // Capture current wallpapers so "Restore previous" works.
             // SAFETY: COM interface calls, all strings live for the call.
@@ -387,11 +482,20 @@ impl Shell {
                         let wid = wide(&id);
                         if let Ok(old_ptr) = dwp.GetWallpaper(PCWSTR(wid.as_ptr())) {
                             let old = pwstr_take(old_ptr);
-                            if !old.is_empty() {
-                                previous.insert(id, old);
+                            let resolved = resolve_previous_path(&old, &registry_wallpaper);
+                            tracing::info!(
+                                "Monitor '{id}': GetWallpaper='{old}' -> previous={resolved:?}"
+                            );
+                            if let Some(path) = resolved {
+                                previous.insert(id, path);
                             }
                         }
                     }
+                }
+            }
+            if previous.is_empty() {
+                if let Some(path) = resolve_previous_path("", &registry_wallpaper) {
+                    previous.insert(String::new(), path);
                 }
             }
             let wpath = wide(path);
@@ -421,13 +525,52 @@ impl Shell {
                 "Per-monitor wallpaper requires IDesktopWallpaper, which is unavailable in this session".into(),
             );
         }
+        if previous.is_empty() {
+            if let Some(path) = resolve_previous_path("", &registry_wallpaper) {
+                previous.insert(String::new(), path);
+            }
+        }
         fallback_apply(path, fit)?;
         Ok(previous)
+    }
+
+    /// Fit mode currently configured on the desktop, captured before an apply.
+    pub fn desktop_fit(&self) -> String {
+        registry_fit().unwrap_or_else(|| "fill".into())
     }
 
     pub fn restore(&self, paths: &BTreeMap<String, String>, fit: &str) -> Result<(), String> {
         if paths.is_empty() {
             return Ok(());
+        }
+        // When every recorded monitor points at the same real source file
+        // (the common single-wallpaper case), restore it globally via the
+        // null monitor id. Per-monitor `SetWallpaper` calls with the virtual
+        // monitor ids return S_OK on some sessions (GPU-PV/RDP) without
+        // actually refreshing the desktop, leaving the old wallpaper in
+        // TranscodedWallpaper; the global call is reliable there.
+        let mut usable = paths
+            .values()
+            .filter(|p| !p.is_empty() && std::path::Path::new(p.as_str()).is_file());
+        if let Some(first) = usable.next() {
+            if usable.all(|p| p == first) {
+                let wpath = wide(first);
+                if let Some(dwp) = &self.dwp {
+                    // SAFETY: valid interface and NUL terminated string.
+                    let res = unsafe { dwp.SetWallpaper(PCWSTR::null(), PCWSTR(wpath.as_ptr())) };
+                    tracing::info!("Restore globally <- {first} (uniform across monitors): {:?}", res);
+                    if res.is_ok() {
+                        // SAFETY: valid interface.
+                        unsafe {
+                            let _ = dwp.SetPosition(position_from_fit(fit));
+                        }
+                        let (style, tile) = style_for_fit(fit);
+                        set_desktop_style(style, tile);
+                        return Ok(());
+                    }
+                }
+                return fallback_apply(first, fit);
+            }
         }
         let mut last_error = String::new();
         if let Some(dwp) = &self.dwp {
@@ -435,10 +578,22 @@ impl Shell {
                 if path.is_empty() || !std::path::Path::new(path).is_file() {
                     continue;
                 }
-                let wmon = wide(monitor);
                 let wpath = wide(path);
-                // SAFETY: valid interface, NUL terminated strings.
-                if let Err(e) = unsafe { dwp.SetWallpaper(PCWSTR(wmon.as_ptr()), PCWSTR(wpath.as_ptr())) } {
+                // SAFETY: valid interface, NUL terminated strings; the wide
+                // monitor buffer lives for the duration of the call.
+                let wmon_owned = wide(monitor);
+                let mon = if monitor.is_empty() {
+                    PCWSTR::null()
+                } else {
+                    PCWSTR(wmon_owned.as_ptr())
+                };
+                let res = unsafe { dwp.SetWallpaper(mon, PCWSTR(wpath.as_ptr())) };
+                tracing::info!(
+                    "Restore monitor '{monitor}' <- {path} (exists={}): {:?}",
+                    std::path::Path::new(path).is_file(),
+                    res.as_ref().map_err(|e| e.to_string())
+                );
+                if let Err(e) = res {
                     last_error = e.to_string();
                 }
             }
@@ -446,6 +601,8 @@ impl Shell {
             unsafe {
                 let _ = dwp.SetPosition(position_from_fit(fit));
             }
+            let (style, tile) = style_for_fit(fit);
+            set_desktop_style(style, tile);
             if last_error.is_empty() {
                 return Ok(());
             }
@@ -609,5 +766,46 @@ pub fn acquire_single_instance() -> bool {
             }
             Err(_) => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcoded_wallpaper_is_detected() {
+        assert!(is_transcoded_wallpaper(
+            r"C:\Users\user\AppData\Roaming\Microsoft\Windows\Themes\TranscodedWallpaper"
+        ));
+        assert!(is_transcoded_wallpaper("transcodedwallpaper"));
+        assert!(!is_transcoded_wallpaper(
+            r"C:\Users\user\AppData\Local\WallpaperAI\images\wallpaper.png"
+        ));
+    }
+
+    #[test]
+    fn previous_path_prefers_real_source_over_transcoded() {
+        let dir = std::env::temp_dir().join(format!("wai-shell-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let real = dir.join("previous.png");
+        let other = dir.join("other.png");
+        std::fs::write(&real, b"x").unwrap();
+        std::fs::write(&other, b"y").unwrap();
+        let real_s = real.to_string_lossy().to_string();
+        let other_s = other.to_string_lossy().to_string();
+        let transcoded = r"C:\nonexistent-wai-shell-test\Themes\TranscodedWallpaper";
+        assert_eq!(
+            resolve_previous_path(transcoded, &real_s).as_deref(),
+            Some(real_s.as_str())
+        );
+        // A non-transcoded per-monitor path still wins over the registry value.
+        assert_eq!(
+            resolve_previous_path(&other_s, &real_s).as_deref(),
+            Some(other_s.as_str())
+        );
+        assert_eq!(resolve_previous_path("", &real_s).as_deref(), Some(real_s.as_str()));
+        assert_eq!(resolve_previous_path(transcoded, ""), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

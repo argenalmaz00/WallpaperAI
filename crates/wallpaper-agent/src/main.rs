@@ -154,12 +154,17 @@ fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {    l
         ok: true,
         error: String::new(),
         previous_paths: Default::default(),
+        previous_fit: None,
     };
     match &action.kind {
         WallpaperActionKind::Apply { path, monitor_id, fit } => {
             tracing::info!("Applying wallpaper {path} (monitor='{monitor_id}', fit={fit})");
+            let previous_fit = shell.desktop_fit();
             match shell.apply(path, monitor_id, fit) {
-                Ok(prev) => ack.previous_paths = prev,
+                Ok(prev) => {
+                    ack.previous_paths = prev;
+                    ack.previous_fit = Some(previous_fit);
+                }
                 Err(e) => {
                     ack.ok = false;
                     ack.error = e;

@@ -433,46 +433,64 @@ claims of failure or success.
   licenses (stable-diffusion.cpp, ggml, Rust crates, Slint, Inno Setup) apply to
   their respective components.
 
-## Known UI defects found by the isolated click-through UI test (20.12.2026)
+## UI defects found by the isolated click-through UI test (20.12.2026) — fixed and verified
 
-A scripted UI test (`build\ui_test`, 149 checks — 139 PASS; details, screenshots and
-root-cause notes in `docs\TEST_RESULTS.md` §14) exercised every screen of the
-installed GUI without triggering image generation. It found six reproducible
-application defects that are still open in the binaries of 20.12.2026:
+A scripted UI test (`build\ui_test`, 149 checks — 139 PASS, 10 FAIL; details,
+screenshots and root-cause notes in `docs\TEST_RESULTS.md` §14) exercised every
+screen of the installed GUI without triggering image generation. It found six
+application defects, three cosmetic/status observations and one installer
+copy issue. All were fixed in source, the release build was regenerated
+(`build\ui_fix_build2.log`), reinstalled elevated, and re-verified in isolation
+(`docs\TEST_RESULTS.md` §15; 158 rows in `results.jsonl`: 148 PASS and the 10
+historical FAIL rows kept as the pre-fix record):
 
-- **History search with zero matches keeps stale rows.** The service returns
-  an empty list, but the GUI keeps showing the previous history rows. Both
-  `refresh_history()` and `refresh_jobs()` early-return when the freshly
-  computed signature is the empty string, which is exactly the value callers
-  store before refreshing after a cleared search or a job removal.
-- **History "Show" does not open the Generate page.** The preview is prepared
-  but the user stays on History with no visible change until switching to
-  Generate manually (`PreviewReady` never sets `current_page = 0`).
-- **"Restore previous wallpaper" does not restore the real previous image.**
-  The agent records the previous wallpaper through
-  `IDesktopWallpaper::GetWallpaper`, which returns
-  `…\Themes\TranscodedWallpaper` — a file Windows overwrites with the newly
-  applied image. Restore therefore re-applies the just-applied image (and
-  leaves the registry `WallPaper` pointing at `TranscodedWallpaper`) instead
-  of returning to the previous desktop picture. Reproduced twice.
-- **"Restart worker" stops the worker without respawning it.**
-  `JobCommand::RestartWorker` kills the worker and clears its status
-  (`alive=false`, `pid=null`, `restarts=0`), and the periodic session check
-  returns early when no worker exists. The status panel stays on
-  "Worker: not running — stage: idle"; the worker only comes back on the next
-  model validation (Probe) or job.
-- **Removing the last completed job leaves a ghost row** in "Queue & recent
-  jobs" even though the database, `wai-cli jobs` and a fresh GUI show no jobs.
-  Refresh and page re-entry do not clear it; restarting the GUI does.
-- **"Close button hides to tray" is not honored.** With `close_to_tray=true`
-  (the default), a real mouse click on the title-bar X terminates the GUI
-  process with exit code 0 instead of hiding the window and keeping it in the
-  tray. The event loop ends as soon as the last window is hidden; this was
-  reproduced with normal launches and with an `--autostart` instance.
+- **History search with zero matches kept stale rows.** `refresh_history()` /
+  `refresh_jobs()` now use a length-prefixed cache signature so an empty result
+  differs from the "not yet loaded" state; a no-match search clears the list
+  and clearing the query restores the rows.
+- **History "Show" did not open the Generate page.** `PreviewReady.navigate`
+  now switches `current_page` to Generate so the prepared preview is shown.
+- **"Restore previous wallpaper" did not restore the real previous image.**
+  The agent records the previous wallpaper from the registry
+  `HKCU\Control Panel\Desktop\WallPaper` (ignoring `TranscodedWallpaper` and
+  resolving it to the real source when needed), stores the previous fit style
+  (`AgentAck.previous_fit`, persisted by the service), writes the fit style on
+  apply, and restores the previous file plus style/tile globally when the
+  recorded monitors share one path (falling back to the per-monitor loop for
+  distinct paths). Verified: registry returns to the production path and
+  `TranscodedWallpaper` matches the production baseline byte-for-byte in
+  difference (mean diff 0.0).
+- **"Restart worker" stopped the worker without respawning it.**
+  `JobCommand::RestartWorker` now spawns a fresh worker process, tracks
+  `restarts`, pid, stage and session in the status snapshot; the old worker
+  exited and a new live worker was reported with `stage=idle`, `restarts=1`,
+  `last_error=null` (model validation no longer needed to bring it back).
+- **Removing the last completed job left a ghost row** in "Queue & recent
+  jobs". Fixed by the same length-prefixed signature change; the list now
+  shows "No jobs yet." right after the last removal.
+- **"Close button hides to tray" was not honored.** The GUI event loop now
+  runs until an explicit quit, so the title-bar X hides the window to the
+  tray, the process stays alive, a second launch re-shows the same window, and
+  `Quit` exits cleanly.
 
-Additional observation: while the GUI polls the service status (about every
-1.2 s), the service logs the same CUDA-fallback `WARN` line on every poll,
-which makes `service.log` grow quickly (reproduced in the production service
-log as well). Also, the isolated run did NOT test any generation-dependent
-path (Generate/Regenerate, schedule Run, job Retry, Cancel active, idle/lock
-auto-generation).
+Additional observations fixed at the same time:
+
+- **CUDA-fallback `WARN` spam in `service.log`:** the service now logs the
+  fallback warning once per configuration (`backend_warned` set), not on every
+  status poll.
+- **Worker `stage: unknown` at idle:** an empty worker stage is presented as
+  `idle` in the status panel.
+- **LoRA size `0 MB`:** `fmt_size` now formats bytes/KB/MB/GB, so an 8 KB
+  adapter shows `8 KB`.
+- **Nested `engines\engines` copy in `scripts\install-app.ps1`:** the target
+  directory is removed before copying; installed `C:\Program Files\WallpaperAI\engines`
+  contains only `cpu`, `cuda`, `vulkan` and hashes match `dist`.
+
+Still out of scope / NOT TESTED in the isolated UI run: any
+generation-dependent path (`Generate`, `Regenerate`, schedule `Run`, job
+`Retry`, `Cancel` active, idle/lock auto-generation, CLI `generate`), real
+Windows tray notifications/menu, multi-monitor/DPI/RDP layouts, and real CUDA
+kernel execution (the CUDA engine is built, staged and installed, but this
+Hyper-V GPU-PV guest still cannot initialize CUDA — `cuInit=2`, 0 devices — so
+the service honestly falls back to Vulkan; see `docs\TEST_RESULTS.md` §13 and
+§15).

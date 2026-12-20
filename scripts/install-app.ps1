@@ -110,7 +110,12 @@ foreach ($exe in @('WallpaperAI.exe', 'WallpaperAIService.exe', 'WallpaperAIUser
 foreach ($dir in @('engines', 'tools')) {
     $from = Join-Path $srcFull $dir
     if (Test-Path $from) {
-        Copy-Item $from (Join-Path $dstFull $dir) -Recurse -Force
+        # Replace the directory instead of Copy-Item into an existing target:
+        # copying a directory onto itself nests it (engines\engines\...) and
+        # leaves stale engine DLLs from the previous install in place.
+        $to = Join-Path $dstFull $dir
+        if (Test-Path $to) { Remove-Item -Recurse -Force $to }
+        Copy-Item $from $to -Recurse -Force
     }
 }
 foreach ($doc in @('README.md', 'LICENSE.txt')) {

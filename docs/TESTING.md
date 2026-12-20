@@ -441,12 +441,38 @@ service stopped, drives the GUI with window messages (`PostMessage`) and real
 `SendInput` for the title-bar close button, takes `PrintWindow` screenshots and
 checks the database, `wai-cli` output, files and wallpaper registry after every
 step. `build\ui_test\results.jsonl` is the machine-readable log
-(`ts, id, name, status, detail, evidence`); the full report with six open
-defects is in `docs\TEST_RESULTS.md` ?14.
+(`ts, id, name, status, detail, evidence`); the full report is in
+`docs\TEST_RESULTS.md` §14 (initial run, 149 rows) and §15 (fixes and targeted
+re-verification, rows `R1`–`R9`; total 158 rows: 148 PASS, 10 historical FAIL
+kept as the pre-fix record). All six UI defects found by the initial run
+(history search with no matches, History `Show` navigation, restore previous
+wallpaper, `Restart worker` respawn, ghost row after removing the last job,
+close-to-tray) plus the three observations (CUDA-fallback `WARN` spam, idle
+worker stage `unknown`, 8-KB LoRA shown as `0 MB`) were fixed in source, the
+release build was regenerated with the CUDA engine rebuild
+(`WAI_CUDA_CUTLASS=0`, `-Jobs 1`, `scripts\build_engine.ps1 -Backends cuda`;
+see §6b), reinstalled elevated, and re-verified in isolation. The installer
+copy script (`scripts\install-app.ps1`) now clears the target directory so
+`engines\engines` cannot reappear.
 
-Run order used on 20.12.2026: `prod_baseline.py` ? `start_iso_service.py` ?
-`start_iso_gui.py` ? scripts `s1.py`?`s129.py` (stateful, in order) ?
-cleanup/registry restore ? `start_service_elev.ps1` ? production service,
+Run order used on 20.12.2026: `prod_baseline.py` → `start_iso_service.py` →
+`start_iso_gui.py` → scripts `s1.py`–`s129.py` (stateful, in order) →
+cleanup/registry restore → `start_service_elev.ps1` → production service,
 agent and GUI verification. Generation-dependent paths (`Generate`,
 `Regenerate`, schedule `Run`, job `Retry`, `Cancel` active, idle/lock
 auto-generation) are intentionally NOT exercised by this suite.
+
+Targeted re-verification after the fixes (isolated profile, no generation):
+fresh service status shows `stage: idle` (`fix_verify1.py`); 8-KB LoRA shows
+`8 KB` (`fix_verify1b.py`); safe model validation followed by `Restart worker`
+respawns a new live worker pid with `stage=idle, restarts=1, last_error=None`
+(`fix_verify2b.py`); History no-match search clears the list and clearing the
+query restores it, `Show` opens Generate with the preview, `Apply` + Settings
+`Restore` returns the registry to the production wallpaper path and
+`TranscodedWallpaper` to the production baseline (`fix_verify3.py`); removing
+the last synthetic completed job leaves `No jobs yet.` (`fix_seed_job.py` +
+`fix_verify3.py`); the CUDA-fallback `WARN` appears once in the service log
+and stays at one across repeated status polls (`fix_verify_warn.py`); a real
+mouse click on the title-bar X hides the window while the process stays
+alive, a second launch re-shows the same window, and `Quit` exits cleanly
+(`fix_verify_close_b.py`).
