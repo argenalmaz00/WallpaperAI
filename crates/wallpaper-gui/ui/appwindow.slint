@@ -492,6 +492,8 @@ export component AppWindow inherits Window {
     in-out property <bool> has-preview: false;
     in-out property <string> preview-title;
     in-out property <string> preview-meta;
+    in-out property <bool> gen-model-missing: false;
+    in-out property <string> gen-model-name;
     in-out property <string> preview-path;
     in-out property <string> preview-prompt;
 
@@ -590,6 +592,7 @@ export component AppWindow inherits Window {
     in-out property <bool> set-auto-fit: true;
     in-out property <bool> set-upscale: false;
     in-out property <bool> set-lock-generation: false;
+    in-out property <bool> set-copy-imports: true;
     in-out property <[LoraRow]> loras;
     in-out property <string> loras-dir;
 
@@ -794,7 +797,13 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         Text { text: @tr("Generate"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
-                        Text { text: @tr("Model: ") + root.default-model-name; color: AppColors.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        Text {
+                            text: @tr("Model: ") + (root.gen-model-missing ? @tr("Model unavailable") : root.gen-model-name);
+                            color: root.gen-model-missing ? AppColors.danger : AppColors.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                         PButton { label: @tr("Change"); small: true; subtle: true; clicked => { root.current-page = 3; } }
                     }
 
@@ -939,8 +948,8 @@ export component AppWindow inherits Window {
                                 height: 34px;
                                 spacing: 6px;
                                 Text {
-                                    text: @tr("Model: ") + root.default-model-name + (root.fit-desktop ? (root.upscale ? @tr(" • fit to desktop + upscale") : @tr(" • fit to desktop")) : "");
-                                    color: AppColors.muted;
+                                    text: @tr("Model: ") + (root.gen-model-missing ? @tr("Model unavailable") : root.gen-model-name) + (root.fit-desktop ? (root.upscale ? @tr(" • fit to desktop + upscale") : @tr(" • fit to desktop")) : "");
+                                    color: root.gen-model-missing ? AppColors.danger : AppColors.muted;
                                     font-size: 12px;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -1405,6 +1414,17 @@ export component AppWindow inherits Window {
                                     PButton { label: @tr("Import model…"); min-w: 112px; primary: true; clicked => { root.import-model(); } }
                                     PButton { label: @tr("Open models folder"); clicked => { root.open-models-folder(); } }
                                     Text { text: root.models-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                }
+                                PCheck {
+                                    label: @tr("Copy imported models and LoRA files into the library folder");
+                                    checked <=> root.set-copy-imports;
+                                    width: 520px;
+                                }
+                                Text {
+                                    text: @tr("Unchecked: imported files are used in place from their current folder and are not copied to drive C:. Removing such an item from the list leaves the original file untouched. If the original file is moved or deleted, it is reported as missing.");
+                                    color: AppColors.faint;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
                                 }
                                 Text { text: @tr("Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."); color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
                             }

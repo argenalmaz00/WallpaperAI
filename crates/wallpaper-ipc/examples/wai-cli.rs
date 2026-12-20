@@ -11,8 +11,8 @@
 //!                    [--quiet] [--apply]
 //!           cancel [job_id] | retry <job_id> | remove-job <job_id>
 //!           apply <path> | restore | pause <true|false>
-//!           import-model <path> | probe-model <model_id> | remove-model <id>
-//!           import-lora <path> | remove-lora <id>
+//!           import-model <path> [--in-place] | probe-model <model_id> | remove-model <id>
+//!           import-lora <path> [--in-place] | remove-lora <id>
 //!           create-schedule <file.json> | update-schedule <file.json>
 //!           run-schedule <id> | delete-schedule <id> | delete-history <id>
 //!           restart-worker | raw <request.json>
@@ -52,7 +52,10 @@ async fn main() {
         "metrics" => Request::GetSystemMetrics,
         "monitors" => Request::GetMonitors,
         "loras" => Request::GetLoras,
-        "import-lora" => Request::ImportLora { path: args.get(1).cloned().unwrap_or_default() },
+        "import-lora" => Request::ImportLora {
+            path: args.get(1).cloned().unwrap_or_default(),
+            copy_to_library: !has("--in-place"),
+        },
         "remove-lora" => Request::RemoveLora { lora_id: args.get(1).cloned().unwrap_or_default() },
         "create-schedule" => Request::CreateSchedule { schedule: read_schedule_file(&args) },
         "update-schedule" => Request::UpdateSchedule { schedule: read_schedule_file(&args) },
@@ -119,7 +122,10 @@ async fn main() {
         },
         "restore" => Request::RestorePreviousWallpaper,
         "pause" => Request::PauseScheduling { paused: args.get(1).map(|v| v == "true").unwrap_or(true) },
-        "import-model" => Request::ImportModel { path: args.get(1).cloned().unwrap_or_default() },
+        "import-model" => Request::ImportModel {
+            path: args.get(1).cloned().unwrap_or_default(),
+            copy_to_library: !has("--in-place"),
+        },
         "probe-model" => Request::ProbeModel { model_id: args.get(1).cloned().unwrap_or_default() },
         "remove-model" => Request::RemoveModel { model_id: args.get(1).cloned().unwrap_or_default() },
         "run-schedule" => Request::RunScheduleNow { id: args.get(1).cloned().unwrap_or_default() },

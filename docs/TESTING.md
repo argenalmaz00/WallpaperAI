@@ -273,8 +273,12 @@ generations:
 
 1. LoRA library API: `GET_LORAS`, invalid imports rejected (`not_found`,
    unsupported extension, < 4 KB), `IMPORT_LORA` copies the file into
-   `<data>\loras`, re-import does not duplicate, `REMOVE_LORA` deletes the file
-   and strips references; unknown/removed LoRA ids are rejected before
+   `<data>\loras` by default; with `copy_to_library: false` (or
+   `wai-cli import-lora <path> --in-place`, same for `import-model`) the source
+   path is registered in place, nothing is copied into the library folder, and
+   removing the record leaves the original file; re-import does not duplicate,
+   `REMOVE_LORA` deletes copied files and strips references; unknown/removed
+   LoRA ids are rejected before
    enqueueing; `settings.default_loras` applies to a scheduled job that does
    not override the adapters (GUI/agent manual jobs also start from it) and is
    cleaned up on removal.

@@ -7,14 +7,23 @@
 use serde::{Deserialize, Serialize};
 use wallpaper_core::*;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Request {
     Ping,
     GetStatus,
     GetModels,
-    /// Validate and copy a model file into the library (or register an existing one).
-    ImportModel { path: String },
+    /// Validate a model file and either copy it into the library or register
+    /// the original path for in-place use (`copy_to_library: false`).
+    ImportModel {
+        path: String,
+        #[serde(default = "default_true")]
+        copy_to_library: bool,
+    },
     RemoveModel { model_id: String },
     GetDevices,
     GetSettings,
@@ -69,8 +78,13 @@ pub enum Request {
     GetMonitors,
     /// List imported LoRA adapters.
     GetLoras,
-    /// Copy/register a LoRA adapter file into the LoRA library.
-    ImportLora { path: String },
+    /// Copy/register a LoRA adapter file into the LoRA library, or register
+    /// the original path for in-place use (`copy_to_library: false`).
+    ImportLora {
+        path: String,
+        #[serde(default = "default_true")]
+        copy_to_library: bool,
+    },
     RemoveLora { lora_id: String },
 }
 
@@ -124,5 +138,30 @@ impl ResponseExt for Response {
             Response::Error { message, .. } => Err(message),
             other => Ok(other),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_requests_default_to_copying_and_accept_in_place() {
+        let m: Request =
+            serde_json::from_str(r#"{"cmd":"IMPORT_MODEL","path":"D:\\m.gguf"}"#).unwrap();
+        assert!(matches!(m, Request::ImportModel { copy_to_library: true, .. }));
+        let m: Request = serde_json::from_str(
+            r#"{"cmd":"IMPORT_MODEL","path":"D:\\m.gguf","copy_to_library":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, Request::ImportModel { copy_to_library: false, .. }));
+        let l: Request =
+            serde_json::from_str(r#"{"cmd":"IMPORT_LORA","path":"D:\\l.safetensors"}"#).unwrap();
+        assert!(matches!(l, Request::ImportLora { copy_to_library: true, .. }));
+        let l: Request = serde_json::from_str(
+            r#"{"cmd":"IMPORT_LORA","path":"D:\\l.safetensors","copy_to_library":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(l, Request::ImportLora { copy_to_library: false, .. }));
     }
 }

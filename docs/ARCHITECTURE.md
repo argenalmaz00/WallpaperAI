@@ -449,11 +449,15 @@ inference, or cloud API is part of the product.
   model records, and LoRA adapter records (`loras` table: id, name, file_name,
   path, size_bytes, status `unverified`/`ready`, message, added_at). Adapter
   files live in `%LocalAppData%\WallpaperAI\loras`; files dropped there
-  manually are picked up by the startup scan. Settings are in `settings.json`;
+  manually are picked up by the startup scan. `ImportModel` and `ImportLora`
+  take `copy_to_library` (default `true`): when `false` (or when the file is
+  already inside the library folder) the service registers the canonical source
+  path and uses it in place without copying; model records are deduplicated by
+  canonical path as well as path string. Settings are in `settings.json`;
   compatibility is handled by `#[serde(default)]` fields (including new
   `default_loras`, `auto_fit_desktop`, `upscale_to_desktop`,
-  `lock_generation_enabled`, `language` defaulting to `auto`, and
-  `history_limit` defaulting to `100`).
+  `lock_generation_enabled`, `copy_imports_to_library` defaulting to `true`,
+  `language` defaulting to `auto`, and `history_limit` defaulting to `100`).
 - History records store prompt, negative prompt, parameters, output path,
   status, backend, elapsed time and timestamps. Deleting history can optionally
   delete the image file; retention pruning also removes old history rows and

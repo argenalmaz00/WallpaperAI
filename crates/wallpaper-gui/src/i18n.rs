@@ -159,6 +159,7 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
             "Сначала сгенерируйте или выберите изображение"
         }
         "The history entry no longer exists" => "Запись истории больше не существует",
+        "Prompts restored from history" => "Промпты восстановлены из истории",
         "Nothing to copy: the prompt is empty" => "Нечего копировать: промпт пуст",
         "Prompt copied to the clipboard" => "Промпт скопирован в буфер обмена",
         "Could not access the clipboard: {error}" => {
@@ -445,6 +446,10 @@ mod tests {
         assert_eq!(
             tr(Lang::Ru, "Steps must be between 1 and 150"),
             "Число шагов должно быть от 1 до 150"
+        );
+        assert_eq!(
+            tr(Lang::Ru, "Prompts restored from history"),
+            "Промпты восстановлены из истории"
         );
         assert_eq!(
             tr_fmt(

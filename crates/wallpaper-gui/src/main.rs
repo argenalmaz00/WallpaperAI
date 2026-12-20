@@ -115,6 +115,7 @@ struct SettingsForm {
     lock_generation_enabled: bool,
     /// Attached LoRA adapters: (library id, weight text).
     default_loras: Vec<(String, String)>,
+    copy_imports: bool,
 }
 
 #[derive(Clone)]
@@ -195,7 +196,7 @@ enum Msg {
     DeleteSchedule(String),
     ToggleCategory(String),
     TogglePause,
-    ImportModel(String),
+    ImportModel { path: String, copy: bool },
     SetDefaultModel(String),
     ProbeModel(String),
     RemoveModel(String),
@@ -210,7 +211,7 @@ enum Msg {
     SetSchLoraWeight(String, String),
     ToggleLora(String),
     SetLoraWeight(String, String),
-    ImportLora(String),
+    ImportLora { path: String, copy: bool },
     RemoveLora(String),
 
     // Internal completions of background tasks
@@ -990,6 +991,7 @@ fn merge_settings_form(
         default_loras.push(l);
     }
     s.default_loras = default_loras;
+    s.copy_imports_to_library = f.copy_imports;
     if has_models {
         s.first_run_done = true;
     }
@@ -1015,6 +1017,12 @@ struct Backend {
     settings: Settings,
     models: Vec<ModelRecord>,
     models_dir: String,
+    /// Model selected on the Generate page (empty = follow the default model).
+    /// "Show" in History restores the model that produced the entry here.
+    gen_model_id: String,
+    /// Non-empty when the restored history model is unavailable; publish_models
+    /// then shows "Model unavailable" instead of a model name.
+    gen_model_missing_name: String,
     loras: Vec<LoraRecord>,
     loras_dir: String,
     /// Settings page LoRA selection (attached ids + raw weight text).
@@ -1068,6 +1076,8 @@ impl Backend {
             settings: Settings::default(),
             models: Vec::new(),
             models_dir: String::new(),
+            gen_model_id: String::new(),
+            gen_model_missing_name: String::new(),
             loras: Vec::new(),
             loras_dir: String::new(),
             default_loras_sel: Vec::new(),
@@ -1495,7 +1505,13 @@ impl Backend {
             self.close_to_tray
                 .store(settings.close_to_tray, std::sync::atomic::Ordering::Relaxed);
             self.selected_categories = settings.random_categories.iter().cloned().collect();
+            let default_changed = self.settings.default_model_id != settings.default_model_id;
             self.settings = settings;
+            if default_changed {
+                // The Generate page follows the new default model.
+                self.gen_model_id.clear();
+                self.gen_model_missing_name.clear();
+            }
             self.sync_language();
         }
     }
@@ -1609,12 +1625,37 @@ impl Backend {
             .find(|m| m.id == default_id)
             .map(|m| m.file_name.clone())
             .unwrap_or_else(|| tr(lang, "none").to_string());
+        let forced_missing = !self.gen_model_missing_name.is_empty();
+        let selected_id = if self.gen_model_id.is_empty() {
+            default_id.clone()
+        } else {
+            self.gen_model_id.clone()
+        };
+        let selected = self.models.iter().find(|m| m.id == selected_id);
+        let available = !forced_missing
+            && selected
+                .map(|m| m.status != "missing" && Path::new(&m.path).is_file())
+                .unwrap_or(false);
+        let (gen_name, gen_missing) = if forced_missing {
+            (String::new(), true)
+        } else if selected_id.is_empty() {
+            (tr(lang, "none").to_string(), false)
+        } else if available {
+            (
+                selected.map(|m| m.file_name.clone()).unwrap_or_default(),
+                false,
+            )
+        } else {
+            (String::new(), true)
+        };
         let models_dir = self.models_dir.clone();
         let has_default = self.models.iter().any(|m| m.id == default_id);
         ui_call(&self.ui, move |ui| {
             ui.set_models(ModelRc::new(VecModel::from(rows)));
             ui.set_models_dir(models_dir.into());
             ui.set_default_model_name(default_name.into());
+            ui.set_gen_model_name(gen_name.into());
+            ui.set_gen_model_missing(gen_missing);
             if !has_default {
                 // default model name already falls back to "none"
             }
@@ -2119,8 +2160,52 @@ impl Backend {
             }
             Msg::SelectHistory(id) => {
                 if let Some(rec) = self.history.iter().find(|h| h.id == id).cloned() {
-                    // "Show" opens the Generate page so the user actually sees
-                    // the preview that was loaded for the history entry.
+                    // "Show" restores the prompts and generation parameters
+                    // (including the model) that produced the history entry,
+                    // then opens the Generate page with its preview. A model
+                    // that is no longer available is shown as unavailable
+                    // instead of raising an error.
+                    let restored_model = self.models.iter().find(|m| {
+                        m.id == rec.model_id
+                            && m.status != "missing"
+                            && Path::new(&m.path).is_file()
+                    });
+                    match restored_model {
+                        Some(m) => {
+                            self.gen_model_id = m.id.clone();
+                            self.gen_model_missing_name.clear();
+                        }
+                        None => {
+                            self.gen_model_id = rec.model_id.clone();
+                            self.gen_model_missing_name = if rec.model_name.trim().is_empty() {
+                                if rec.model_id.trim().is_empty() {
+                                    tr(self.lang, "Model unavailable").to_string()
+                                } else {
+                                    rec.model_id.clone()
+                                }
+                            } else {
+                                rec.model_name.clone()
+                            };
+                        }
+                    }
+                    self.publish_models();
+                    let rec2 = rec.clone();
+                    ui_call(&self.ui, move |ui| {
+                        ui.set_prompt(rec2.prompt.clone().into());
+                        ui.set_negative_prompt(rec2.negative_prompt.clone().into());
+                        ui.set_width_text(rec2.width.to_string().into());
+                        ui.set_height_text(rec2.height.to_string().into());
+                        ui.set_steps_text(rec2.steps.to_string().into());
+                        ui.set_cfg_text(format!("{:.1}", rec2.cfg_scale).into());
+                        ui.set_seed_text(rec2.seed.to_string().into());
+                        if !rec2.sampler.trim().is_empty() {
+                            ui.set_sampler(rec2.sampler.clone().into());
+                        }
+                        if !rec2.backend.trim().is_empty() {
+                            ui.set_backend(rec2.backend.clone().into());
+                        }
+                    });
+                    self.toast(tr(self.lang, "Prompts restored from history"));
                     self.show_preview_record(rec, false, true);
                 }
             }
@@ -2232,7 +2317,7 @@ impl Backend {
                     Err(e) => self.toast(e),
                 }
             }
-            Msg::ImportModel(path) => self.start_import(path),
+            Msg::ImportModel { path, copy } => self.start_import(path, copy),
             Msg::ImportFinished { ok, message } => {
                 if ok {
                     self.fetch_models().await;
@@ -2265,6 +2350,9 @@ impl Backend {
                 match svc(self.lang, Request::UpdateSettings { settings: s }).await {
                     Ok(Response::Settings { settings }) => {
                         self.settings = settings;
+                        // Follow the newly chosen default on the Generate page.
+                        self.gen_model_id.clear();
+                        self.gen_model_missing_name.clear();
                         self.sync_language();
                         self.publish_models();
                         self.toast(tr(self.lang, "Default model updated"));
@@ -2350,7 +2438,7 @@ impl Backend {
             Msg::SetLoraWeight(id, w) => {
                 set_lora_sel_weight(&mut self.default_loras_sel, &id, &w);
             }
-            Msg::ImportLora(path) => self.start_import_lora(path),
+            Msg::ImportLora { path, copy } => self.start_import_lora(path, copy),
             Msg::RemoveLora(id) => match svc(self.lang, Request::RemoveLora { lora_id: id.clone() }).await {
                 Ok(Response::Loras { loras, loras_dir }) => {
                     self.loras = loras;
@@ -2506,13 +2594,19 @@ impl Backend {
         // row model is not mutated by text edits, so use the raw selection.
         let mut form = form;
         form.loras = self.gen_loras.clone();
-        let params = match build_generation_params(self.lang, &form, &self.settings) {
+        let mut params = match build_generation_params(self.lang, &form, &self.settings) {
             Ok(p) => p,
             Err(e) => {
                 self.toast(e);
                 return;
             }
         };
+        // Use the model selected on the Generate page (restored from History
+        // by "Show"); empty = the default model from Settings. If the restored
+        // model is unavailable the service falls back to an available model.
+        if !self.gen_model_id.is_empty() {
+            params.model_id = self.gen_model_id.clone();
+        }
         ui_call(&self.ui, |ui| ui.set_busy(true));
         let res = svc(self.lang, Request::GenerateImage { params, priority: Some(0) }).await;
         ui_call(&self.ui, |ui| ui.set_busy(false));
@@ -2771,12 +2865,17 @@ impl Backend {
         }
     }
 
-    fn start_import(&mut self, path: String) {
+    fn start_import(&mut self, path: String, copy: bool) {
         let tx = self.tx.clone();
         let lang = self.lang;
         self.toast(tr(lang, "Importing model and validating it with the inference engine…"));
         tokio::spawn(async move {
-            let res = svc_timeout(lang, Request::ImportModel { path }, Duration::from_secs(900)).await;
+            let res = svc_timeout(
+                lang,
+                Request::ImportModel { path, copy_to_library: copy },
+                Duration::from_secs(900),
+            )
+            .await;
             let (ok, message) = match res {
                 Ok(Response::Models { models, .. }) => {
                     let name = models
@@ -2799,12 +2898,17 @@ impl Backend {
         });
     }
 
-    fn start_import_lora(&mut self, path: String) {
+    fn start_import_lora(&mut self, path: String, copy: bool) {
         let tx = self.tx.clone();
         let lang = self.lang;
         self.toast(tr(lang, "Importing LoRA adapter…"));
         tokio::spawn(async move {
-            let res = svc_timeout(lang, Request::ImportLora { path }, Duration::from_secs(300)).await;
+            let res = svc_timeout(
+                lang,
+                Request::ImportLora { path, copy_to_library: copy },
+                Duration::from_secs(300),
+            )
+            .await;
             let (ok, message) = match res {
                 Ok(Response::Loras { loras, .. }) => {
                     let name = loras
@@ -3228,6 +3332,7 @@ fn apply_settings_to_ui(
     ui.set_set_auto_fit(s.auto_fit_desktop);
     ui.set_set_upscale(s.upscale_to_desktop);
     ui.set_set_lock_generation(s.lock_generation_enabled);
+    ui.set_set_copy_imports(s.copy_imports_to_library);
     ui.set_settings_loaded(true);
 
     let mon_rows: Vec<MonitorRow> = monitors
@@ -3408,6 +3513,7 @@ fn collect_settings_form(ui: &AppWindow) -> SettingsForm {
         upscale_to_desktop: ui.get_set_upscale(),
         lock_generation_enabled: ui.get_set_lock_generation(),
         default_loras: collect_lora_rows(&ui.get_loras()),
+        copy_imports: ui.get_set_copy_imports(),
     }
 }
 
@@ -3796,7 +3902,9 @@ fn main() {
     {
         let tx = tx.clone();
         let lang_code = lang_code.clone();
+        let w = ui.as_weak();
         ui.on_import_model(move || {
+            let copy = w.upgrade().map(|ui| ui.get_set_copy_imports()).unwrap_or(true);
             let lang = Lang::from_code(lang_code.load(Ordering::Relaxed));
             let file = rfd::FileDialog::new()
                 .set_title(tr(lang, "Import an image generation model"))
@@ -3806,7 +3914,10 @@ fn main() {
                 )
                 .pick_file();
             if let Some(p) = file {
-                let _ = tx.send(Msg::ImportModel(p.to_string_lossy().to_string()));
+                let _ = tx.send(Msg::ImportModel {
+                    path: p.to_string_lossy().to_string(),
+                    copy,
+                });
             }
         });
     }
@@ -3913,7 +4024,9 @@ fn main() {
     {
         let tx = tx.clone();
         let lang_code = lang_code.clone();
+        let w = ui.as_weak();
         ui.on_import_lora(move || {
+            let copy = w.upgrade().map(|ui| ui.get_set_copy_imports()).unwrap_or(true);
             let lang = Lang::from_code(lang_code.load(Ordering::Relaxed));
             let file = rfd::FileDialog::new()
                 .set_title(tr(lang, "Import a LoRA adapter"))
@@ -3923,7 +4036,10 @@ fn main() {
                 )
                 .pick_file();
             if let Some(p) = file {
-                let _ = tx.send(Msg::ImportLora(p.to_string_lossy().to_string()));
+                let _ = tx.send(Msg::ImportLora {
+                    path: p.to_string_lossy().to_string(),
+                    copy,
+                });
             }
         });
     }
@@ -4057,6 +4173,7 @@ mod tests {
             upscale_to_desktop: s.upscale_to_desktop,
             lock_generation_enabled: s.lock_generation_enabled,
             default_loras: lora_sel_from_refs(&s.default_loras),
+            copy_imports: s.copy_imports_to_library,
         }
     }
 
@@ -4085,6 +4202,16 @@ mod tests {
         assert!(rows[1].active);
         assert_eq!(rows[1].weight.as_str(), "0.70");
         assert_eq!(rows[1].name.as_str(), "lora-b");
+    }
+
+    #[test]
+    fn settings_form_keeps_in_place_import_choice() {
+        let base = Settings::default();
+        let mut form = sample_settings_form(&base);
+        assert!(form.copy_imports);
+        form.copy_imports = false;
+        let saved = merge_settings_form(Lang::En, &base, &form, false).expect("valid settings");
+        assert!(!saved.copy_imports_to_library);
     }
 
     #[test]

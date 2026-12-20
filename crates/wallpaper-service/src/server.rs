@@ -81,7 +81,9 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             models: state.db.list_models(),
             models_dir: state.models_dir().to_string_lossy().to_string(),
         },
-        Request::ImportModel { path } => import_model(state, &path).await,
+        Request::ImportModel { path, copy_to_library } => {
+            import_model(state, &path, copy_to_library).await
+        }
         Request::RemoveModel { model_id } => match remove_model(state, &model_id) {
             Ok(()) => Response::Models {
                 models: state.db.list_models(),
@@ -243,7 +245,9 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             monitors: state.inner.lock().unwrap().monitors.clone(),
         },
         Request::GetLoras => loras_response(state),
-        Request::ImportLora { path } => import_lora(state, &path).await,
+        Request::ImportLora { path, copy_to_library } => {
+            import_lora(state, &path, copy_to_library).await
+        }
         Request::RemoveLora { lora_id } => match remove_lora(state, &lora_id) {
             Ok(()) => loras_response(state),
             Err(e) => Response::error("lora", e),
@@ -344,7 +348,7 @@ fn lora_extension_ok(path: &Path) -> bool {
     matches!(ext.as_str(), "safetensors" | "ckpt" | "pt" | "pth" | "gguf" | "bin")
 }
 
-async fn import_lora(state: &Arc<AppState>, src_path: &str) -> Response {
+async fn import_lora(state: &Arc<AppState>, src_path: &str, copy_to_library: bool) -> Response {
     let src = Path::new(src_path);
     let Ok(meta) = std::fs::metadata(src) else {
         return Response::error("not_found", "LoRA file not found");
@@ -370,12 +374,16 @@ async fn import_lora(state: &Arc<AppState>, src_path: &str) -> Response {
         .unwrap_or("safetensors")
         .to_ascii_lowercase();
     let loras_dir = state.loras_dir();
-    let _ = std::fs::create_dir_all(&loras_dir);
     let src_canon = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
     let dir_canon = std::fs::canonicalize(&loras_dir).unwrap_or_else(|_| loras_dir.clone());
-    let dest = if src_canon.parent() == Some(dir_canon.as_path()) {
-        src.to_path_buf()
+    // `copy_to_library: false` registers the original file path as-is, so
+    // large libraries on other drives are never duplicated onto the system
+    // drive. Files already inside the LoRA folder are always used in place.
+    let in_place = !copy_to_library || src_canon.parent() == Some(dir_canon.as_path());
+    let dest = if in_place {
+        src_canon.clone()
     } else {
+        let _ = std::fs::create_dir_all(&loras_dir);
         let stem = src
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -477,7 +485,7 @@ fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn import_model(state: &Arc<AppState>, src_path: &str) -> Response {
+async fn import_model(state: &Arc<AppState>, src_path: &str, copy_to_library: bool) -> Response {
     let src = Path::new(src_path);
     let Ok(meta) = std::fs::metadata(src) else {
         return Response::error("not_found", "Model file not found");
@@ -502,9 +510,15 @@ async fn import_model(state: &Arc<AppState>, src_path: &str) -> Response {
     let models_dir = state.models_dir();
     let src_canon = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
     let dir_canon = std::fs::canonicalize(&models_dir).unwrap_or_else(|_| models_dir.clone());
-    let dest = if src_canon.parent() == Some(dir_canon.as_path()) {
+    // `copy_to_library: false` registers the original file path as-is, so
+    // models stored on another drive are used in place without copying them
+    // onto the system drive. Files already inside the models folder are
+    // always used in place.
+    let in_place = !copy_to_library || src_canon.parent() == Some(dir_canon.as_path());
+    let dest = if in_place {
         src_canon.clone()
     } else {
+        let _ = std::fs::create_dir_all(&models_dir);
         let mut name = src
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -528,7 +542,18 @@ async fn import_model(state: &Arc<AppState>, src_path: &str) -> Response {
     };
     let dest_str = dest.to_string_lossy().to_string();
     let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(meta.len());
-    let rec = if let Some(existing) = state.db.get_model_by_path(&dest_str) {
+    // Dedupe by canonical path as well, so referencing the same external file
+    // twice (or via a different spelling of its path) never creates a second
+    // record.
+    let existing = state.db.get_model_by_path(&dest_str).or_else(|| {
+        let dcanon = std::fs::canonicalize(&dest).ok()?;
+        state.db.list_models().into_iter().find(|m| {
+            std::fs::canonicalize(&m.path)
+                .map(|p| p == dcanon)
+                .unwrap_or(false)
+        })
+    });
+    let rec = if let Some(existing) = existing {
         existing
     } else {
         let rec = ModelRecord {

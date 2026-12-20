@@ -211,8 +211,16 @@ claims of failure or success.
 - **LoRA adapters** are applied through `stable-diffusion.cpp`'s per-image
   `loras` option (`sd_opt_set_loras` with `sd_lora_t {is_high_noise,
   multiplier, path}`). One or more adapters can be attached with weights in
-  Settings (default set), on the Generate page and per schedule. The service
-  copies imported files into `%LocalAppData%\WallpaperAI\loras`, resolves any
+  Settings (default set), on the Generate page and per schedule. By default the
+  service copies imported files into `%LocalAppData%\WallpaperAI\loras`; with
+  the Settings checkbox «Copy imported models and LoRA files into the library
+  folder» unchecked (setting `copy_imports_to_library=false`), imported models
+  and LoRA adapters are registered at their original path and used in place
+  without copying, so files on another drive never consume space on drive C:.
+  Removing an in-place entry from the list only deletes the database record and
+  leaves the original file untouched; if the original file is moved or deleted,
+  the model shows status `missing` and a LoRA is rejected with a clear error.
+  The service resolves any
   attached adapter to an existing file before enqueueing (a missing file or a
   removed library entry fails the enqueue with a clear error instead of being
   skipped silently), and the engine validates the file when loading it. The

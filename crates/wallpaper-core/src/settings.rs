@@ -36,6 +36,10 @@ pub struct Settings {
     pub low_priority: bool,
     /// Optional VAE override file for models that need a separate VAE.
     pub vae_path: String,
+    /// Copy imported models and LoRA adapters into the app library folder.
+    /// When false, imports register the original file path and are used in
+    /// place without copying anything to the library drive.
+    pub copy_imports_to_library: bool,
 
     // ---- Generation defaults ----
     pub width: u32,
@@ -122,6 +126,7 @@ impl Default for Settings {
             cpu_cores: String::new(),
             low_priority: false,
             vae_path: String::new(),
+            copy_imports_to_library: true,
             width: 512,
             height: 512,
             steps: 20,
@@ -398,6 +403,17 @@ mod tests {
         assert_eq!(quiet_core_mask("2,4,6-7", 3), (1 << 2) | (1 << 4) | (1 << 6));
         // Asking for more than selected yields just the selected cores.
         assert_eq!(quiet_core_mask("4-5", 8), (1 << 4) | (1 << 5));
+    }
+
+    #[test]
+    fn copy_imports_defaults_to_true_and_roundtrips_false() {
+        let old: Settings = serde_json::from_str(r#"{"backend":"cpu"}"#).unwrap();
+        assert!(old.copy_imports_to_library);
+        let mut s = Settings::default();
+        s.copy_imports_to_library = false;
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert!(!back.copy_imports_to_library);
     }
 
     #[test]
