@@ -250,8 +250,12 @@ fn rgb(c: (u8, u8, u8)) -> slint::Color {
 }
 
 // ===========================================================================
-// Theme: Windows 11 Fluent palettes (light / dark), following the Windows
-// "app mode" and accent color in System mode.
+// Theme: "Nightshift Control" — one fixed graphite dark palette with a single
+// electric cyan accent. It deliberately does not follow the Windows
+// light/dark mode or the system accent color, so `palette_light` and
+// `palette_dark` return the same values. The helpers below that read the
+// Windows theme/accent (and the Fluent accent mixer) are kept for reference
+// only and are no longer used to build the palette.
 // ===========================================================================
 
 type Rgb = (u8, u8, u8);
@@ -281,69 +285,56 @@ struct Palette {
     warn: Rgb,
 }
 
+/// Nightshift Control palette: there is only one (dark) world, so the "light"
+/// palette is the graphite palette as well. Kept as a function so the theme
+/// entry points stay symmetrical.
+#[allow(dead_code)]
 fn palette_light() -> Palette {
-    Palette {
-        bg: (0xF3, 0xF3, 0xF3),
-        sidebar: (0xF0, 0xF0, 0xF0),
-        panel: (0xFF, 0xFF, 0xFF),
-        panel2: (0xF7, 0xF7, 0xF7),
-        hover: (0xE9, 0xE9, 0xE9),
-        pressed: (0xDE, 0xDE, 0xDE),
-        nav_selected: (0xE2, 0xE2, 0xE2),
-        input: (0xFF, 0xFF, 0xFF),
-        input_disabled: (0xEF, 0xEF, 0xEF),
-        border: (0xE5, 0xE5, 0xE5),
-        border_strong: (0xC8, 0xC8, 0xC8),
-        text: (0x1B, 0x1B, 0x1B),
-        muted: (0x5D, 0x5D, 0x5D),
-        faint: (0x8A, 0x8A, 0x8A),
-        disabled_text: (0xA6, 0xA6, 0xA6),
-        accent: (0x00, 0x67, 0xC0),
-        accent_dark: (0x00, 0x5A, 0x9E),
-        accent_soft: (0xE1, 0xEE, 0xF8),
-        on_accent: (0xFF, 0xFF, 0xFF),
-        danger: (0xC4, 0x2B, 0x1C),
-        ok: (0x0F, 0x7B, 0x0F),
-        warn: (0x9D, 0x5D, 0x00),
-    }
+    palette_dark()
 }
 
+/// Nightshift Control — graphite surfaces, hairline borders, cool light text
+/// and one electric cyan accent (`accent_dark` is the brighter hover/pressed
+/// shade; `accent_soft` is an opaque ~12% cyan tint over the graphite base).
 fn palette_dark() -> Palette {
     Palette {
-        bg: (0x20, 0x20, 0x20),
-        sidebar: (0x1C, 0x1C, 0x1C),
-        panel: (0x2B, 0x2B, 0x2B),
-        panel2: (0x32, 0x32, 0x32),
-        hover: (0x38, 0x38, 0x38),
-        pressed: (0x42, 0x42, 0x42),
-        nav_selected: (0x2D, 0x2D, 0x2D),
-        input: (0x2D, 0x2D, 0x2D),
-        input_disabled: (0x26, 0x26, 0x26),
-        border: (0x3A, 0x3A, 0x3A),
-        border_strong: (0x4D, 0x4D, 0x4D),
-        text: (0xFF, 0xFF, 0xFF),
-        muted: (0xC7, 0xC7, 0xC7),
-        faint: (0x8F, 0x8F, 0x8F),
-        disabled_text: (0x6E, 0x6E, 0x6E),
-        accent: (0x60, 0xCD, 0xFF),
-        accent_dark: (0x7A, 0xD8, 0xFF),
-        accent_soft: (0x1E, 0x3A, 0x4A),
-        on_accent: (0x00, 0x00, 0x00),
-        danger: (0xFF, 0x6B, 0x6B),
-        ok: (0x6C, 0xCB, 0x5F),
-        warn: (0xFC, 0xE1, 0x00),
+        bg: (0x0b, 0x0e, 0x12),
+        sidebar: (0x0c, 0x0f, 0x13),
+        panel: (0x11, 0x16, 0x1c),
+        panel2: (0x16, 0x1c, 0x24),
+        hover: (0x1a, 0x22, 0x2c),
+        pressed: (0x22, 0x2c, 0x38),
+        nav_selected: (0x13, 0x22, 0x2b),
+        input: (0x0c, 0x11, 0x17),
+        input_disabled: (0x0f, 0x14, 0x1a),
+        border: (0x1e, 0x25, 0x2e),
+        border_strong: (0x2c, 0x36, 0x41),
+        text: (0xee, 0xf2, 0xf6),
+        muted: (0xb9, 0xc4, 0xd0),
+        faint: (0x93, 0xa0, 0xaf),
+        disabled_text: (0x6c, 0x78, 0x84),
+        accent: (0x3f, 0xd2, 0xf5),
+        accent_dark: (0x6f, 0xdc, 0xff),
+        accent_soft: (0x12, 0x30, 0x3b),
+        on_accent: (0x03, 0x15, 0x1c),
+        danger: (0xff, 0x80, 0x80),
+        ok: (0x56, 0xd3, 0xa3),
+        warn: (0xf0, 0xb2, 0x4a),
     }
 }
 
+#[allow(dead_code)]
 fn luminance(c: Rgb) -> f32 {
     (0.299 * c.0 as f32 + 0.587 * c.1 as f32 + 0.114 * c.2 as f32) / 255.0
 }
 
+#[allow(dead_code)]
 fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
     (f(a.0, b.0), f(a.1, b.1), f(a.2, b.2))
 }
 
+#[allow(dead_code)]
 fn apply_accent(p: &mut Palette, accent: Rgb, dark: bool) {
     if dark {
         // Windows 11 lightens the user accent on dark surfaces for contrast.
@@ -411,10 +402,11 @@ fn resolve_dark(theme: &str) -> bool {
 }
 
 fn apply_theme(ui: &AppWindow, dark: bool, accent: Option<Rgb>) {
-    let mut p = if dark { palette_dark() } else { palette_light() };
-    if let Some(a) = accent {
-        apply_accent(&mut p, a, dark);
-    }
+    // Nightshift Control has exactly one palette and one accent, so the
+    // Windows theme mode and system accent color no longer influence the
+    // look. The parameters are kept so existing callers stay unchanged.
+    let _ = (dark, accent);
+    let p = palette_dark();
     let c = ui.global::<AppColors>();
     c.set_bg(rgb(p.bg));
     c.set_sidebar(rgb(p.sidebar));
@@ -436,7 +428,7 @@ fn apply_theme(ui: &AppWindow, dark: bool, accent: Option<Rgb>) {
     c.set_accent_soft(rgb(p.accent_soft));
     c.set_on_accent(rgb(p.on_accent));
     c.set_danger(rgb(p.danger));
-    c.set_danger_soft(rgb(if dark { (0x3A, 0x24, 0x22) } else { (0xFD, 0xEC, 0xEA) }));
+    c.set_danger_soft(rgb((0x2a, 0x1a, 0x1c)));
     c.set_ok(rgb(p.ok));
     c.set_warn(rgb(p.warn));
 }

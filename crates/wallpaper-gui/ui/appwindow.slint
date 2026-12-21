@@ -1,38 +1,39 @@
 // Wallpaper AI — main window (Slint).
 //
-// Windows 11 Fluent-inspired look: light neutral surfaces, soft rounded
-// corners, one system accent color, generous whitespace. All colors live in
-// the `AppColors` global and are switched at runtime by Rust: the palette
-// follows Windows light/dark mode (System) or the explicit theme setting.
+// "Nightshift Control" look: one dark graphite world (window -> rail ->
+// panel -> raised, divided by 1 px hairlines) and one fixed electric cyan
+// accent. All colors live in the `AppColors` global and are written at
+// runtime by Rust (`apply_theme`); the defaults below match that palette so
+// the UI is already graphite before the first theme pass.
 
 import { ScrollView } from "std-widgets.slint";
 
 export global AppColors {
-    in-out property <color> bg: #F3F3F3;
-    in-out property <color> sidebar: #F0F0F0;
-    in-out property <color> panel: #FFFFFF;
-    in-out property <color> panel2: #F6F6F6;
-    in-out property <color> hover: #E8E8E8;
-    in-out property <color> pressed: #DEDEDE;
-    in-out property <color> nav-selected: #E2E2E2;
-    in-out property <color> input: #FFFFFF;
-    in-out property <color> input-disabled: #EFEFEF;
-    in-out property <color> border: #E5E5E5;
-    in-out property <color> border-strong: #C8C8C8;
-    in-out property <color> text: #1B1B1B;
-    in-out property <color> muted: #5D5D5D;
-    in-out property <color> faint: #8A8A8A;
-    in-out property <color> disabled-text: #A0A0A0;
-    in-out property <color> accent: #0067C0;
-    in-out property <color> accent-dark: #005A9E;
-    in-out property <color> accent-soft: #E1EEF8;
-    in-out property <color> on-accent: #FFFFFF;
-    in-out property <color> danger: #C42B1C;
+    in-out property <color> bg: #0b0e12;
+    in-out property <color> sidebar: #0c0f13;
+    in-out property <color> panel: #11161c;
+    in-out property <color> panel2: #161c24;
+    in-out property <color> hover: #1a222c;
+    in-out property <color> pressed: #222c38;
+    in-out property <color> nav-selected: #13222b;
+    in-out property <color> input: #0c1117;
+    in-out property <color> input-disabled: #0f141a;
+    in-out property <color> border: #1e252e;
+    in-out property <color> border-strong: #2c3641;
+    in-out property <color> text: #eef2f6;
+    in-out property <color> muted: #b9c4d0;
+    in-out property <color> faint: #93a0af;
+    in-out property <color> disabled-text: #6c7884;
+    in-out property <color> accent: #3fd2f5;
+    in-out property <color> accent-dark: #6fdcff;
+    in-out property <color> accent-soft: #12303b;
+    in-out property <color> on-accent: #03151c;
+    in-out property <color> danger: #ff8080;
     in-out property <color> danger-dark: #9E2216;
-    in-out property <color> danger-soft: #FDECEA;
+    in-out property <color> danger-soft: #2a1a1c;
     in-out property <color> on-danger: #FFFFFF;
-    in-out property <color> ok: #0F7B0F;
-    in-out property <color> warn: #9D5D00;
+    in-out property <color> ok: #56d3a3;
+    in-out property <color> warn: #f0b24a;
 }
 
 export struct JobRow {
@@ -448,7 +449,7 @@ export component AppWindow inherits Window {
     min-height: 600px;
     icon: @image-url("../../../assets/wallpaperai-256.png");
     background: AppColors.bg;
-    default-font-family: "Segoe UI";
+    default-font-family: "Segoe UI Variable Text";
 
     // ---------------- shared state ----------------
     in-out property <int> current-page: 0;
