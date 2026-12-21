@@ -1380,28 +1380,39 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
 
+                    // Header: Bahnschrift title and the reload / save actions,
+                    // closed by a hairline like the Schedules header.
                     HorizontalLayout {
-                        height: 32px;
+                        height: 40px;
                         spacing: 8px;
-                        Text { text: @tr("Settings"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text {
+                            text: @tr("Settings");
+                            color: AppColors.text;
+                            font-family: "Bahnschrift";
+                            font-size: 22px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
                         PButton { label: @tr("Reload"); clicked => { root.reload-settings(); } }
                         PButton { label: @tr("Save settings"); primary: true; clicked => { root.save-settings(); } }
                     }
+                    Rectangle { height: 1px; background: AppColors.border; }
 
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
-                            spacing: 16px;
+                            spacing: 18px;
                             padding-right: 10px;
 
                             // ---- Appearance ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Appearance"); }
+                                SectionTitle { text: @tr("Appearance"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Theme"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 72px; }
+                                    Text { text: @tr("Theme"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 72px; }
                                     for t in [{ k: "system", l: @tr("System") }, { k: "light", l: @tr("Light") }, { k: "dark", l: @tr("Dark") }] : PButton {
                                         label: t.l;
                                         small: true;
@@ -1409,12 +1420,12 @@ export component AppWindow inherits Window {
                                         clicked => { root.theme = t.k; }
                                     }
                                     Rectangle { width: 8px; background: transparent; }
-                                    Text { text: @tr("System follows the Windows light/dark mode"); color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Text { text: @tr("System follows the Windows light/dark mode"); color: AppColors.faint; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Language"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 72px; }
+                                    Text { text: @tr("Language"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 72px; }
                                     for l in [{ k: "auto", l: @tr("Auto") }, { k: "en", l: @tr("English") }, { k: "ru", l: "Русский" }] : PButton {
                                         label: l.l;
                                         small: true;
@@ -1422,7 +1433,7 @@ export component AppWindow inherits Window {
                                         clicked => { root.set-language = l.k; }
                                     }
                                     Rectangle { width: 8px; background: transparent; }
-                                    Text { text: @tr("Auto follows the Windows display language"); color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    Text { text: @tr("Auto follows the Windows display language"); color: AppColors.faint; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; }
                                 }
                             }
 
@@ -1431,17 +1442,17 @@ export component AppWindow inherits Window {
                             // ---- History retention ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("History"); }
+                                SectionTitle { text: @tr("History"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 38px;
-                                    Text { text: @tr("History image limit"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 200px; }
+                                    Text { text: @tr("History image limit"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 200px; }
                                     PInput { width: 100px; text <=> root.set-history-limit; placeholder: @tr("0 = unlimited"); }
                                     Rectangle { width: 4px; background: transparent; }
                                     Text {
                                         text: @tr("Keep only the newest N history entries and images; older ones are deleted automatically (0 = unlimited, default 100).");
                                         color: AppColors.faint;
-                                        font-size: 11px;
+                                        font-size: 11.5px;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                         wrap: word-wrap;
@@ -1454,26 +1465,32 @@ export component AppWindow inherits Window {
                             // ---- Models ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Models"); }
+                                SectionTitle { text: @tr("Models"); font-size: 14px; height: 20px; }
                                 if root.models.length == 0 : Text { text: @tr("No models imported yet. Import a .gguf model file to start generating."); color: AppColors.faint; font-size: 12px; height: 20px; }
+                                // Installed models read as table rows: hairline tile, the
+                                // default model carries the accent tint and a badge.
                                 for m in root.models : Rectangle {
                                     height: 48px;
                                     border-radius: 6px;
-                                    background: AppColors.panel;
+                                    background: m.is-default ? AppColors.accent-soft : AppColors.panel;
                                     border-width: 1px;
                                     border-color: m.is-default ? AppColors.accent : AppColors.border;
                                     HorizontalLayout {
                                         alignment: center;
                                         padding-left: 12px;
-                                        padding-right: 8px;
+                                        padding-right: 10px;
                                         spacing: 10px;
-                                        Text { text: m.name; color: AppColors.text; font-size: 13px; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
-                                        Text { text: m.size; color: AppColors.muted; font-size: 12px; width: 70px; height: 20px; vertical-alignment: center; }
-                                        Text { text: m.status-label; color: m.status == "ready" ? AppColors.ok : ((m.status == "unsupported" || m.status == "missing") ? AppColors.danger : AppColors.warn); font-size: 12px; width: 86px; height: 20px; vertical-alignment: center; }
-                                        Text { text: m.message; color: AppColors.muted; font-size: 11px; horizontal-stretch: 1; height: 20px; vertical-alignment: center; overflow: elide; }
-                                        PButton { label: m.is-default ? @tr("Default") : @tr("Use"); small: true; active: m.is-default; clicked => { root.set-default-model(m.id); } }
+                                        Text { text: m.name; color: AppColors.text; font-size: 13px; font-weight: 600; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: m.size; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; width: 70px; height: 20px; vertical-alignment: center; }
+                                        Text { text: m.status-label; color: m.status == "ready" ? AppColors.ok : ((m.status == "unsupported" || m.status == "missing") ? AppColors.danger : AppColors.warn); font-family: "Cascadia Mono"; font-size: 11.5px; width: 86px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: m.message; color: AppColors.muted; font-size: 11.5px; horizontal-stretch: 1; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        if m.is-default : VerticalLayout {
+                                            alignment: center;
+                                            Pill { label: @tr("Default"); fg: AppColors.accent; bg: AppColors.accent-soft; }
+                                        }
+                                        if !m.is-default : PButton { label: @tr("Use"); small: true; clicked => { root.set-default-model(m.id); } }
                                         PButton { label: @tr("Validate"); small: true; clicked => { root.probe-model(m.id); } }
-                                        PButton { label: @tr("Remove"); small: true; clicked => { root.remove-model(m.id); } }
+                                        PButton { label: @tr("Remove"); small: true; danger: true; clicked => { root.remove-model(m.id); } }
                                     }
                                 }
                                 HorizontalLayout {
@@ -1481,7 +1498,7 @@ export component AppWindow inherits Window {
                                     height: 34px;
                                     PButton { label: @tr("Import model…"); min-w: 112px; primary: true; clicked => { root.import-model(); } }
                                     PButton { label: @tr("Open models folder"); clicked => { root.open-models-folder(); } }
-                                    Text { text: root.models-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                    Text { text: root.models-dir; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                 }
                                 PCheck {
                                     label: @tr("Copy imported models and LoRA files into the library folder");
@@ -1491,10 +1508,10 @@ export component AppWindow inherits Window {
                                 Text {
                                     text: @tr("Unchecked: imported files are used in place from their current folder and are not copied to drive C:. Removing such an item from the list leaves the original file untouched. If the original file is moved or deleted, it is reported as missing.");
                                     color: AppColors.faint;
-                                    font-size: 11px;
+                                    font-size: 11.5px;
                                     wrap: word-wrap;
                                 }
-                                Text { text: @tr("Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."); color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                                Text { text: @tr("Supported files: .gguf, .safetensors and .ckpt. A model is validated by loading it with the selected backend."); color: AppColors.faint; font-size: 11.5px; wrap: word-wrap; }
                             }
 
                             Rectangle { height: 1px; background: AppColors.border; }
@@ -1502,27 +1519,29 @@ export component AppWindow inherits Window {
                             // ---- LoRA adapters ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("LoRA adapters"); }
+                                SectionTitle { text: @tr("LoRA adapters"); font-size: 14px; height: 20px; }
                                 if root.loras.length == 0 : Text { text: @tr("No LoRA adapters yet. Import a .safetensors / .ckpt / .pt / .pth / .gguf LoRA file, then Attach it to apply it to generations and schedules."); color: AppColors.faint; font-size: 12px; wrap: word-wrap; }
+                                // Adapter rows mirror the model table; an attached adapter
+                                // carries the accent tint.
                                 for l in root.loras : Rectangle {
                                     height: 48px;
                                     border-radius: 6px;
-                                    background: AppColors.panel;
+                                    background: l.active ? AppColors.accent-soft : AppColors.panel;
                                     border-width: 1px;
                                     border-color: l.active ? AppColors.accent : AppColors.border;
                                     HorizontalLayout {
                                         alignment: center;
                                         padding-left: 12px;
-                                        padding-right: 8px;
+                                        padding-right: 10px;
                                         spacing: 10px;
-                                        Text { text: l.name; color: AppColors.text; font-size: 13px; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
-                                        Text { text: l.size; color: AppColors.muted; font-size: 12px; width: 70px; height: 20px; vertical-alignment: center; }
-                                        Text { text: l.status-label; color: l.status == "ready" ? AppColors.ok : AppColors.warn; font-size: 12px; width: 86px; height: 20px; vertical-alignment: center; }
-                                        Text { text: @tr("Weight"); color: AppColors.muted; font-size: 12px; height: 20px; vertical-alignment: center; }
+                                        Text { text: l.name; color: AppColors.text; font-size: 13px; font-weight: 600; width: 220px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: l.size; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; width: 70px; height: 20px; vertical-alignment: center; }
+                                        Text { text: l.status-label; color: l.status == "ready" ? AppColors.ok : AppColors.warn; font-family: "Cascadia Mono"; font-size: 11.5px; width: 86px; height: 20px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: @tr("Weight"); color: AppColors.text; font-size: 13px; font-weight: 500; height: 20px; vertical-alignment: center; }
                                         PInput { width: 64px; is-enabled: l.active; text: l.weight; edited(t) => { root.set-lora-weight(l.id, t); } }
                                         Rectangle { horizontal-stretch: 1; background: transparent; }
                                         PButton { label: l.active ? @tr("Attached") : @tr("Attach"); small: true; active: l.active; clicked => { root.toggle-lora(l.id); } }
-                                        PButton { label: @tr("Remove"); small: true; clicked => { root.remove-lora(l.id); } }
+                                        PButton { label: @tr("Remove"); small: true; danger: true; clicked => { root.remove-lora(l.id); } }
                                     }
                                 }
                                 HorizontalLayout {
@@ -1530,9 +1549,9 @@ export component AppWindow inherits Window {
                                     height: 34px;
                                     PButton { label: @tr("Import LoRA…"); min-w: 112px; primary: true; clicked => { root.import-lora(); } }
                                     PButton { label: @tr("Open LoRA folder"); clicked => { root.open-loras-folder(); } }
-                                    Text { text: root.loras-dir; color: AppColors.faint; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                    Text { text: root.loras-dir; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                 }
-                                Text { text: @tr("Attached LoRAs are applied (in list order, with their weights) to manual, scheduled, idle and lock-triggered generations, unless a schedule overrides the selection. Several adapters can be combined; weight 0 skips an adapter, range -4.0 … 4.0. The engine validates each adapter the first time it is used."); color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                                Text { text: @tr("Attached LoRAs are applied (in list order, with their weights) to manual, scheduled, idle and lock-triggered generations, unless a schedule overrides the selection. Several adapters can be combined; weight 0 skips an adapter, range -4.0 … 4.0. The engine validates each adapter the first time it is used."); color: AppColors.faint; font-size: 11.5px; wrap: word-wrap; }
                             }
 
                             Rectangle { height: 1px; background: AppColors.border; }
@@ -1540,13 +1559,13 @@ export component AppWindow inherits Window {
                             // ---- Generation defaults ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Generation defaults"); }
+                                SectionTitle { text: @tr("Generation defaults"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Backend"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    Text { text: @tr("Backend"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 70px; }
                                     for b in [{ k: "auto", l: @tr("Auto") }, { k: "cuda", l: "CUDA" }, { k: "vulkan", l: "Vulkan" }, { k: "cpu", l: "CPU" }] : PButton { label: b.l; small: true; active: root.set-backend == b.k; clicked => { root.set-backend = b.k; } }
-                                    Text { text: @tr("Device: ") + root.set-device-summary; color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: @tr("Device: ") + root.set-device-summary; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
@@ -1570,13 +1589,13 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Sampler"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    Text { text: @tr("Sampler"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 70px; }
                                     for s in [{ k: "auto", l: @tr("Auto") }, { k: "euler", l: @tr("Euler") }, { k: "euler_a", l: @tr("Euler a") }, { k: "dpm++2m", l: "DPM++ 2M" }, { k: "dpm++2s_a", l: "DPM++ 2S a" }, { k: "heun", l: @tr("Heun") }, { k: "lcm", l: "LCM" }] : PButton { label: s.l; small: true; active: root.set-sampler == s.k; clicked => { root.set-sampler = s.k; } }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Scheduler"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    Text { text: @tr("Scheduler"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 70px; }
                                     for s in [{ k: "auto", l: @tr("Auto") }, { k: "discrete", l: @tr("Discrete") }, { k: "karras", l: @tr("Karras") }, { k: "exponential", l: @tr("Exponential") }, { k: "ays", l: "AYS" }, { k: "sgm_uniform", l: @tr("SGM uniform") }, { k: "simple", l: @tr("Simple") }, { k: "beta", l: @tr("Beta") }] : PButton { label: s.l; small: true; active: root.set-scheduler == s.k; clicked => { root.set-scheduler = s.k; } }
                                 }
                                 HorizontalLayout {
@@ -1592,7 +1611,7 @@ export component AppWindow inherits Window {
                                     PCheck { label: @tr("Fit generated images exactly to the desktop (crop + resize, no stretching)"); checked <=> root.set-auto-fit; width: 470px; }
                                     PCheck { label: @tr("Allow Lanczos upscaling to the desktop resolution"); checked <=> root.set-upscale; width: 330px; }
                                 }
-                                Text { text: @tr("Desktop fit targets the primary monitor resolution reported by the desktop agent. Without upscaling a smaller generated image is centre-cropped to the desktop aspect ratio at native resolution and Windows scales it to the screen without distortion; larger images are downscaled to the exact desktop size. With upscaling the saved PNG is resized (Lanczos3) to exactly the desktop width × height."); color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                                Text { text: @tr("Desktop fit targets the primary monitor resolution reported by the desktop agent. Without upscaling a smaller generated image is centre-cropped to the desktop aspect ratio at native resolution and Windows scales it to the screen without distortion; larger images are downscaled to the exact desktop size. With upscaling the saved PNG is resized (Lanczos3) to exactly the desktop width × height."); color: AppColors.faint; font-size: 11.5px; wrap: word-wrap; }
                             }
 
                             Rectangle { height: 1px; background: AppColors.border; }
@@ -1600,14 +1619,14 @@ export component AppWindow inherits Window {
                             // ---- Wallpaper ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Wallpaper"); }
+                                SectionTitle { text: @tr("Wallpaper"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Position"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 70px; }
+                                    Text { text: @tr("Position"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 70px; }
                                     for f in [{ k: "fill", l: @tr("Fill") }, { k: "fit", l: @tr("Fit") }, { k: "stretch", l: @tr("Stretch") }, { k: "center", l: @tr("Center") }, { k: "tile", l: @tr("Tile") }, { k: "span", l: @tr("Span") }] : PButton { label: f.l; small: true; active: root.set-fit == f.k; clicked => { root.set-fit = f.k; } }
                                     Rectangle { width: 8px; background: transparent; }
-                                    Text { text: @tr("Monitor"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 54px; }
+                                    Text { text: @tr("Monitor"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 54px; }
                                     PButton { label: @tr("All"); small: true; active: root.set-monitor == ""; clicked => { root.set-monitor = ""; } }
                                     for m in root.monitors : PButton { label: m.name; small: true; active: root.set-monitor == m.id; clicked => { root.set-monitor = m.id; } }
                                 }
@@ -1632,7 +1651,7 @@ export component AppWindow inherits Window {
                             // ---- Quiet, idle & power ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Quiet mode, idle generation & power"); }
+                                SectionTitle { text: @tr("Quiet mode, idle generation & power"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 18px;
                                     height: 26px;
@@ -1648,7 +1667,7 @@ export component AppWindow inherits Window {
                                     VerticalLayout { width: 170px; spacing: 3px; FieldLabel { text: @tr("Quiet GPU cap (MB)"); } PInput { text <=> root.set-quiet-gpu; placeholder: @tr("0=auto"); } }
                                     VerticalLayout { width: 150px; spacing: 3px; FieldLabel { text: @tr("Away after (min)"); } PInput { text <=> root.set-away-minutes; } }
                                 }
-                                Text { text: @tr("While you are active, background jobs use quiet limits (fewer CPU cores, lower priority, tiled VAE, GPU memory cap). When the desktop is locked or you are away, background jobs use full power - after passing the RAM/VRAM/battery checks. When another user signs in, the previous user's background jobs are cancelled and the scheduler serves only the current interactive user."); color: AppColors.faint; font-size: 11px; wrap: word-wrap; }
+                                Text { text: @tr("While you are active, background jobs use quiet limits (fewer CPU cores, lower priority, tiled VAE, GPU memory cap). When the desktop is locked or you are away, background jobs use full power - after passing the RAM/VRAM/battery checks. When another user signs in, the previous user's background jobs are cancelled and the scheduler serves only the current interactive user."); color: AppColors.faint; font-size: 11.5px; wrap: word-wrap; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     height: 52px;
@@ -1661,7 +1680,7 @@ export component AppWindow inherits Window {
                                     spacing: 8px;
                                     height: 28px;
                                     PCheck { label: @tr("Generate when the desktop gets locked"); checked <=> root.set-lock-generation; width: 270px; }
-                                    Text { text: @tr("Fires once per lock event after pre-checks (user, scheduler active, worker idle, battery, CPU and free RAM limits above) and a 5-minute cooldown."); color: AppColors.faint; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: @tr("Fires once per lock event after pre-checks (user, scheduler active, worker idle, battery, CPU and free RAM limits above) and a 5-minute cooldown."); color: AppColors.faint; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 }
                             }
 
@@ -1670,20 +1689,20 @@ export component AppWindow inherits Window {
                             // ---- Random prompts & seasons ----
                             VerticalLayout {
                                 spacing: 8px;
-                                SectionTitle { text: @tr("Random prompts & seasons"); }
+                                SectionTitle { text: @tr("Random prompts & seasons"); font-size: 14px; height: 20px; }
                                 HorizontalLayout {
                                     spacing: 4px;
                                     height: 30px;
-                                    Text { text: @tr("Categories"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 76px; }
+                                    Text { text: @tr("Categories"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 76px; }
                                     for c in root.categories : PButton { label: c.label; small: true; active: c.on; clicked => { root.toggle-category(c.key); } }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     height: 30px;
-                                    Text { text: @tr("Hemisphere"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 76px; }
+                                    Text { text: @tr("Hemisphere"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 76px; }
                                     for h in [{ k: "north", l: @tr("Northern") }, { k: "south", l: @tr("Southern") }] : PButton { label: h.l; small: true; active: root.set-hemisphere == h.k; clicked => { root.set-hemisphere = h.k; } }
                                     Rectangle { width: 12px; background: transparent; }
-                                    Text { text: @tr("Season"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; width: 46px; }
+                                    Text { text: @tr("Season"); color: AppColors.text; font-size: 13px; font-weight: 500; vertical-alignment: center; width: 46px; }
                                     for h in [{ k: "auto", l: @tr("Auto") }, { k: "spring", l: @tr("Spring") }, { k: "summer", l: @tr("Summer") }, { k: "autumn", l: @tr("Autumn") }, { k: "winter", l: @tr("Winter") }] : PButton { label: h.l; small: true; active: root.set-season-override == h.k; clicked => { root.set-season-override = h.k; } }
                                 }
                                 Rectangle { height: 8px; background: transparent; }
