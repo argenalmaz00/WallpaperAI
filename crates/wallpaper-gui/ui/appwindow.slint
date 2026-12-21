@@ -1125,16 +1125,30 @@ export component AppWindow inherits Window {
                     // Header: title, scheduler state, pause/resume and the
                     // single prominent action for creating a schedule.
                     HorizontalLayout {
-                        height: 36px;
-                        spacing: 8px;
-                        Text { text: @tr("Schedules"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
+                        height: 40px;
+                        spacing: 10px;
+                        Text {
+                            text: @tr("Schedules");
+                            color: AppColors.text;
+                            font-family: "Bahnschrift";
+                            font-size: 22px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
-                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.scheduler-paused ? AppColors.warn : AppColors.ok; } }
-                        Text { text: root.scheduler-paused ? @tr("Scheduler paused") : @tr("Scheduler active"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                        PButton { label: root.scheduler-paused ? @tr("Resume") : @tr("Pause"); small: true; clicked => { root.toggle-pause(); } }
+                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.scheduler-paused ? AppColors.warn : AppColors.accent; } }
+                        Text {
+                            text: root.scheduler-paused ? @tr("Scheduler paused") : @tr("Scheduler active");
+                            color: root.scheduler-paused ? AppColors.warn : AppColors.muted;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                        }
                         Rectangle { width: 4px; background: transparent; }
-                        PButton { label: @tr("New schedule"); primary: true; min-w: 136px; clicked => { root.new-schedule(); } }
+                        PButton { label: root.scheduler-paused ? @tr("Resume") : @tr("Pause"); small: true; clicked => { root.toggle-pause(); } }
+                        Rectangle { width: 2px; background: transparent; }
+                        PButton { label: @tr("New schedule"); primary: true; small: true; min-w: 124px; clicked => { root.new-schedule(); } }
                     }
+                    Rectangle { height: 1px; background: AppColors.border; }
 
                     // Empty state: no schedules yet.
                     if root.schedules.length == 0 : Rectangle {
@@ -1204,23 +1218,38 @@ export component AppWindow inherits Window {
                             padding-right: 6px;
                             padding-bottom: 4px;
                             for s in root.schedules : Rectangle {
-                                height: max(76px, s-card.preferred-height);
+                                height: max(84px, s-card.preferred-height);
                                 border-radius: 8px;
                                 background: AppColors.panel;
                                 border-width: 1px;
                                 border-color: AppColors.border;
                                 s-card := HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 12px;
-                                    padding-top: 10px;
-                                    padding-bottom: 10px;
-                                    spacing: 12px;
+                                    padding-left: 16px;
+                                    padding-right: 14px;
+                                    padding-top: 12px;
+                                    padding-bottom: 12px;
+                                    spacing: 14px;
 
-                                    // Enabled state stripe
-                                    Rectangle {
-                                        width: 3px;
-                                        border-radius: 1.5px;
-                                        background: s.enabled ? AppColors.accent : AppColors.border-strong;
+                                    // Mode glyph tile (clock).
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 28px;
+                                            height: 28px;
+                                            border-radius: 6px;
+                                            background: AppColors.panel2;
+                                            border-width: 1px;
+                                            border-color: AppColors.border-strong;
+                                            Icon {
+                                                x: 6px;
+                                                y: 6px;
+                                                width: 16px;
+                                                height: 16px;
+                                                commands: "M8 2 C11.3 2 14 4.7 14 8 C14 11.3 11.3 14 8 14 C4.7 14 2 11.3 2 8 C2 4.7 4.7 2 8 2 Z M8 4.6 L8 8 L10.6 9.6";
+                                                tint: s.enabled ? AppColors.accent : AppColors.faint;
+                                                stroke-width: 1.5px;
+                                            }
+                                        }
                                     }
 
                                     VerticalLayout {
@@ -1237,34 +1266,33 @@ export component AppWindow inherits Window {
                                                 font-weight: 600;
                                                 vertical-alignment: center;
                                                 horizontal-stretch: 1;
-                                                wrap: TextWrap.word-wrap;
+                                                overflow: elide;
                                             }
                                             VerticalLayout {
                                                 alignment: center;
-                                                Pill { label: s.mode-label; }
+                                                Pill { label: s.mode-label; fg: AppColors.accent-dark; bg: AppColors.accent-soft; }
                                             }
                                             if !s.enabled : VerticalLayout {
                                                 alignment: center;
                                                 Pill { label: @tr("Disabled"); fg: AppColors.muted; bg: AppColors.hover; }
                                             }
                                         }
-                                        HorizontalLayout {
-                                            height: 18px;
-                                            spacing: 10px;
-                                            Text {
-                                                text: s.summary;
-                                                color: AppColors.muted;
-                                                font-size: 12px;
-                                                vertical-alignment: center;
-                                                horizontal-stretch: 1;
-                                                overflow: elide;
-                                            }
-                                            Text {
-                                                text: @tr("Next: ") + s.next;
-                                                color: AppColors.faint;
-                                                font-size: 11.5px;
-                                                vertical-alignment: center;
-                                            }
+                                        Text {
+                                            text: s.summary;
+                                            color: AppColors.muted;
+                                            font-size: 12px;
+                                            height: 16px;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: @tr("Next: ") + s.next;
+                                            color: s.enabled ? AppColors.accent : AppColors.faint;
+                                            font-size: 12px;
+                                            height: 16px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
                                         }
                                     }
 
@@ -1273,9 +1301,9 @@ export component AppWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 6px;
                                             height: 28px;
-                                            PButton { label: @tr("Edit"); small: true; clicked => { root.edit-schedule(s.id); } }
-                                            PButton { label: @tr("Run"); small: true; clicked => { root.run-schedule(s.id); } }
-                                            PButton { label: @tr("Delete"); small: true; danger: true; clicked => { root.delete-schedule(s.id); } }
+                                            PButton { label: @tr("Edit"); small: true; min-w: 52px; clicked => { root.edit-schedule(s.id); } }
+                                            PButton { label: @tr("Run"); small: true; min-w: 48px; clicked => { root.run-schedule(s.id); } }
+                                            PButton { label: @tr("Delete"); small: true; danger: true; min-w: 56px; clicked => { root.delete-schedule(s.id); } }
                                         }
                                     }
                                 }
@@ -1951,7 +1979,7 @@ export component AppWindow inherits Window {
         y: 0px;
         width: root.width;
         height: root.height;
-        background: rgba(0, 0, 0, 0.45);
+        background: rgba(4, 6, 9, 0.68);
 
         init => { name-input.focus-editor(); }
         TouchArea { clicked => { } }
@@ -1960,7 +1988,7 @@ export component AppWindow inherits Window {
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             width: min(root.width - 48px, 760px);
-            height: min(root.height - 48px, 680px);
+            height: min(root.height - 48px, 616px);
             border-radius: 10px;
             background: AppColors.panel;
             border-width: 1px;
@@ -1975,35 +2003,18 @@ export component AppWindow inherits Window {
 
                 // ---------- Fixed header ----------
                 Rectangle {
-                    height: 58px;
+                    height: 56px;
                     background: transparent;
                     HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 12px;
+                        padding-left: 24px;
+                        padding-right: 16px;
                         spacing: 12px;
 
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 32px;
-                                height: 32px;
-                                border-radius: 16px;
-                                background: AppColors.accent-soft;
-                                Icon {
-                                    x: 7px;
-                                    y: 7px;
-                                    width: 18px;
-                                    height: 18px;
-                                    commands: "M8 2 C11.3 2 14 4.7 14 8 C14 11.3 11.3 14 8 14 C4.7 14 2 11.3 2 8 C2 4.7 4.7 2 8 2 Z M8 4.6 L8 8 L10.6 9.6";
-                                    tint: AppColors.accent;
-                                    stroke-width: 1.6px;
-                                }
-                            }
-                        }
                         Text {
                             text: root.editing-schedule-id == "" ? @tr("New schedule") : @tr("Edit schedule");
                             color: AppColors.text;
-                            font-size: 18px;
+                            font-family: "Bahnschrift";
+                            font-size: 17px;
                             font-weight: 600;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -2012,14 +2023,14 @@ export component AppWindow inherits Window {
                         VerticalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 32px;
-                                height: 32px;
+                                width: 30px;
+                                height: 30px;
                                 border-radius: 6px;
                                 background: close-touch.pressed ? AppColors.pressed : (close-touch.has-hover ? AppColors.hover : transparent);
                                 Text {
                                     text: "×";
-                                    color: AppColors.muted;
-                                    font-size: 20px;
+                                    color: close-touch.has-hover ? AppColors.text : AppColors.muted;
+                                    font-size: 18px;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
@@ -2040,27 +2051,32 @@ export component AppWindow inherits Window {
                     vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
 
                     VerticalLayout {
-                        padding-left: 20px;
-                        padding-right: 30px;
-                        padding-top: 14px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 16px;
                         padding-bottom: 16px;
                         spacing: 10px;
 
                         // ---------- Time & mode ----------
-                        SectionTitle { text: @tr("Time & mode"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 20px;
+                            SectionTitle { text: @tr("Time & mode"); font-family: "Segoe UI Variable Text"; font-size: 13px; height: 20px; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 1px; background: AppColors.border; } }
+                        }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Name"); }
                             name-input := PInput { text <=> root.sch-name; placeholder: @tr("Morning landscape"); }
                         }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Mode"); }
                             HorizontalLayout {
-                                spacing: 6px;
-                                height: 28px;
+                                spacing: 4px;
+                                height: 30px;
                                 for m in [{ k: "once", l: @tr("Once") }, { k: "daily", l: @tr("Daily") }, { k: "weekly", l: @tr("Weekly") }, { k: "seasonal", l: @tr("Seasonal") }, { k: "random", l: @tr("Random") }, { k: "interval", l: @tr("Interval") }] : PButton {
                                     label: m.l;
                                     small: true;
@@ -2141,10 +2157,15 @@ export component AppWindow inherits Window {
                         Rectangle { height: 1px; background: AppColors.border; }
 
                         // ---------- Prompt ----------
-                        SectionTitle { text: @tr("Prompt"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 20px;
+                            SectionTitle { text: @tr("Prompt"); font-family: "Segoe UI Variable Text"; font-size: 13px; height: 20px; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 1px; background: AppColors.border; } }
+                        }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel {
                                 text: root.sch-mode == "random" ? @tr("Prompt (optional; empty picks a random category prompt)") : (root.sch-mode == "seasonal" ? @tr("Prompt (optional; empty uses the built-in seasonal prompt)") : @tr("Prompt"));
                             }
@@ -2156,19 +2177,19 @@ export component AppWindow inherits Window {
                             if root.sch-mode == "random" : Text {
                                 text: @tr("If empty, a random prompt from the selected categories is used.");
                                 color: AppColors.faint;
-                                font-size: 11px;
+                                font-size: 11.5px;
                                 wrap: TextWrap.word-wrap;
                             }
                             if root.sch-mode == "seasonal" : Text {
                                 text: @tr("If empty, the built-in prompt for the selected season is used.");
                                 color: AppColors.faint;
-                                font-size: 11px;
+                                font-size: 11.5px;
                                 wrap: TextWrap.word-wrap;
                             }
                         }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Negative prompt (optional)"); }
                             PInput {
                                 text <=> root.sch-negative;
@@ -2179,32 +2200,42 @@ export component AppWindow inherits Window {
                         Rectangle { height: 1px; background: AppColors.border; }
 
                         // ---------- Image parameters ----------
-                        SectionTitle { text: @tr("Image parameters"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 20px;
+                            SectionTitle { text: @tr("Image parameters"); font-family: "Segoe UI Variable Text"; font-size: 13px; height: 20px; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 1px; background: AppColors.border; } }
+                        }
 
                         HorizontalLayout {
                             spacing: 12px;
-                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Width"); } PInput { text <=> root.sch-width; placeholder: @tr("Default"); } }
-                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Height"); } PInput { text <=> root.sch-height; placeholder: @tr("Default"); } }
-                            VerticalLayout { horizontal-stretch: 1; spacing: 4px; FieldLabel { text: @tr("Steps"); } PInput { text <=> root.sch-steps; placeholder: @tr("Default"); } }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 5px; FieldLabel { text: @tr("Width"); } PInput { text <=> root.sch-width; placeholder: @tr("Default"); } }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 5px; FieldLabel { text: @tr("Height"); } PInput { text <=> root.sch-height; placeholder: @tr("Default"); } }
+                            VerticalLayout { horizontal-stretch: 1; spacing: 5px; FieldLabel { text: @tr("Steps"); } PInput { text <=> root.sch-steps; placeholder: @tr("Default"); } }
                         }
                         Text {
                             text: @tr("Leave a field empty to use the value from Settings.");
                             color: AppColors.faint;
-                            font-size: 11px;
+                            font-size: 11.5px;
                             wrap: TextWrap.word-wrap;
                         }
 
                         Rectangle { height: 1px; background: AppColors.border; }
 
                         // ---------- Model & backend ----------
-                        SectionTitle { text: @tr("Model & backend"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 20px;
+                            SectionTitle { text: @tr("Model & backend"); font-family: "Segoe UI Variable Text"; font-size: 13px; height: 20px; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 1px; background: AppColors.border; } }
+                        }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Backend"); }
                             HorizontalLayout {
-                                spacing: 6px;
-                                height: 28px;
+                                spacing: 4px;
+                                height: 30px;
                                 for b in [{ k: "", l: @tr("Global") }, { k: "auto", l: @tr("Auto") }, { k: "cpu", l: "CPU" }, { k: "vulkan", l: "Vulkan" }, { k: "cuda", l: "CUDA" }] : PButton {
                                     label: b.l;
                                     small: true;
@@ -2217,7 +2248,7 @@ export component AppWindow inherits Window {
                         }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Model"); }
                             ChoiceRow {
                                 label: @tr("Default");
@@ -2232,7 +2263,7 @@ export component AppWindow inherits Window {
                         }
 
                         VerticalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("LoRA adapters"); }
                             PCheck {
                                 label: @tr("Use default LoRA selection");
@@ -2241,15 +2272,15 @@ export component AppWindow inherits Window {
                             Text {
                                 text: @tr("Uncheck to choose adapters only for this schedule.");
                                 color: AppColors.faint;
-                                font-size: 11px;
+                                font-size: 11.5px;
                                 wrap: TextWrap.word-wrap;
                             }
                             if !root.sch-lora-default : VerticalLayout {
-                                spacing: 4px;
+                                spacing: 5px;
                                 if root.sch-loras.length == 0 : Text {
                                     text: @tr("No LoRA adapters imported yet (add them in Settings).");
                                     color: AppColors.faint;
-                                    font-size: 11px;
+                                    font-size: 11.5px;
                                     wrap: TextWrap.word-wrap;
                                 }
                                 for l in root.sch-loras : Rectangle {
@@ -2313,7 +2344,12 @@ export component AppWindow inherits Window {
                         Rectangle { height: 1px; background: AppColors.border; }
 
                         // ---------- Launch conditions ----------
-                        SectionTitle { text: @tr("Launch conditions"); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            height: 20px;
+                            SectionTitle { text: @tr("Launch conditions"); font-family: "Segoe UI Variable Text"; font-size: 13px; height: 20px; }
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Rectangle { height: 1px; background: AppColors.border; } }
+                        }
 
                         HorizontalLayout {
                             spacing: 16px;
@@ -2325,8 +2361,8 @@ export component AppWindow inherits Window {
 
                         Text {
                             text: @tr("Pre-run conditions are checked by the service before every scheduled run.");
-                            color: AppColors.muted;
-                            font-size: 12px;
+                            color: AppColors.faint;
+                            font-size: 11.5px;
                             wrap: TextWrap.word-wrap;
                         }
 
@@ -2339,7 +2375,7 @@ export component AppWindow inherits Window {
 
                         if root.sch-require-idle : VerticalLayout {
                             width: 320px;
-                            spacing: 4px;
+                            spacing: 5px;
                             FieldLabel { text: @tr("Idle minutes (blank = default)"); }
                             PInput { text <=> root.sch-min-idle; placeholder: @tr("Default"); }
                         }
@@ -2348,13 +2384,13 @@ export component AppWindow inherits Window {
                             spacing: 12px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                spacing: 4px;
+                                spacing: 5px;
                                 FieldLabel { text: @tr("Max CPU % (0 = off)"); }
                                 PInput { text <=> root.sch-max-cpu; placeholder: "0"; }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                spacing: 4px;
+                                spacing: 5px;
                                 FieldLabel { text: @tr("Min free RAM MB (0 = off)"); }
                                 PInput { text <=> root.sch-min-ram; placeholder: "0"; }
                             }
@@ -2362,7 +2398,7 @@ export component AppWindow inherits Window {
                         Text {
                             text: @tr("If a condition is not met the run is deferred and logged; other schedules retry for up to 15 minutes, locked schedules wait for the lock event.");
                             color: AppColors.faint;
-                            font-size: 11px;
+                            font-size: 11.5px;
                             wrap: TextWrap.word-wrap;
                         }
                     }
@@ -2376,8 +2412,8 @@ export component AppWindow inherits Window {
                     spacing: 0px;
 
                     if root.sch-error != "" : HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
+                        padding-left: 24px;
+                        padding-right: 24px;
                         padding-top: 12px;
 
                         Rectangle {
@@ -2400,22 +2436,22 @@ export component AppWindow inherits Window {
                     }
 
                     HorizontalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        padding-top: 12px;
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 14px;
                         padding-bottom: 14px;
                         spacing: 8px;
 
                         Rectangle { horizontal-stretch: 1; background: transparent; }
                         PButton {
                             label: @tr("Cancel");
-                            min-w: 96px;
+                            min-w: 92px;
                             clicked => { root.close-schedule-dialog(); }
                         }
                         PButton {
                             label: root.editing-schedule-id == "" ? @tr("Create schedule") : @tr("Save schedule");
                             primary: true;
-                            min-w: 160px;
+                            min-w: 152px;
                             clicked => { root.save-schedule(); }
                         }
                     }
