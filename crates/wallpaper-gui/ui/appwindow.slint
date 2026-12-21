@@ -1768,94 +1768,125 @@ export component AppWindow inherits Window {
                 background: transparent;
                 vertical-stretch: 1;
                 VerticalLayout {
-                    spacing: 10px;
+                    spacing: 12px;
 
+                    // Header: Bahnschrift title and the worker actions, closed
+                    // by a hairline like Schedules/Settings/History.
                     HorizontalLayout {
-                        height: 32px;
+                        height: 40px;
                         spacing: 8px;
-                        Text { text: @tr("Status & logs"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                        PButton { label: @tr("Restart worker"); clicked => { root.restart-worker(); } }
-                        PButton { label: @tr("Refresh"); clicked => { root.refresh-all(); } }
+                        Text {
+                            text: @tr("Status & logs");
+                            color: AppColors.text;
+                            font-family: "Bahnschrift";
+                            font-size: 22px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        PButton { label: @tr("Restart worker"); small: true; clicked => { root.restart-worker(); } }
+                        PButton { label: @tr("Refresh"); small: true; clicked => { root.refresh-all(); } }
                     }
+                    Rectangle { height: 1px; background: AppColors.border; }
 
+                    // Service readout: service / worker / active job / queue
+                    // summary over the live metrics line, one graphite panel.
                     Rectangle {
                         border-radius: 8px;
                         background: AppColors.panel;
                         border-width: 1px;
                         border-color: AppColors.border;
                         VerticalLayout {
-                            padding: 12px;
-                            spacing: 4px;
-                            Text { text: root.status-info; color: AppColors.text; font-size: 12px; wrap: TextWrap.word-wrap; }
+                            padding: 14px;
+                            spacing: 10px;
+                            Text {
+                                text: root.status-info;
+                                color: AppColors.text;
+                                font-family: "Cascadia Mono";
+                                font-size: 12px;
+                                wrap: TextWrap.word-wrap;
+                            }
+                            Rectangle { height: 1px; background: AppColors.border; }
+                            Text {
+                                text: root.metrics-text;
+                                color: AppColors.text;
+                                font-family: "Cascadia Mono";
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                height: 18px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
 
-                    Text { text: root.metrics-text; color: AppColors.muted; font-size: 12px; height: 18px; vertical-alignment: center; overflow: elide; }
-
-                    // Queue / recent jobs
+                    // Queue / recent jobs: one panel card per job, flat on the
+                    // window like the History rows; detail carries the timings.
                     SectionTitle { text: @tr("Queue & recent jobs"); }
                     Rectangle {
-                        height: 138px;
-                        border-radius: 8px;
-                        background: AppColors.panel;
-                        border-width: 1px;
-                        border-color: AppColors.border;
+                        height: 150px;
+                        background: transparent;
                         ScrollView {
-                            x: 8px;
-                            y: 8px;
-                            width: parent.width - 16px;
-                            height: parent.height - 16px;
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width - 8px;
+                            height: parent.height;
                             VerticalLayout {
                                 spacing: 6px;
                                 for j in root.jobs : Rectangle {
-                                    height: 40px;
-                                    border-radius: 6px;
-                                    background: AppColors.panel2;
+                                    height: 46px;
+                                    border-radius: 8px;
+                                    background: AppColors.panel;
+                                    border-width: 1px;
+                                    border-color: AppColors.border;
                                     HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 6px;
+                                        padding-left: 12px;
+                                        padding-right: 8px;
                                         spacing: 10px;
                                         Text {
                                             text: j.status-label;
                                             color: j.status == "completed" ? AppColors.ok : ((j.status == "failed" || j.status == "interrupted") ? AppColors.danger : (j.status == "running" ? AppColors.accent : AppColors.muted));
-                                            font-size: 11.5px;
+                                            font-size: 11px;
                                             font-weight: 600;
                                             width: 74px;
                                             vertical-alignment: center;
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
-                                            spacing: 0px;
-                                            Text { text: j.title; color: AppColors.text; font-size: 12.5px; overflow: elide; height: 17px; }
-                                            Text { text: j.detail; color: AppColors.muted; font-size: 11px; overflow: elide; height: 15px; }
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text { text: j.title; color: AppColors.text; font-size: 13px; font-weight: 500; overflow: elide; height: 17px; }
+                                            Text { text: j.detail; color: AppColors.muted; font-family: "Cascadia Mono"; font-size: 11.5px; overflow: elide; height: 15px; }
                                         }
                                         if j.can-cancel : PButton { label: @tr("Cancel"); small: true; clicked => { root.cancel-active(); } }
                                         if j.can-retry : PButton { label: @tr("Retry"); small: true; clicked => { root.retry-job(j.id); } }
-                                        if j.can-remove : PButton { label: @tr("Remove"); small: true; clicked => { root.remove-job(j.id); } }
+                                        if j.can-remove : PButton { label: @tr("Remove"); small: true; danger: true; clicked => { root.remove-job(j.id); } }
                                     }
                                 }
-                                if root.jobs.length == 0 : Text { text: @tr("No jobs yet."); color: AppColors.faint; font-size: 12px; height: 22px; }
+                                if root.jobs.length == 0 : Text { text: @tr("No jobs yet."); color: AppColors.faint; font-size: 12px; height: 22px; vertical-alignment: center; }
                             }
                         }
                     }
 
                     SectionTitle { text: @tr("Service log"); }
 
+                    // Log console: the deepest surface in the theme, mono lines
+                    // with a little breathing room.
                     Rectangle {
                         horizontal-stretch: 1;
                         vertical-stretch: 1;
                         border-radius: 8px;
-                        background: AppColors.panel;
+                        background: AppColors.input;
                         border-width: 1px;
                         border-color: AppColors.border;
                         ScrollView {
-                            x: 10px;
-                            y: 8px;
-                            width: parent.width - 20px;
-                            height: parent.height - 16px;
+                            x: 12px;
+                            y: 12px;
+                            width: parent.width - 24px;
+                            height: parent.height - 24px;
                             VerticalLayout {
-                                spacing: 1px;
-                                for line in root.log-lines : Text { text: line; color: AppColors.muted; font-size: 11px; font-family: "Consolas"; wrap: no-wrap; }
+                                spacing: 4px;
+                                for line in root.log-lines : Text { text: line; color: AppColors.muted; font-size: 11.5px; font-family: "Cascadia Mono"; wrap: no-wrap; }
                             }
                         }
                     }
@@ -1868,21 +1899,50 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: center;
-                    spacing: 12px;
+                    spacing: 14px;
                     padding-left: 120px;
                     padding-right: 120px;
-                    Text { text: @tr("Welcome to Wallpaper AI"); color: AppColors.text; font-size: 26px; font-weight: 600; horizontal-alignment: center; }
-                    Text { text: @tr("Generate wallpapers on this PC. No account, no cloud; after the model is on disk, no internet connection is needed."); color: AppColors.muted; font-size: 13px; wrap: word-wrap; horizontal-alignment: center; }
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        height: 36px;
-                        PButton { label: @tr("Import model…"); primary: true; clicked => { root.import-model(); } }
-                        PButton { label: @tr("Open Settings"); clicked => { root.current-page = 3; } }
+
+                    // Setup ("Projection Booth"): centred Bahnschrift heading,
+                    // a muted lead line, then one graphite panel holding the
+                    // three steps with a strong hairline, closed by the
+                    // primary Import action and the Settings shortcut.
+                    Text {
+                        text: @tr("Welcome to Wallpaper AI");
+                        color: AppColors.text;
+                        font-family: "Bahnschrift";
+                        font-size: 26px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
                     }
-                    Text { text: @tr("1. Import a compatible model (.gguf). It is copied into your models folder and validated by loading it."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
-                    Text { text: @tr("2. Choose the backend for your hardware in Settings. CUDA and Vulkan are much faster than CPU."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
-                    Text { text: @tr("3. Write a prompt, press Generate, then apply the result as your wallpaper."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                    Text {
+                        text: @tr("Generate wallpapers on this PC. No account, no cloud; after the model is on disk, no internet connection is needed.");
+                        color: AppColors.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        background: AppColors.panel;
+                        border-width: 1px;
+                        border-color: AppColors.border-strong;
+                        border-radius: 8px;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            Text { text: @tr("1. Import a compatible model (.gguf). It is copied into your models folder and validated by loading it."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                            Text { text: @tr("2. Choose the backend for your hardware in Settings. CUDA and Vulkan are much faster than CPU."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                            Text { text: @tr("3. Write a prompt, press Generate, then apply the result as your wallpaper."); color: AppColors.text; font-size: 13px; wrap: word-wrap; }
+                            Rectangle { height: 1px; background: AppColors.border; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                height: 36px;
+                                PButton { label: @tr("Import model…"); primary: true; clicked => { root.import-model(); } }
+                                PButton { label: @tr("Open Settings"); clicked => { root.current-page = 3; } }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1893,18 +1953,33 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
                     alignment: start;
-                    Text { text: @tr("Weather"); color: AppColors.text; font-size: 24px; font-weight: 600; height: 32px; vertical-alignment: center; }
+
+                    // Header: same Bahnschrift title and hairline as the other pages.
+                    Text {
+                        text: @tr("Weather");
+                        color: AppColors.text;
+                        font-family: "Bahnschrift";
+                        font-size: 22px;
+                        font-weight: 600;
+                        height: 40px;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                    }
+                    Rectangle { height: 1px; background: AppColors.border; }
+
+                    // Placeholder surface: one graphite panel; title in text,
+                    // explanation muted, the pointer to Schedules in faint.
                     Rectangle {
                         border-radius: 8px;
                         background: AppColors.panel;
                         border-width: 1px;
                         border-color: AppColors.border;
                         VerticalLayout {
-                            padding: 16px;
-                            spacing: 8px;
-                            Text { text: @tr("Placeholder. Weather-driven wallpapers are not part of version 1.0."); color: AppColors.text; font-size: 13px; font-weight: 600; }
+                            padding: 18px;
+                            spacing: 10px;
+                            Text { text: @tr("Placeholder. Weather-driven wallpapers are not part of version 1.0."); color: AppColors.text; font-family: "Bahnschrift"; font-size: 15px; font-weight: 600; }
                             Text { text: @tr("This page is reserved for choosing wallpapers by weather condition (clear, cloudy, rain, snow, fog). Wallpaper AI 1.0 is fully offline: it does not fetch, store or display weather data. The scheduler and prompt engine do not depend on the UI, so a weather source can be added later without changing the backend."); color: AppColors.muted; font-size: 13px; wrap: TextWrap.word-wrap; }
-                            Text { text: @tr("Until then, use Schedules → Random or Seasonal to rotate wallpapers automatically."); color: AppColors.faint; font-size: 12px; }
+                            Text { text: @tr("Until then, use Schedules → Random or Seasonal to rotate wallpapers automatically."); color: AppColors.faint; font-size: 12px; wrap: TextWrap.word-wrap; }
                         }
                     }
                 }
