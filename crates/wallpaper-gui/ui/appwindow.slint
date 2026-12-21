@@ -118,23 +118,29 @@ component PButton inherits Rectangle {
     // layout has to shrink the button below its preferred width).
     property <length> pad-x: root.small ? 10px : 14px;
 
-    height: root.small ? 28px : 34px;
+    height: root.small ? 26px : 32px;
     min-width: root.min-w;
     preferred-width: max(root.min-w, caption.preferred-width + root.pad-x * 2);
     horizontal-stretch: 0;
-    border-radius: 5px;
+    border-radius: 6px;
+    // Surfaces: primary / active carry the single accent; default is a raised
+    // panel tile with a hairline; subtle is ghost; danger is a soft red tint.
     background: !root.is-enabled ? AppColors.input-disabled : (
-        root.danger ? ((ta.pressed || ta.has-hover) ? AppColors.danger-dark : AppColors.danger) :
+        root.danger ? AppColors.danger-soft :
         root.primary ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
         root.active ? ((ta.pressed || ta.has-hover) ? AppColors.accent-dark : AppColors.accent) :
-        root.subtle ? (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.panel2)) :
-        (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.input))
+        root.subtle ? (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : transparent)) :
+        (ta.pressed ? AppColors.pressed : (ta.has-hover ? AppColors.hover : AppColors.panel2))
     );
-    // Secondary buttons ("subtle") keep a real button surface and border so
-    // they never read as plain text; only the accent (primary/active) states
-    // are borderless pills.
-    border-width: (root.primary || root.active || root.danger) ? 0px : 1px;
-    border-color: !root.is-enabled ? AppColors.border : (root.danger ? AppColors.danger : AppColors.border-strong);
+    // Every variant keeps a 1 px border so swapping variants never shifts the
+    // layout: accent on primary/active, danger red on danger, hairline on the
+    // neutral tiles, invisible on the ghost ("subtle") variant.
+    border-width: 1px;
+    border-color: !root.is-enabled ? AppColors.border : (
+        root.danger ? AppColors.danger :
+        (root.primary || root.active) ? AppColors.accent :
+        root.subtle ? transparent : AppColors.border
+    );
     animate background { duration: 90ms; }
 
     ta := TouchArea {
@@ -146,7 +152,10 @@ component PButton inherits Rectangle {
         width: parent.width - root.pad-x * 2;
         height: parent.height;
         text: root.label;
-        color: !root.is-enabled ? AppColors.disabled-text : (root.danger ? AppColors.on-danger : ((root.primary || root.active) ? AppColors.on-accent : AppColors.text));
+        color: !root.is-enabled ? AppColors.disabled-text : (
+            root.danger ? AppColors.danger :
+            ((root.primary || root.active) ? AppColors.on-accent :
+            (root.subtle ? AppColors.muted : AppColors.text)));
         horizontal-alignment: center;
         vertical-alignment: center;
         font-size: root.small ? 12px : 13px;
@@ -166,10 +175,10 @@ component PInput inherits Rectangle {
     }
 
     height: 32px;
-    border-radius: 5px;
+    border-radius: 6px;
     background: root.is-enabled ? AppColors.input : AppColors.input-disabled;
     border-width: 1px;
-    border-color: ti.has-focus ? AppColors.accent : AppColors.border-strong;
+    border-color: ti.has-focus ? AppColors.accent : AppColors.border;
 
     ti := TextInput {
         x: 9px;
@@ -209,10 +218,10 @@ component PTextArea inherits Rectangle {
     height: root.auto-grow ? clamp(root.wanted-height, root.grow-min-height, root.grow-max-height) : root.min-content-height;
     animate height { duration: 130ms; easing: ease-out; }
 
-    border-radius: 5px;
+    border-radius: 6px;
     background: AppColors.input;
     border-width: 1px;
-    border-color: te.has-focus ? AppColors.accent : AppColors.border-strong;
+    border-color: te.has-focus ? AppColors.accent : AppColors.border;
 
     sv := ScrollView {
         x: 9px;
@@ -291,13 +300,15 @@ component PCheck inherits HorizontalLayout {
 component FieldLabel inherits Text {
     color: AppColors.muted;
     font-size: 12px;
+    font-weight: 500;
     height: 16px;
     vertical-alignment: center;
 }
 
 component SectionTitle inherits Text {
+    font-family: "Bahnschrift";
     color: AppColors.text;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
     height: 22px;
     vertical-alignment: center;
@@ -315,15 +326,19 @@ component Icon inherits Path {
     fill: root.filled ? root.tint : transparent;
 }
 
+// Outlined badge: a hairline pill on the raised surface. Callers can still
+// override `fg`/`bg` (e.g. the "Disabled" chip uses the hover surface).
 component Pill inherits Rectangle {
     in property <string> label;
-    in property <color> fg: AppColors.accent;
-    in property <color> bg: AppColors.accent-soft;
+    in property <color> fg: AppColors.muted;
+    in property <color> bg: AppColors.panel2;
 
     height: 20px;
     width: text.preferred-width + 16px;
     border-radius: 10px;
     background: root.bg;
+    border-width: 1px;
+    border-color: AppColors.border;
 
     text := Text {
         x: 8px;
@@ -346,7 +361,7 @@ component ChoiceRow inherits Rectangle {
 
     height: max(34px, lbl.preferred-height + 14px);
     border-radius: 6px;
-    background: root.selected ? AppColors.accent-soft : (ta.has-hover ? AppColors.hover : AppColors.input);
+    background: root.selected ? AppColors.accent-soft : (ta.has-hover ? AppColors.hover : AppColors.panel);
     border-width: 1px;
     border-color: root.selected ? AppColors.accent : AppColors.border;
 
@@ -389,6 +404,9 @@ component ChoiceRow inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// Icon-rail tile: 18px glyph above a small centered caption. Selected tiles
+// get the soft accent fill, an accent hairline and a 4px accent dot above the
+// glyph; the caption may wrap to a second line for longer names.
 component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
@@ -396,39 +414,47 @@ component NavItem inherits Rectangle {
     in property <bool> selected: false;
     callback clicked();
 
-    height: 36px;
-    border-radius: 5px;
-    background: root.selected ? AppColors.nav-selected : (ta.has-hover ? AppColors.hover : transparent);
+    height: 56px;
+    border-radius: 8px;
+    background: root.selected ? AppColors.accent-soft : (ta.has-hover ? AppColors.hover : transparent);
+    border-width: 1px;
+    border-color: root.selected ? AppColors.accent : transparent;
     animate background { duration: 90ms; }
 
+    // Selection marker: a small accent dot centered above the glyph.
     Rectangle {
-        x: 0px;
-        y: (parent.height - 16px) / 2;
-        width: 3px;
-        height: 16px;
-        border-radius: 1.5px;
+        x: (parent.width - self.width) / 2;
+        y: 4px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
         background: AppColors.accent;
         visible: root.selected;
     }
-    // Fixed positions (no layout) so the 16px glyph is exactly centered on the
-    // 36px row and pixel-aligned with the text instead of drifting to the top.
+    // Fixed positions (no layout) so the 18px glyph and the caption stay
+    // pixel-centered in the narrow rail tile.
     Icon {
-        x: 12px;
-        y: (parent.height - 16px) / 2;
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        width: 18px;
+        height: 18px;
         commands: root.icon;
         filled: root.filled-icon;
-        tint: root.selected ? AppColors.text : AppColors.muted;
+        tint: root.selected ? AppColors.accent : AppColors.muted;
+        stroke-width: 1.7px;
     }
     Text {
-        x: 38px;
-        y: 0px;
-        width: parent.width - 46px;
-        height: parent.height;
+        x: 1px;
+        y: 29px;
+        width: parent.width - 2px;
+        height: 26px;
         text: root.label;
         color: root.selected ? AppColors.text : AppColors.muted;
-        font-size: 13px;
-        font-weight: root.selected ? 600 : 400;
-        vertical-alignment: center;
+        font-size: 9.5px;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
         overflow: elide;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -453,7 +479,7 @@ export component AppWindow inherits Window {
 
     // ---------------- shared state ----------------
     in-out property <int> current-page: 0;
-    in-out property <color> status-color: #9D5D00;
+    in-out property <color> status-color: #f0b24a;
     in-out property <string> status-text: @tr("Connecting to service…");
     in-out property <string> toast: "";
     in-out property <bool> busy: false;
@@ -661,46 +687,42 @@ export component AppWindow inherits Window {
         spacing: 0px;
 
         // ------------------------- navigation pane -------------------------
+        // 64px icon rail: brand tile, stacked NavItem tiles, then the status
+        // dot / caption, Quit and the version line pinned to the bottom.
         Rectangle {
-            width: 200px;
+            width: 64px;
             background: AppColors.sidebar;
             border-width: 1px;
             border-color: AppColors.border;
 
             VerticalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 14px;
-                padding-bottom: 12px;
-                spacing: 2px;
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 4px;
 
-                HorizontalLayout {
+                // Brand tile (32px rounded square with the "W" monogram).
+                Rectangle {
                     height: 38px;
-                    spacing: 10px;
-                    padding-left: 6px;
+                    background: transparent;
                     Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        border-radius: 6px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 8px;
                         background: AppColors.accent;
                         Text {
                             text: "W";
                             color: AppColors.on-accent;
-                            font-size: 13px;
+                            font-size: 16px;
                             font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
                     }
-                    Text {
-                        text: "Wallpaper AI";
-                        color: AppColors.text;
-                        font-size: 15px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
                 }
-                Rectangle { height: 10px; background: transparent; }
 
                 NavItem {
                     label: @tr("Generate");
@@ -749,30 +771,47 @@ export component AppWindow inherits Window {
 
                 Rectangle { vertical-stretch: 1; background: transparent; }
 
-                HorizontalLayout {
-                    height: 28px;
-                    spacing: 8px;
-                    padding-left: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            border-radius: 4px;
-                            background: root.status-color;
-                        }
+                // Service status: a 10px dot with the status caption wrapped
+                // beneath it (two lines max, then elided).
+                Rectangle {
+                    height: 44px;
+                    background: transparent;
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: 2px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: root.status-color;
                     }
                     Text {
+                        x: 0px;
+                        y: 15px;
+                        width: parent.width;
+                        height: 28px;
                         text: root.status-text;
                         color: AppColors.muted;
-                        font-size: 11.5px;
-                        horizontal-stretch: 1;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        vertical-alignment: top;
+                        wrap: word-wrap;
                         overflow: elide;
-                        vertical-alignment: center;
                     }
                 }
-                PButton { label: @tr("Quit"); subtle: true; clicked => { root.quit-app(); } }
-                Text { text: @tr("Version 1.0.0"); color: AppColors.faint; font-size: 11px; height: 16px; vertical-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    PButton { label: @tr("Quit"); subtle: true; small: true; clicked => { root.quit-app(); } }
+                }
+                Text {
+                    text: @tr("Version 1.0.0");
+                    color: AppColors.faint;
+                    font-size: 10px;
+                    height: 28px;
+                    horizontal-alignment: center;
+                    vertical-alignment: top;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
             }
         }
 
@@ -1784,37 +1823,37 @@ export component AppWindow inherits Window {
                 border-color: AppColors.danger;
                 HorizontalLayout {
                     padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 12px;
+                    padding-right: 14px;
+                    spacing: 11px;
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 34px;
-                            height: 34px;
-                            border-radius: 17px;
+                            width: 28px;
+                            height: 28px;
+                            border-radius: 14px;
                             background: AppColors.panel;
                             border-width: 1px;
                             border-color: AppColors.danger;
                             Icon {
-                                x: 3px;
-                                y: 3px;
-                                width: 28px;
-                                height: 28px;
+                                x: 5px;
+                                y: 5px;
+                                width: 16px;
+                                height: 16px;
                                 commands: "M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5";
                                 tint: AppColors.danger;
-                                stroke-width: 2.2px;
+                                stroke-width: 2px;
                             }
                         }
                     }
                     VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 1;
-                        spacing: 1px;
+                        spacing: 2px;
                         Text {
                             text: @tr("Service unavailable");
-                            color: AppColors.danger;
-                            font-size: 14px;
-                            font-weight: 700;
+                            color: AppColors.text;
+                            font-size: 13.5px;
+                            font-weight: 600;
                             height: 19px;
                             vertical-alignment: center;
                         }
@@ -1830,60 +1869,74 @@ export component AppWindow inherits Window {
                 }
             }
 
-            // ------------------- backend monitor strip -------------------
-            // Resource usage of the Wallpaper AI backend processes themselves
-            // (service + inference worker), sampled by the service. Always
-            // visible and expanded; the metrics line wraps to fit.
-            Rectangle {
-                min-height: 58px;
-                border-radius: 6px;
-                background: AppColors.panel;
+            // ------------------------- global toast line -------------------------
+            // Transient caption: rendered as a small raised surface only while
+            // there is something to say, sitting just above the footer strip.
+            if root.toast != "" : Rectangle {
+                height: 28px;
+                border-radius: 8px;
+                background: AppColors.panel2;
                 border-width: 1px;
                 border-color: AppColors.border;
-                VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 7px;
-                    padding-bottom: 7px;
-                    spacing: 3px;
-                    HorizontalLayout {
-                        height: 20px;
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 7px;
-                                height: 7px;
-                                border-radius: 3.5px;
-                                background: root.service-available ? AppColors.accent : AppColors.faint;
-                            }
+                Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: root.toast;
+                    color: AppColors.text;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // ------------------- backend monitor strip -------------------
+            // Resource usage of the Wallpaper AI backend processes themselves
+            // (service + inference worker), sampled by the service. A compact
+            // 34px single-line footer: live dot, caption and the mono metrics
+            // line (elided when the window is narrow).
+            Rectangle {
+                height: 34px;
+                background: AppColors.sidebar;
+                // Top hairline only: the strip reads as the window's footer.
+                Rectangle {
+                    y: 0px;
+                    width: parent.width;
+                    height: 1px;
+                    background: AppColors.border;
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: root.service-available ? AppColors.ok : AppColors.faint;
                         }
-                        Text {
-                            text: @tr("Backend monitor");
-                            color: AppColors.text;
-                            font-size: 11px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
+                    }
+                    Text {
+                        text: @tr("Backend monitor");
+                        color: AppColors.muted;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
                     }
                     Text {
                         text: root.app-monitor-text;
                         color: AppColors.muted;
-                        font-size: 10.5px;
+                        font-family: "Cascadia Mono";
+                        font-size: 11px;
                         horizontal-stretch: 1;
-                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        wrap: no-wrap;
                     }
                 }
-            }
-
-            // ------------------------- global toast line -------------------------
-            Text {
-                text: root.toast;
-                color: AppColors.muted;
-                font-size: 12px;
-                height: 16px;
-                vertical-alignment: center;
-                overflow: elide;
             }
         }
 
