@@ -1,0 +1,1348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1120, initial-scale=1">
+<title>Wallpaper AI — Now · Afterglow</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --backdrop: #08090b;
+    --bg: #0b0e12;
+    --chrome: #090b0f;
+    --surface: #10141a;
+    --surface-2: #151b22;
+    --surface-3: #1b232c;
+    --inset: #0c1015;
+    --line: #232b35;
+    --line-soft: #1a212a;
+    --line-strong: #33404d;
+    --text: #eef2f7;
+    --text-2: #c3cdd8;
+    --muted: #98a5b4;
+    --faint: #8593a3;
+    --accent: #38d3f6;
+    --accent-hover: #6ae0fb;
+    --accent-active: #27b9da;
+    --accent-ink: #02151c;
+    --accent-soft: rgba(56, 211, 246, .11);
+    --accent-line: rgba(56, 211, 246, .46);
+    --accent-ring: rgba(56, 211, 246, .20);
+    --danger: #ff938c;
+    --danger-soft: rgba(255, 147, 140, .08);
+    --danger-line: rgba(255, 147, 140, .32);
+    --warn: #f2b85a;
+    --ok: #5ad9a8;
+    --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { height: 100%; background: var(--backdrop); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    background: var(--backdrop);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  @media (min-width: 1120px) and (min-height: 664px) {
+    html, body { height: 100%; overflow: hidden; }
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  input { font: inherit; color: inherit; }
+  button, input { -webkit-tap-highlight-color: transparent; }
+  button:disabled { cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  ::selection { background: rgba(56, 211, 246, .28); color: #fff; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ------------------------------------------------------------------ frame */
+  .app {
+    position: relative;
+    flex: none;
+    width: 1120px;
+    height: 664px;
+    overflow: hidden;
+    background: var(--bg);
+    border-radius: 7px;
+    isolation: isolate;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .045), 0 30px 90px rgba(0, 0, 0, .66);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .ic {
+    width: 18px; height: 18px; flex: none;
+    fill: none; stroke: currentColor; stroke-width: 1.75;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  .ic-13 { width: 13px; height: 13px; stroke-width: 1.9; }
+  .ic-14 { width: 14px; height: 14px; stroke-width: 1.85; }
+  .ic-16 { width: 16px; height: 16px; stroke-width: 1.8; }
+  .dotsep { width: 2px; height: 2px; border-radius: 50%; background: #637181; flex: none; display: inline-block; }
+
+  /* ------------------------------------------------------------------- hero */
+  .hero {
+    position: absolute; left: 56px; right: 0; top: 0; height: 630px;
+    overflow: hidden; z-index: 1; background: #06111d;
+  }
+  .hero-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hero::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(115% 92% at 52% 44%, rgba(3, 6, 11, 0) 46%, rgba(3, 6, 11, .46) 100%),
+      linear-gradient(180deg, rgba(3, 6, 11, .30) 0, rgba(3, 6, 11, 0) 18%);
+  }
+  .scene-drift {
+    transform-box: view-box;
+    transform-origin: 56% 46%;
+    animation: hero-drift 38s cubic-bezier(.45, .05, .55, .95) infinite alternate;
+    will-change: transform;
+  }
+  @keyframes hero-drift {
+    from { transform: translate3d(-4px, 2px, 0) scale(1.022); }
+    to   { transform: translate3d(10px, -6px, 0) scale(1.055); }
+  }
+  .top-scrim {
+    position: absolute; left: 56px; right: 0; top: 0; height: 108px; z-index: 4;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(4, 7, 12, .88) 0, rgba(4, 7, 12, .62) 44%, rgba(4, 7, 12, 0) 100%);
+  }
+
+  /* -------------------------------------------------------------------- rail */
+  .rail {
+    position: absolute; left: 0; top: 0; bottom: 34px; width: 56px; z-index: 30;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 12px 0 10px;
+    background: var(--chrome);
+    border-right: 1px solid #1a2129;
+  }
+  .brand {
+    width: 32px; height: 32px; flex: none; display: grid; place-items: center;
+    border-radius: 7px; border: 1px solid #2b3a47;
+    background: linear-gradient(160deg, #131e28, #0a1118);
+    color: var(--accent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 4px 12px rgba(0, 0, 0, .35);
+    margin-bottom: 15px;
+  }
+  .brand svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .rail-rule { width: 24px; height: 1px; flex: none; background: #1d252e; margin-bottom: 11px; }
+  .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; }
+  .rail-item {
+    position: relative; width: 44px; height: 46px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    padding: 0; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; color: #8d9bab;
+    font: 500 9px/1 var(--font-ui); letter-spacing: .015em; white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .rail-item .ic { width: 19px; height: 19px; }
+  .rail-item:hover { background: #131920; color: #e9eff5; }
+  .rail-item:active { background: #182029; }
+  .rail-item[aria-current="page"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  .rail-item:focus-visible { outline-offset: -1px; }
+  .rail-item::after {
+    content: attr(data-tip);
+    position: absolute; left: 48px; top: 50%;
+    transform: translate(-4px, -50%);
+    padding: 5px 8px; border-radius: 4px;
+    background: #1a222b; border: 1px solid #36434f;
+    color: var(--text); font: 500 11.5px/1.2 var(--font-ui); letter-spacing: 0; white-space: nowrap;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .45);
+    opacity: 0; pointer-events: none;
+    transition: opacity 100ms ease, transform 130ms cubic-bezier(.16, 1, .3, 1);
+    z-index: 80;
+  }
+  .rail-item:hover::after, .quiet-ind:hover::after { opacity: 1; transform: translate(0, -50%); transition-delay: 260ms; }
+  .rail-item:focus-visible::after, .quiet-ind:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
+  .quiet-ind::after {
+    content: attr(data-tip);
+    position: absolute; left: 42px; top: 50%;
+    transform: translate(-4px, -50%);
+    padding: 5px 8px; border-radius: 4px;
+    background: #1a222b; border: 1px solid #36434f;
+    color: var(--text); font: 500 11.5px/1.2 var(--font-ui); letter-spacing: 0; white-space: nowrap;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .45);
+    opacity: 0; pointer-events: none;
+    transition: opacity 100ms ease, transform 130ms cubic-bezier(.16, 1, .3, 1);
+    z-index: 80;
+  }
+  .rail-foot { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .quiet-ind {
+    position: relative; width: 36px; height: 36px; display: grid; place-items: center;
+    padding: 0; border-radius: 6px; border: 1px solid transparent; background: transparent; color: #9aa8b7;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .quiet-ind:hover { background: #131920; color: var(--text); border-color: #25303b; }
+  .quiet-ind .dot {
+    position: absolute; right: 7px; top: 7px; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 0 2px var(--chrome);
+  }
+  .rail-ver { font: 500 9px/1 var(--font-mono); letter-spacing: .04em; color: #758392; }
+
+  /* ----------------------------------------------------------------- topbar */
+  .topbar {
+    position: absolute; left: 56px; right: 0; top: 0; height: 50px; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px 0 16px;
+  }
+  .top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .page-title {
+    margin: 0; font-family: var(--font-display); font-size: 23px; line-height: 1;
+    font-weight: 600; letter-spacing: .012em; color: #f4f7fa;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, .45);
+  }
+  .top-divider { width: 1px; height: 18px; background: rgba(190, 208, 224, .22); flex: none; }
+  .desk-ctx { display: flex; align-items: center; gap: 7px; color: #c9d4df; font-size: 12px; white-space: nowrap; }
+  .desk-ctx .ic { color: #9fb0c1; }
+  .desk-ctx .res { font: 500 11px/1 var(--font-mono); color: #a4b2c0; letter-spacing: .01em; }
+  .status-cluster { display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+  .status-item {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; font-weight: 500; color: #d5dee7;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, .5);
+  }
+  .status-item .ic { color: #a8b7c6; }
+  .status-item.is-muted { color: #bcc9d6; }
+  .status-sep { width: 1px; height: 14px; background: rgba(190, 208, 224, .20); }
+  .live-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none;
+    box-shadow: 0 0 0 3px rgba(90, 217, 168, .14);
+  }
+
+  /* ------------------------------------------------------------------ panels */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, .42);
+    color: var(--text);
+  }
+  .panel h2 { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.35; color: #dde5ed; letter-spacing: .005em; }
+
+  /* applied */
+  .applied {
+    position: absolute; left: 72px; top: 434px; width: 338px; height: 180px; z-index: 14;
+    padding: 13px 14px 13px;
+    display: flex; flex-direction: column;
+  }
+  .applied-label {
+    display: flex; align-items: center; gap: 6px; height: 16px;
+    font-size: 11.5px; font-weight: 500; color: var(--muted);
+  }
+  .applied-label .ic { color: #8ea0b2; }
+  .panel h2.applied-title {
+    margin: 5px 0 0; font-family: var(--font-display); font-size: 22px; line-height: 1.1;
+    font-weight: 600; letter-spacing: .012em; color: #f4f7fa;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .applied-prompt {
+    margin: 5px 0 0; height: 34px; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    font-size: 12px; line-height: 1.42; color: var(--text-2);
+  }
+  .applied-meta {
+    margin-top: 7px; height: 16px; display: flex; align-items: center; gap: 7px;
+    font-size: 11.5px; color: var(--muted); white-space: nowrap;
+  }
+  .applied-meta .res { font: 500 11.5px/1 var(--font-mono); color: #d3dce6; letter-spacing: .01em; }
+  .applied-actions { margin-top: auto; display: flex; gap: 8px; }
+  .applied-actions .btn { height: 34px; }
+  #regenBtn { flex: 1; min-width: 0; }
+  #applyNextBtn { flex: 0 0 148px; }
+
+  /* buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 4px;
+    border: 1px solid transparent; background: transparent; color: var(--text);
+    font-family: var(--font-ui); font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  .btn .ic { width: 14px; height: 14px; stroke-width: 1.9; }
+  .btn:focus-visible { outline-offset: 1px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-primary:active { background: var(--accent-active); border-color: var(--accent-active); }
+  .btn-secondary { background: #161d25; border-color: #303c49; color: var(--text); }
+  .btn-secondary:hover { background: #1c2530; border-color: #46576a; }
+  .btn-secondary:active { background: #12181f; }
+  .btn-secondary:disabled, .btn-primary:disabled {
+    background: #131920; border-color: #212a34; color: #738191;
+    box-shadow: none;
+  }
+  .btn-primary[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .btn-primary[aria-pressed="true"]:hover { background: rgba(56, 211, 246, .17); border-color: var(--accent); }
+  .btn-sm { height: 28px; padding: 0 9px; gap: 5px; font-size: 12px; }
+  .btn-sm .ic { width: 12px; height: 12px; stroke-width: 2; }
+
+  /* right column */
+  .right-col {
+    position: absolute; top: 58px; right: 16px; width: 252px; z-index: 13;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+
+  /* live job */
+  .live-panel { height: 231px; overflow: hidden; }
+  .job-view { height: 100%; padding: 13px 14px 12px; display: flex; flex-direction: column; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 18px; flex: none; }
+  .panel-head h2 { display: inline-flex; align-items: center; gap: 7px; }
+  .run-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .run-count { font: 500 10.5px/1 var(--font-mono); color: var(--faint); letter-spacing: .01em; white-space: nowrap; }
+  .live-prompt {
+    margin: 9px 0 0; height: 37px; overflow: hidden; flex: none;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    font-size: 13px; line-height: 1.42; font-weight: 500; color: #f0f4f8;
+  }
+  .prog-row { margin-top: 10px; height: 18px; display: flex; align-items: baseline; justify-content: space-between; flex: none; }
+  .prog-step { font: 500 11px/1 var(--font-mono); color: var(--text-2); letter-spacing: .015em; }
+  .prog-pct { font: 600 16px/1 var(--font-mono); color: #f4f7fa; letter-spacing: -.01em; }
+  .bar {
+    position: relative; margin-top: 6px; height: 6px; flex: none; border-radius: 2px;
+    background: #1b2430; overflow: hidden;
+  }
+  .bar-fill {
+    display: block; height: 100%; border-radius: 2px; background: var(--accent);
+    transition: width 360ms linear;
+  }
+  .bar::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(90deg,
+      transparent 0,
+      transparent calc(100% / 28 - 1px),
+      rgba(8, 12, 17, .58) calc(100% / 28 - 1px),
+      rgba(8, 12, 17, .58) calc(100% / 28));
+  }
+  .prog-meta {
+    margin-top: 8px; height: 15px; display: flex; align-items: center; gap: 7px; flex: none;
+    font-size: 11px; color: var(--muted); white-space: nowrap;
+  }
+  .prog-meta .res { font: 500 10.5px/1 var(--font-mono); color: #b9c5d2; letter-spacing: .01em; }
+  .btn-cancel {
+    margin-top: 10px; height: 30px; flex: none; width: 100%;
+    background: var(--danger-soft); border-color: var(--danger-line); color: var(--danger);
+    font-size: 12px;
+  }
+  .btn-cancel:hover { background: rgba(255, 147, 140, .15); border-color: rgba(255, 147, 140, .56); color: #ffb0aa; }
+  .btn-cancel:active { background: rgba(255, 147, 140, .2); }
+  .live-foot {
+    margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line-soft);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    height: 25px; flex: none; white-space: nowrap;
+  }
+  .q-left { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .q-left .ic { color: #8ea0b2; }
+  .q-left strong { font: 600 11px/1 var(--font-mono); color: #e3eaf1; letter-spacing: .005em; }
+  .q-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; color: var(--faint); }
+
+  .live-idle .idle-body {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 2px 4px 8px;
+  }
+  .idle-glyph {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: #161d26; border: 1px solid #293441; color: #9fb0c2; margin-bottom: 8px;
+  }
+  .idle-title { margin: 0; font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .012em; color: #f1f5f9; }
+  .idle-text { margin: 5px 0 10px; font-size: 11.5px; line-height: 1.45; color: var(--muted); max-width: 212px; }
+  .idle-btn { height: 28px; font-size: 12px; }
+
+  /* next schedule */
+  .schedule { padding: 11px 14px 10px; }
+  .sched-title-row { margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .panel h2.sched-name {
+    margin: 0; font-family: var(--font-display); font-size: 20px; line-height: 1.1;
+    font-weight: 600; letter-spacing: .012em; color: #f4f7fa; white-space: nowrap;
+  }
+  .sched-when { margin-top: 5px; height: 15px; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .sched-when .when-in { font: 500 11.5px/1 var(--font-mono); color: var(--accent); letter-spacing: .01em; }
+  .sched-prompt {
+    margin: 7px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 11px; color: var(--faint);
+  }
+  .schedule.is-paused { border-color: #2b333d; }
+  .schedule.is-paused .sched-name { color: #b6c1cd; }
+  .schedule.is-paused .when-in { color: var(--warn); }
+  .schedule.is-paused .run-dot { background: var(--warn); }
+
+  /* quick prompts + composer */
+  .quick-row {
+    position: absolute; left: 422px; top: 434px; width: 420px; height: 24px; z-index: 14;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .quick-label { flex: none; margin-right: 3px; font-size: 11px; font-weight: 500; color: #bcc9d6; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); white-space: nowrap; }
+  .chip {
+    height: 24px; padding: 0 8px; border-radius: 4px;
+    border: 1px solid rgba(120, 142, 164, .34);
+    background: rgba(12, 16, 22, .82);
+    color: #d3dde7; font: 500 11px/1 var(--font-ui); white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  .chip .ic { width: 11px; height: 11px; stroke-width: 2.1; color: #8fa3b7; transition: color 110ms ease; }
+  .chip:hover { background: #121a22; border-color: var(--accent-line); color: #f1f6fa; }
+  .chip:hover .ic { color: var(--accent); }
+  .chip:active { background: #0d141b; }
+  .chip:last-child { margin-left: auto; }
+
+  .composer {
+    position: absolute; left: 422px; top: 464px; width: 420px; height: 40px; z-index: 14;
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 4px 0 11px;
+    background: var(--surface); border: 1px solid #2b3642; border-radius: 6px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, .42);
+    transition: border-color 130ms ease, box-shadow 130ms ease;
+  }
+  .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring), 0 14px 32px rgba(0, 0, 0, .42); }
+  .composer-icon { color: #93a6b9; flex: none; display: grid; place-items: center; }
+  .composer:focus-within .composer-icon { color: var(--accent); }
+  .composer input {
+    flex: 1; min-width: 0; height: 100%; padding: 0 2px; border: 0; background: transparent;
+    font-size: 12.5px; color: var(--text); caret-color: var(--accent); user-select: text;
+  }
+  .composer input::placeholder { color: #8796a6; opacity: 1; }
+  .composer input:focus { outline: none; }
+  .composer .btn { height: 30px; padding: 0 11px; font-size: 12px; flex: none; }
+  .composer .btn .ic { width: 13px; height: 13px; }
+
+  /* recent */
+  .recent {
+    position: absolute; left: 422px; top: 514px; width: 420px; height: 100px; z-index: 14;
+    padding: 10px 12px 9px;
+    display: flex; flex-direction: column;
+  }
+  .recent-head { display: flex; align-items: center; justify-content: space-between; height: 16px; flex: none; }
+  .recent-head h2 { display: inline-flex; align-items: center; gap: 6px; }
+  .recent-head h2 .ic { color: #8ea0b2; }
+  .recent-count { font: 500 10.5px/1 var(--font-mono); color: var(--faint); letter-spacing: .01em; }
+  .recent-strip { margin-top: 7px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; flex: none; }
+  .recent-item {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0;
+    background: transparent; border: 0; text-align: left; border-radius: 3px;
+  }
+  .recent-item .art {
+    position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    border-radius: 3px; border: 1px solid rgba(255, 255, 255, .08);
+    transition: border-color 110ms ease, transform 180ms cubic-bezier(.16, 1, .3, 1);
+  }
+  .recent-item:hover .art { border-color: var(--accent-line); transform: translateY(-1px); }
+  .recent-item:focus-visible { outline-offset: 2px; }
+  .recent-item .cap {
+    font-size: 10px; line-height: 1.2; color: #a9b6c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: color 110ms ease;
+  }
+  .recent-item:hover .cap { color: #f0f5f9; }
+  .art::before, .art::after { content: ""; position: absolute; pointer-events: none; }
+  .art-t1 { background: radial-gradient(55% 60% at 26% 35%, rgba(255, 224, 188, .95) 0, rgba(255, 224, 188, 0) 62%), linear-gradient(180deg, #8fafbf 0%, #c6d6d4 41%, #2e6a76 44%, #1a4b59 58%, #09232f 100%); }
+  .art-t1::before { left: 0; right: 0; top: 44%; height: 12%; background: linear-gradient(180deg, rgba(255, 224, 194, .62), rgba(255, 224, 194, 0)); }
+  .art-t1::after { right: -6%; bottom: 0; width: 52%; height: 74%; background: #07151c; clip-path: polygon(100% 0, 100% 100%, 0 100%, 36% 70%, 62% 30%); }
+  .art-t2 { background: linear-gradient(180deg, #b7c5c4 0%, #8aa3a5 34%, #68868a 48%, #2b464e 52%, #0a1a21 100%); }
+  .art-t2::before { left: -4%; bottom: 0; width: 44%; height: 58%; background: #0a1b22; clip-path: polygon(0 100%, 14% 44%, 28% 66%, 46% 20%, 64% 58%, 82% 100%); }
+  .art-t2::after { right: 2%; bottom: 0; width: 38%; height: 42%; background: #0b1d24; clip-path: polygon(0 100%, 30% 40%, 52% 62%, 74% 24%, 100% 100%); }
+  .art-t3 { background: radial-gradient(46% 46% at 68% 34%, #fff0c4 0, #ffd8a4 24%, rgba(255, 216, 164, 0) 66%), linear-gradient(180deg, #e7ac84 0%, #f4d4aa 40%, #86bcc0 45%, #e6d4b8 49%, #f2e7d3 100%); }
+  .art-t3::before { left: 0; right: 0; top: 46%; height: 3px; background: rgba(58, 96, 108, .55); }
+  .art-t3::after { left: 0; right: 0; bottom: 0; height: 40%; background: #b9a78d; clip-path: polygon(0 78%, 12% 60%, 26% 80%, 40% 48%, 52% 74%, 66% 55%, 80% 84%, 100% 66%, 100% 100%, 0 100%); opacity: .65; }
+  .art-t4 { background: radial-gradient(42% 56% at 28% 42%, rgba(255, 86, 166, .9) 0, rgba(255, 86, 166, 0) 70%), radial-gradient(40% 52% at 72% 42%, rgba(58, 214, 255, .85) 0, rgba(58, 214, 255, 0) 70%), linear-gradient(180deg, #090a1a 0%, #1c1134 52%, #0a0e19 57%, #150c1c 100%); }
+  .art-t4::before { left: 2%; right: 2%; bottom: 40%; height: 58%; background: #070812; clip-path: polygon(2% 100%, 2% 38%, 14% 38%, 14% 58%, 26% 58%, 26% 24%, 38% 24%, 38% 62%, 52% 62%, 52% 32%, 64% 32%, 64% 50%, 78% 50%, 78% 18%, 92% 18%, 92% 100%); opacity: .9; }
+  .art-t4::after { left: 14%; right: 14%; bottom: 0; height: 40%; background: repeating-linear-gradient(90deg, rgba(255, 110, 178, .55) 0 2px, transparent 2px 7px, rgba(84, 219, 255, .5) 7px 9px, transparent 9px 14px); opacity: .55; }
+  .art-t5 { background: linear-gradient(180deg, #f4c28c 0%, #ea955b 30%, #b4593a 50%, #5d2a22 70%, #2c1516 100%); }
+  .art-t5::before { left: 0; top: 0; bottom: 0; width: 44%; background: linear-gradient(180deg, #7a3324, #3a1817); clip-path: polygon(0 0, 100% 0, 54% 30%, 76% 58%, 42% 80%, 62% 100%, 0 100%); }
+  .art-t5::after { right: 0; top: 0; bottom: 0; width: 46%; background: linear-gradient(180deg, #63281f, #2a1214); clip-path: polygon(100% 0, 0 0, 44% 34%, 22% 62%, 58% 82%, 38% 100%, 100% 100%); }
+  .art-t6 { background: radial-gradient(circle at 73% 28%, #f4f1de 0 5%, rgba(244, 241, 222, .3) 6.5%, rgba(244, 241, 222, 0) 18%), linear-gradient(180deg, #060c20 0%, #102446 50%, #1c3558 58%, #091426 100%); }
+  .art-t6::before { left: -12%; right: 28%; bottom: -22%; height: 78%; border-radius: 50%; background: #0d1c33; transform: rotate(-7deg); }
+  .art-t6::after { right: -18%; bottom: -34%; width: 84%; height: 78%; border-radius: 50%; background: #152b49; transform: rotate(6deg); }
+
+  /* --------------------------------------------------------- backend monitor */
+  .monitor {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 34px; z-index: 40;
+    display: flex; align-items: center;
+    padding: 0 14px 0 12px;
+    background: var(--chrome); border-top: 1px solid #1b232c;
+  }
+  .mon-title {
+    display: inline-flex; align-items: center; gap: 7px; flex: none;
+    height: 18px; padding-right: 13px; margin-right: 13px; border-right: 1px solid #1e2731;
+    font-size: 11px; font-weight: 600; color: #d4dde6; white-space: nowrap; letter-spacing: .005em;
+  }
+  .mon-title .ic { color: var(--accent); }
+  .mon-metrics { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; }
+  .metric { display: inline-flex; align-items: baseline; gap: 5px; font-size: 10.5px; line-height: 1; }
+  .metric .mk { color: #8291a1; font-weight: 500; }
+  .metric .mv { color: #dbe4ed; font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; letter-spacing: .005em; }
+
+  /* ------------------------------------------------------------------ toast */
+  .toast {
+    position: absolute; left: 588px; bottom: 46px; z-index: 70;
+    transform: translate(-50%, 6px);
+    max-width: 620px; padding: 8px 13px; border-radius: 5px;
+    background: #18202a; border: 1px solid #394654;
+    color: #eef3f8; font-size: 12px; font-weight: 500; line-height: 1.35; text-align: center;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .55);
+    opacity: 0; pointer-events: none;
+    transition: opacity 150ms ease, transform 220ms cubic-bezier(.16, 1, .3, 1);
+  }
+  .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scene-drift { animation: none; transform: none; }
+    *, *::before, *::after {
+      transition-duration: .01ms !important;
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+    .rail-item:hover::after { transition-delay: 0ms; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app" aria-label="Wallpaper AI — Now">
+
+  <!-- inline icon sprite: one stroke weight, no external assets -->
+  <svg class="svg-defs" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M10.1 8.6l5.3 3.4-5.3 3.4z"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M10.4 3.4l1.8 4.8 4.8 1.8-4.8 1.8-1.8 4.8-1.8-4.8-4.8-1.8 4.8-1.8z"/><path d="M18.3 15.1l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.2" width="17" height="15" rx="2.2"/><path d="M3.5 10h17M8 3v4.2M16 3v4.2M8.4 14.5l2.4 2.4 4.8-5"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M4.2 12a7.8 7.8 0 1 0 2.3-5.5"/><path d="M4.2 4.6v4.1h4.1M12 7.8v4.5l3 1.8"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7.2h9.2M17.4 7.2h2.6M4 16.8h2.8M11 16.8h9"/><circle cx="15.3" cy="7.2" r="2.2"/><circle cx="8.9" cy="16.8" r="2.2"/></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4.1l2.2-6 4.1 12 2.3-6H21"/></symbol>
+      <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.6 14.4A8.2 8.2 0 0 1 9.6 4.4a8.2 8.2 0 1 0 10 10z"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13.5 6.5L19 12l-5.5 5.5"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.4 12a7.4 7.4 0 1 1-2.2-5.2"/><path d="M19.6 4.6v4h-4"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.6 6.6l10.8 10.8M17.4 6.6L6.6 17.4"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11" stroke-width="2.2"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6l4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.8l8.6 4.5L12 12.8 3.4 8.3z"/><path d="M3.4 12.4L12 16.9l8.6-4.5M3.4 16.2L12 20.7l8.6-4.5"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- ============================================================ living wallpaper -->
+  <div class="hero" aria-hidden="true">
+    <svg class="hero-scene" viewBox="0 0 1064 630" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#03060e"/>
+          <stop offset=".20" stop-color="#061225"/>
+          <stop offset=".36" stop-color="#0a203a"/>
+          <stop offset=".47" stop-color="#123550"/>
+          <stop offset=".52" stop-color="#27475f"/>
+          <stop offset=".545" stop-color="#6d5469"/>
+          <stop offset=".556" stop-color="#c77a6d"/>
+          <stop offset=".57" stop-color="#263c52"/>
+          <stop offset="1" stop-color="#06101b"/>
+        </linearGradient>
+        <radialGradient id="duskGlow" cx=".5" cy=".5" r=".5">
+          <stop offset="0" stop-color="#ffb088" stop-opacity=".55"/>
+          <stop offset=".55" stop-color="#e98b74" stop-opacity=".22"/>
+          <stop offset="1" stop-color="#e98b74" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="auroraTeal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2b6de0" stop-opacity="0"/>
+          <stop offset=".22" stop-color="#2e9fe0" stop-opacity=".28"/>
+          <stop offset=".56" stop-color="#31e0c4" stop-opacity=".62"/>
+          <stop offset=".86" stop-color="#7df5d9" stop-opacity=".86"/>
+          <stop offset="1" stop-color="#b6fff0" stop-opacity=".2"/>
+        </linearGradient>
+        <linearGradient id="auroraBlue" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#4a7df0" stop-opacity="0"/>
+          <stop offset=".35" stop-color="#3f8bea" stop-opacity=".34"/>
+          <stop offset=".7" stop-color="#35c8e8" stop-opacity=".56"/>
+          <stop offset="1" stop-color="#69f0da" stop-opacity=".14"/>
+        </linearGradient>
+        <linearGradient id="auroraBright" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#35e8c8" stop-opacity="0"/>
+          <stop offset=".4" stop-color="#38e3cd" stop-opacity=".52"/>
+          <stop offset=".82" stop-color="#9bfbe6" stop-opacity=".95"/>
+          <stop offset="1" stop-color="#d8fff6" stop-opacity=".25"/>
+        </linearGradient>
+        <linearGradient id="auroraEdge" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#4bead0" stop-opacity="0"/>
+          <stop offset=".25" stop-color="#6cf3dc" stop-opacity=".7"/>
+          <stop offset=".58" stop-color="#b8fff0" stop-opacity=".95"/>
+          <stop offset=".84" stop-color="#4fd6ef" stop-opacity=".55"/>
+          <stop offset="1" stop-color="#4fd6ef" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="rayGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#7af5e2" stop-opacity="0"/>
+          <stop offset=".5" stop-color="#5debd9" stop-opacity=".34"/>
+          <stop offset="1" stop-color="#bdfcf0" stop-opacity=".78"/>
+        </linearGradient>
+        <linearGradient id="farRock" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2d4b65"/>
+          <stop offset=".55" stop-color="#45627a"/>
+          <stop offset="1" stop-color="#324c65"/>
+        </linearGradient>
+        <linearGradient id="midRock" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#102a3e"/>
+          <stop offset="1" stop-color="#091828"/>
+        </linearGradient>
+        <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#264b5e"/>
+          <stop offset=".08" stop-color="#173749"/>
+          <stop offset=".24" stop-color="#0e2839"/>
+          <stop offset=".52" stop-color="#081a28"/>
+          <stop offset="1" stop-color="#040b13"/>
+        </linearGradient>
+        <linearGradient id="warmReflect" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#ffb48c" stop-opacity=".6"/>
+          <stop offset=".45" stop-color="#f0957e" stop-opacity=".26"/>
+          <stop offset="1" stop-color="#f0957e" stop-opacity="0"/>
+        </linearGradient>
+        <radialGradient id="reflAurora" cx=".5" cy=".35" r=".65">
+          <stop offset="0" stop-color="#7df4de" stop-opacity=".6"/>
+          <stop offset=".45" stop-color="#37c9d8" stop-opacity=".34"/>
+          <stop offset="1" stop-color="#2a9cc0" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="mist" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#c2d6e6" stop-opacity="0"/>
+          <stop offset=".45" stop-color="#c2d6e6" stop-opacity=".3"/>
+          <stop offset="1" stop-color="#c2d6e6" stop-opacity="0"/>
+        </linearGradient>
+
+        <filter id="wisp" filterUnits="userSpaceOnUse" x="-120" y="-80" width="1304" height="600">
+          <feTurbulence type="fractalNoise" baseFrequency="0.0055 0.018" numOctaves="2" seed="11" result="n"/>
+          <feDisplacementMap in="SourceGraphic" in2="n" scale="46" xChannelSelector="R" yChannelSelector="G"/>
+          <feGaussianBlur stdDeviation="6"/>
+        </filter>
+        <filter id="wispFine" filterUnits="userSpaceOnUse" x="-120" y="-80" width="1304" height="600">
+          <feTurbulence type="fractalNoise" baseFrequency="0.007 0.022" numOctaves="2" seed="23" result="n"/>
+          <feDisplacementMap in="SourceGraphic" in2="n" scale="30" xChannelSelector="R" yChannelSelector="G"/>
+          <feGaussianBlur stdDeviation="2.6"/>
+        </filter>
+        <filter id="softGlow" filterUnits="userSpaceOnUse" x="-150" y="-150" width="1364" height="930">
+          <feGaussianBlur stdDeviation="26"/>
+        </filter>
+        <filter id="soft12" filterUnits="userSpaceOnUse" x="-150" y="-150" width="1364" height="930">
+          <feGaussianBlur stdDeviation="12"/>
+        </filter>
+        <filter id="soft7" filterUnits="userSpaceOnUse" x="-60" y="-60" width="1184" height="750">
+          <feGaussianBlur stdDeviation="7"/>
+        </filter>
+        <filter id="soft4" filterUnits="userSpaceOnUse" x="-40" y="-40" width="1144" height="710">
+          <feGaussianBlur stdDeviation="3.4"/>
+        </filter>
+        <filter id="soft10" filterUnits="userSpaceOnUse" x="-100" y="-40" width="1264" height="360">
+          <feGaussianBlur stdDeviation="9"/>
+        </filter>
+        <clipPath id="waterClip"><rect x="0" y="352" width="1064" height="278"/></clipPath>
+      </defs>
+
+      <g class="scene-drift">
+        <!-- sky -->
+        <rect x="-20" y="-20" width="1104" height="670" fill="url(#sky)"/>
+        <ellipse cx="640" cy="344" rx="520" ry="62" fill="url(#duskGlow)"/>
+
+        <!-- stars -->
+        <g fill="#dbe9ff">
+          <circle cx="86" cy="34" r="1" opacity=".55"/><circle cx="148" cy="72" r=".8" opacity=".4"/><circle cx="214" cy="26" r="1.2" opacity=".6"/><circle cx="268" cy="58" r=".8" opacity=".42"/><circle cx="322" cy="34" r="1" opacity=".5"/><circle cx="372" cy="84" r=".9" opacity=".36"/><circle cx="430" cy="22" r="1.3" opacity=".62"/><circle cx="488" cy="62" r=".8" opacity=".4"/><circle cx="540" cy="30" r="1" opacity=".55"/><circle cx="598" cy="48" r=".8" opacity=".34"/><circle cx="654" cy="24" r="1.2" opacity=".55"/><circle cx="716" cy="70" r=".9" opacity=".4"/><circle cx="772" cy="32" r="1" opacity=".5"/><circle cx="828" cy="58" r=".8" opacity=".36"/><circle cx="886" cy="26" r="1.2" opacity=".55"/><circle cx="940" cy="66" r=".9" opacity=".4"/><circle cx="1004" cy="38" r="1" opacity=".46"/><circle cx="1040" cy="86" r=".8" opacity=".32"/>
+          <circle cx="62" cy="112" r=".8" opacity=".34"/><circle cx="126" cy="138" r="1" opacity=".4"/><circle cx="190" cy="106" r=".8" opacity=".3"/><circle cx="248" cy="146" r="1" opacity=".36"/><circle cx="308" cy="112" r=".8" opacity=".28"/><circle cx="396" cy="132" r="1" opacity=".34"/><circle cx="462" cy="104" r=".8" opacity=".3"/><circle cx="524" cy="144" r=".9" opacity=".3"/><circle cx="632" cy="108" r=".8" opacity=".3"/><circle cx="698" cy="138" r="1" opacity=".34"/><circle cx="760" cy="96" r=".8" opacity=".3"/><circle cx="844" cy="132" r=".9" opacity=".3"/><circle cx="910" cy="108" r=".8" opacity=".26"/><circle cx="978" cy="148" r="1" opacity=".3"/><circle cx="1030" cy="124" r=".8" opacity=".26"/>
+          <circle cx="56" cy="198" r="1.2" opacity=".5"/><circle cx="166" cy="196" r=".8" opacity=".3"/><circle cx="286" cy="188" r="1" opacity=".38"/><circle cx="348" cy="214" r=".8" opacity=".3"/><circle cx="438" cy="190" r="1" opacity=".36"/><circle cx="506" cy="212" r=".8" opacity=".26"/><circle cx="578" cy="184" r="1" opacity=".32"/><circle cx="748" cy="188" r=".8" opacity=".3"/><circle cx="812" cy="210" r=".9" opacity=".28"/><circle cx="894" cy="186" r="1" opacity=".3"/><circle cx="962" cy="214" r=".8" opacity=".24"/><circle cx="1032" cy="192" r="1" opacity=".26"/>
+        </g>
+        <path d="M712 56L746 70" stroke="#d6e6ff" stroke-width="1.1" stroke-linecap="round" opacity=".32"/>
+
+        <!-- aurora: ambient bloom -->
+        <g filter="url(#softGlow)">
+          <ellipse cx="430" cy="196" rx="240" ry="86" fill="#2bd8b6" opacity=".26"/>
+          <ellipse cx="650" cy="150" rx="230" ry="84" fill="#3278ee" opacity=".22"/>
+          <ellipse cx="320" cy="232" rx="140" ry="56" fill="#57e8a0" opacity=".18"/>
+          <ellipse cx="790" cy="126" rx="150" ry="58" fill="#3ed3de" opacity=".16"/>
+        </g>
+
+        <!-- aurora: far curtain -->
+        <path d="M560 118 C660 58 780 34 960 20 L1010 66 C880 100 786 158 700 214 C646 196 600 158 560 118 Z" fill="url(#auroraBlue)" filter="url(#wisp)" opacity=".78"/>
+        <!-- aurora: main curtain -->
+        <path d="M118 276 C224 150 346 64 502 70 C618 74 664 142 808 92 L834 172 C722 244 650 304 548 316 C490 266 450 172 374 172 C298 172 236 244 158 314 Z" fill="url(#auroraTeal)" filter="url(#wisp)"/>
+        <!-- aurora: bright inner fold -->
+        <path d="M246 262 C324 142 414 86 540 94 C626 100 672 154 768 122 L782 166 C690 222 642 270 560 280 C502 234 466 154 394 154 C340 154 300 206 254 276 Z" fill="url(#auroraBright)" filter="url(#wispFine)" opacity=".86"/>
+        <!-- aurora: thin upper ribbon -->
+        <path d="M352 132 C424 78 508 54 610 62 C682 68 742 78 828 46 L844 70 C756 110 682 116 608 108 C524 100 444 124 372 164 Z" fill="url(#auroraBlue)" filter="url(#wispFine)" opacity=".66"/>
+
+        <!-- aurora: hanging rays -->
+        <g filter="url(#soft7)" fill="url(#rayGrad)">
+          <path d="M372 108 L386 114 L396 244 L384 262 Z" opacity=".6"/>
+          <path d="M414 92 L432 98 L446 246 L432 268 Z" opacity=".74"/>
+          <path d="M462 86 L480 90 L494 272 L478 292 Z" opacity=".85"/>
+          <path d="M512 88 L528 92 L546 284 L528 306 Z" opacity=".95"/>
+          <path d="M560 96 L575 100 L592 274 L576 294 Z" opacity=".8"/>
+          <path d="M606 106 L620 112 L636 250 L622 266 Z" opacity=".62"/>
+          <path d="M654 112 L668 116 L684 232 L670 248 Z" opacity=".46"/>
+          <path d="M704 108 L718 106 L734 196 L722 212 Z" opacity=".34"/>
+          <path d="M836 66 L850 64 L866 154 L854 172 Z" opacity=".3"/>
+        </g>
+
+        <!-- aurora: luminous lower hem -->
+        <g fill="none" stroke="url(#auroraEdge)" stroke-linecap="round" filter="url(#soft7)">
+          <path d="M176 300 C252 238 326 170 394 162 C458 154 498 250 558 292 C642 280 696 226 792 164" stroke-width="12" opacity=".88"/>
+          <path d="M286 190 C334 148 372 140 414 148 C452 156 474 200 500 238" stroke-width="5" opacity=".62"/>
+          <path d="M842 70 C900 50 958 40 1004 36" stroke-width="5" opacity=".32"/>
+        </g>
+        <g fill="none" stroke="#e2fff8" stroke-linecap="round" filter="url(#soft4)" opacity=".72">
+          <path d="M388 168 C446 156 492 242 552 290 C628 282 686 234 766 174" stroke-width="2.2"/>
+          <path d="M470 100 C500 114 512 180 534 244" stroke-width="1.8" opacity=".8"/>
+          <path d="M590 116 C606 150 610 198 622 240" stroke-width="1.6" opacity=".6"/>
+        </g>
+
+        <!-- horizon haze -->
+        <rect x="0" y="322" width="1064" height="36" fill="url(#mist)" filter="url(#soft10)" opacity=".8"/>
+
+        <!-- far mountain range -->
+        <path d="M-20 358 L-20 328 L44 314 L86 300 L122 312 L160 286 L196 304 L238 276 L276 296 L318 270 L352 288 L398 262 L430 276 L470 292 L510 276 L548 288 L588 268 L620 280 L660 252 L696 270 L742 260 L782 286 L828 274 L872 298 L920 286 L960 306 L1002 294 L1044 316 L1084 306 L1084 358 Z" fill="url(#farRock)"/>
+        <!-- snow caps -->
+        <g fill="#d5e5e9" opacity=".62">
+          <path d="M238 276 L225 293 L232 290 L238 297 L244 290 L251 294 Z"/>
+          <path d="M318 270 L306 287 L314 284 L319 290 L326 283 L332 288 Z"/>
+          <path d="M398 262 L385 281 L394 277 L400 284 L407 277 L414 282 Z"/>
+          <path d="M660 252 L645 273 L655 269 L661 276 L669 269 L677 275 Z"/>
+          <path d="M742 260 L729 278 L737 275 L743 281 L750 274 L757 279 Z"/>
+          <path d="M872 298 L862 309 L868 307 L873 312 L878 307 L884 310 Z" opacity=".75"/>
+          <path d="M960 306 L951 316 L957 314 L961 318 L966 313 L972 317 Z" opacity=".7"/>
+          <path d="M548 288 L538 297 L544 295 L548 300 L553 295 L559 299 Z" opacity=".6"/>
+        </g>
+        <!-- dusk light catching east faces -->
+        <g fill="#f6ad8e" opacity=".28">
+          <path d="M238 276 L238 297 L268 308 L262 290 Z"/>
+          <path d="M398 262 L400 284 L434 302 L424 280 Z"/>
+          <path d="M660 252 L661 276 L696 296 L686 272 Z"/>
+          <path d="M742 260 L743 281 L778 296 L768 277 Z"/>
+        </g>
+
+        <!-- mid range -->
+        <path d="M-20 358 L-20 336 L36 322 L74 334 L118 316 L156 332 L204 318 L246 336 L292 326 L342 340 L386 326 L430 340 L476 330 L522 342 L566 330 L602 340 L640 314 L676 332 L716 322 L758 338 L800 326 L842 340 L884 330 L930 342 L972 330 L1014 340 L1052 330 L1084 336 L1084 358 Z" fill="url(#midRock)"/>
+        <!-- ridge shimmer line -->
+        <path d="M640 314 L676 332 L716 322 L758 338 M204 318 L246 336 L292 326 L342 340 M842 340 L884 330 L930 342 L972 330" fill="none" stroke="#7fa7ba" stroke-width="1" opacity=".2"/>
+
+        <!-- water -->
+        <rect x="0" y="352" width="1064" height="278" fill="url(#water)"/>
+        <g clip-path="url(#waterClip)">
+          <rect x="0" y="352" width="1064" height="46" fill="url(#warmReflect)"/>
+          <!-- mirrored range -->
+          <path d="M-20 352 L-20 366 L44 360 L86 372 L160 368 L238 382 L318 376 L398 386 L470 378 L548 374 L620 384 L696 378 L782 368 L872 376 L960 370 L1084 364 L1084 352 Z" fill="#04101b" opacity=".6"/>
+          <!-- soft aurora column on the fjord -->
+          <ellipse cx="548" cy="404" rx="176" ry="50" fill="url(#reflAurora)" filter="url(#soft12)"/>
+          <ellipse cx="322" cy="398" rx="84" ry="30" fill="#2fc7b2" opacity=".16" filter="url(#soft12)"/>
+          <ellipse cx="780" cy="374" rx="52" ry="12" fill="#ffb28c" opacity=".3" filter="url(#soft7)"/>
+
+          <!-- wide troughs -->
+          <g fill="#b6dce8">
+            <rect x="0" y="360" width="1064" height="1" opacity=".10"/>
+            <rect x="0" y="369" width="1064" height="1" opacity=".08"/>
+            <rect x="0" y="381" width="1064" height="1" opacity=".07"/>
+            <rect x="0" y="397" width="1064" height="1.2" opacity=".06"/>
+            <rect x="0" y="417" width="1064" height="1.2" opacity=".06"/>
+            <rect x="0" y="441" width="1064" height="1.2" opacity=".055"/>
+            <rect x="0" y="470" width="1064" height="1.4" opacity=".05"/>
+            <rect x="0" y="506" width="1064" height="1.4" opacity=".045"/>
+            <rect x="0" y="548" width="1064" height="1.6" opacity=".04"/>
+            <rect x="0" y="594" width="1064" height="1.6" opacity=".035"/>
+          </g>
+          <g fill="#020810">
+            <rect x="0" y="364" width="1064" height="1.4" opacity=".34"/>
+            <rect x="0" y="375" width="1064" height="1.4" opacity=".3"/>
+            <rect x="0" y="389" width="1064" height="1.6" opacity=".28"/>
+            <rect x="0" y="407" width="1064" height="1.6" opacity=".26"/>
+            <rect x="0" y="429" width="1064" height="1.8" opacity=".24"/>
+            <rect x="0" y="456" width="1064" height="1.8" opacity=".22"/>
+            <rect x="0" y="487" width="1064" height="2" opacity=".2"/>
+            <rect x="0" y="526" width="1064" height="2" opacity=".18"/>
+            <rect x="0" y="570" width="1064" height="2.2" opacity=".16"/>
+          </g>
+
+          <!-- aurora reflection streaks -->
+          <g>
+            <rect x="470" y="357" width="104" height="2" rx="1" fill="#ffc09a" opacity=".42"/>
+            <rect x="524" y="365" width="132" height="2" rx="1" fill="#86f4e2" opacity=".42"/>
+            <rect x="438" y="372" width="72" height="2" rx="1" fill="#52dbe6" opacity=".36"/>
+            <rect x="548" y="378" width="154" height="2.2" rx="1.1" fill="#6cefdf" opacity=".44"/>
+            <rect x="494" y="386" width="96" height="2" rx="1" fill="#3ccbd6" opacity=".36"/>
+            <rect x="416" y="394" width="58" height="2" rx="1" fill="#45d7c8" opacity=".3"/>
+            <rect x="532" y="400" width="162" height="2.4" rx="1.2" fill="#6bf0dc" opacity=".46"/>
+            <rect x="474" y="408" width="84" height="2" rx="1" fill="#43d0e2" opacity=".34"/>
+            <rect x="566" y="416" width="122" height="2.2" rx="1.1" fill="#58e6da" opacity=".38"/>
+            <rect x="392" y="423" width="54" height="2" rx="1" fill="#39c7bd" opacity=".26"/>
+            <rect x="508" y="431" width="146" height="2.6" rx="1.3" fill="#5eead8" opacity=".4"/>
+            <rect x="444" y="441" width="66" height="2" rx="1" fill="#3ac2d0" opacity=".28"/>
+            <rect x="580" y="451" width="112" height="2.4" rx="1.2" fill="#4fdfd2" opacity=".3"/>
+            <rect x="482" y="463" width="96" height="2.2" rx="1.1" fill="#3ecfd6" opacity=".26"/>
+            <rect x="356" y="472" width="46" height="2" rx="1" fill="#35bcb2" opacity=".2"/>
+            <rect x="530" y="486" width="132" height="2.6" rx="1.3" fill="#4ddbcf" opacity=".24"/>
+            <rect x="422" y="500" width="60" height="2.2" rx="1.1" fill="#34b9c8" opacity=".2"/>
+            <rect x="566" y="518" width="96" height="2.4" rx="1.2" fill="#45d1c6" opacity=".17"/>
+            <rect x="486" y="542" width="72" height="2.4" rx="1.2" fill="#3bc5c2" opacity=".13"/>
+            <rect x="548" y="572" width="110" height="2.6" rx="1.3" fill="#42cec4" opacity=".1"/>
+          </g>
+          <!-- warm glints left & right of the column -->
+          <g fill="#ffd0ac">
+            <rect x="646" y="360" width="128" height="1.6" rx=".8" opacity=".36"/>
+            <rect x="704" y="370" width="86" height="1.8" rx=".9" opacity=".3"/>
+            <rect x="742" y="382" width="64" height="1.8" rx=".9" opacity=".24"/>
+            <rect x="772" y="396" width="48" height="2" rx="1" opacity=".18"/>
+            <rect x="372" y="362" width="98" height="1.6" rx=".8" opacity=".26"/>
+            <rect x="318" y="371" width="70" height="1.8" rx=".9" opacity=".2"/>
+            <rect x="282" y="384" width="44" height="1.8" rx=".9" opacity=".16"/>
+          </g>
+          <!-- scattered glints -->
+          <g fill="#cfe7ef">
+            <rect x="156" y="374" width="34" height="1.4" rx=".7" opacity=".18"/>
+            <rect x="936" y="388" width="44" height="1.4" rx=".7" opacity=".13"/>
+            <rect x="866" y="404" width="58" height="1.6" rx=".8" opacity=".12"/>
+            <rect x="116" y="410" width="52" height="1.6" rx=".8" opacity=".11"/>
+            <rect x="884" y="432" width="72" height="1.8" rx=".9" opacity=".1"/>
+            <rect x="134" y="446" width="86" height="1.8" rx=".9" opacity=".09"/>
+            <rect x="904" y="468" width="60" height="2" rx="1" opacity=".08"/>
+            <rect x="76" y="492" width="94" height="2" rx="1" opacity=".07"/>
+            <rect x="848" y="506" width="108" height="2.2" rx="1.1" opacity=".07"/>
+            <rect x="908" y="544" width="74" height="2.2" rx="1.1" opacity=".06"/>
+            <rect x="120" y="584" width="142" height="2.4" rx="1.2" opacity=".05"/>
+          </g>
+          <!-- cabin light on the water -->
+          <g fill="#ffc27a">
+            <rect x="758" y="357" width="12" height="2.2" rx="1.1" opacity=".78"/>
+            <rect x="755" y="364" width="17" height="1.8" rx=".9" opacity=".52"/>
+            <rect x="760" y="372" width="8" height="1.6" rx=".8" opacity=".38"/>
+            <rect x="754" y="383" width="19" height="1.6" rx=".8" opacity=".24"/>
+            <rect x="759" y="396" width="9" height="1.6" rx=".8" opacity=".15"/>
+          </g>
+        </g>
+
+        <!-- left headland and pines -->
+        <path d="M-20 358 L-20 304 L14 296 L34 300 L52 297 L72 308 L92 306 L112 318 L136 322 L158 332 L184 338 L210 345 L236 356 L236 358 Z" fill="#06121b"/>
+        <path d="M-20 358 L-20 322 L22 314 L52 320 L84 330 L120 338 L160 348 L192 356 L192 358 Z" fill="#040d15"/>
+        <g fill="#040c13">
+          <path d="M24 256 L17 274 L21 273 L15 288 L20 287 L13 302 L35 302 L28 287 L33 288 L27 273 L31 274 Z"/>
+          <path d="M46 266 L40 281 L43 280 L38 293 L42 292 L36 305 L56 305 L50 292 L54 293 L49 280 L52 281 Z"/>
+          <path d="M66 274 L60 288 L63 287 L59 298 L62 297 L57 308 L75 308 L70 297 L73 298 L69 287 L72 288 Z"/>
+          <path d="M92 282 L87 295 L89 294 L86 303 L89 302 L85 311 L99 311 L95 302 L98 303 L95 294 L97 295 Z"/>
+          <path d="M10 274 L5 288 L8 287 L3 299 L7 298 L1 311 L19 311 L13 298 L17 299 L12 287 L15 288 Z"/>
+        </g>
+        <path d="M0 302 L20 296 L40 303 M54 299 L74 309 M96 309 L116 319 M136 323 L160 333" fill="none" stroke="#6d95a8" stroke-width="1" opacity=".24"/>
+
+        <!-- shoreline point with a lit cabin -->
+        <path d="M688 358 C706 350 724 343 744 342 L778 342 C798 344 818 349 836 358 Z" fill="#06131c"/>
+        <path d="M710 358 C726 351 736 349 748 348 M782 348 C796 350 810 353 822 358" fill="none" stroke="#6b93a4" stroke-width="1" opacity=".2"/>
+        <!-- dock -->
+        <path d="M728 349 L696 355 M730 351 L704 357 M706 353 L706 360 M718 351 L718 358" fill="none" stroke="#0a1a24" stroke-width="1.6" stroke-linecap="round"/>
+        <!-- cabin -->
+        <g>
+          <ellipse cx="765" cy="346" rx="15" ry="6" fill="#ffbf78" opacity=".22" filter="url(#soft4)"/>
+          <rect x="758" y="338" width="14" height="8" fill="#0c1a22"/>
+          <path d="M755.5 338.4 L765 332.8 L774.5 338.4 Z" fill="#122530"/>
+          <rect x="756.5" y="338" width="17" height="1.2" fill="#7fa3b4" opacity=".38"/>
+          <rect x="760.6" y="340.2" width="3.2" height="3.4" fill="#ffcd88"/>
+          <rect x="766.2" y="340.2" width="3.2" height="3.4" fill="#ffc27a" opacity=".88"/>
+          <rect x="764.9" y="333.2" width="1.7" height="4.2" fill="#0b1820"/>
+        </g>
+        <!-- second tiny cabin further left -->
+        <g opacity=".9">
+          <rect x="676" y="346.5" width="8" height="5" fill="#0a1720"/>
+          <path d="M674.6 347 L680 343.6 L685.4 347 Z" fill="#0e202a"/>
+          <rect x="679" y="348" width="2" height="2.2" fill="#ffc27a" opacity=".7"/>
+        </g>
+
+        <!-- right bank -->
+        <path d="M1006 358 C1020 347 1038 338 1064 332 L1084 332 L1084 358 Z" fill="#05111a"/>
+        <g fill="#040c13">
+          <path d="M1026 318 L1020 332 L1023 331 L1019 342 L1022 341 L1018 351 L1036 351 L1031 341 L1034 342 L1030 331 L1033 332 Z"/>
+          <path d="M1048 310 L1042 325 L1045 324 L1040 337 L1044 336 L1039 348 L1059 348 L1053 336 L1057 337 L1052 324 L1055 325 Z"/>
+        </g>
+
+        <!-- soft foreground vignette shapes -->
+        <path d="M-20 630 L-20 528 C26 552 56 590 74 630 Z" fill="#03090f" opacity=".9"/>
+        <path d="M1084 630 L1084 512 C1050 542 1026 588 1016 630 Z" fill="#03090f" opacity=".9"/>
+      </g>
+    </svg>
+  </div>
+  <div class="top-scrim" aria-hidden="true"></div>
+
+  <!-- ================================================================== rail -->
+  <nav class="rail" aria-label="Primary">
+    <div class="brand" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M2.8 18.2c2.9 0 4.4-2 6.3-4.4 1.8-2.2 3.1-3.4 4.8-3.4 2.1 0 3.3 2.1 4.3 4.3 1 2.2 1.9 3.5 3 3.5"/><path d="M4 21h16" opacity=".45"/><path d="M17 4.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z" fill="currentColor" stroke="none"/></svg>
+    </div>
+    <div class="rail-rule" aria-hidden="true"></div>
+    <div class="rail-nav">
+      <button class="rail-item" type="button" aria-current="page" data-tip="Now — overview" data-page="now">
+        <svg class="ic"><use href="#i-play"/></svg><span>Now</span>
+      </button>
+      <button class="rail-item" type="button" data-tip="Generate" data-page="generate">
+        <svg class="ic"><use href="#i-spark"/></svg><span>Generate</span>
+      </button>
+      <button class="rail-item" type="button" data-tip="Schedules" data-page="schedules">
+        <svg class="ic"><use href="#i-calendar"/></svg><span>Schedules</span>
+      </button>
+      <button class="rail-item" type="button" data-tip="History" data-page="history">
+        <svg class="ic"><use href="#i-history"/></svg><span>History</span>
+      </button>
+      <button class="rail-item" type="button" data-tip="Settings" data-page="settings">
+        <svg class="ic"><use href="#i-sliders"/></svg><span>Settings</span>
+      </button>
+      <button class="rail-item" type="button" data-tip="Status &amp; Logs" data-page="status">
+        <svg class="ic"><use href="#i-pulse"/></svg><span>Status</span>
+      </button>
+    </div>
+    <div class="rail-foot">
+      <button class="quiet-ind" type="button" aria-label="Quiet mode is on. Throttled while you are active." data-tip="Quiet mode · throttled while you're active">
+        <svg class="ic"><use href="#i-moon"/></svg><span class="dot" aria-hidden="true"></span>
+      </button>
+      <span class="rail-ver" aria-hidden="true">v1.0</span>
+    </div>
+  </nav>
+
+  <!-- ================================================================ topbar -->
+  <header class="topbar">
+    <div class="top-left">
+      <h1 class="page-title">Now</h1>
+      <span class="top-divider" aria-hidden="true"></span>
+      <div class="desk-ctx">
+        <svg class="ic ic-14"><use href="#i-desktop"/></svg>
+        <span>Desktop 1</span>
+        <span class="res">1366 × 768</span>
+      </div>
+    </div>
+    <div class="status-cluster">
+      <span class="status-item" title="Wallpaper AI background service is running">
+        <span class="live-dot" aria-hidden="true"></span>Service running
+      </span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-item is-muted" title="You are active, so background jobs use quiet limits. Full power resumes when you are idle or locked.">
+        <svg class="ic ic-14"><use href="#i-moon"/></svg>Quiet mode
+      </span>
+    </div>
+  </header>
+
+  <!-- ========================================================== right column -->
+  <aside class="right-col" aria-label="Activity">
+    <section class="panel live-panel" aria-label="Generation">
+      <div class="job-view live" id="jobLive">
+        <div class="panel-head">
+          <h2 id="liveHeading"><span class="run-dot" aria-hidden="true"></span>Live generation</h2>
+          <span class="run-count" id="runCount">1 running</span>
+        </div>
+        <p class="live-prompt" id="livePrompt">Aurora over a fjord at dusk, glassy water, pine silhouettes</p>
+        <div class="prog-row">
+          <span class="prog-step" id="stepText">Step 18 / 28</span>
+          <span class="prog-pct" id="pctText">64%</span>
+        </div>
+        <div class="bar" id="barWrap" role="progressbar" aria-label="Current generation progress" aria-valuemin="0" aria-valuemax="28" aria-valuenow="18" aria-valuetext="Step 18 of 28, 64 percent">
+          <span class="bar-fill" id="barFill" style="width:64.3%"></span>
+        </div>
+        <div class="prog-meta">
+          <span class="res">1366 × 768</span>
+          <span class="dotsep" aria-hidden="true"></span>
+          <span>Quiet limits</span>
+        </div>
+        <button class="btn btn-cancel" id="cancelBtn" type="button">
+          <svg class="ic"><use href="#i-x"/></svg>Cancel job
+        </button>
+        <div class="live-foot">
+          <span class="q-left"><svg class="ic ic-13"><use href="#i-layers"/></svg>Queue <strong id="queueCount">2 waiting</strong></span>
+          <span class="q-next" id="queueNext">Next · Pine ridge</span>
+        </div>
+      </div>
+
+      <div class="job-view live-idle" id="jobIdle" hidden>
+        <div class="panel-head">
+          <h2><span class="run-dot" aria-hidden="true" style="background:#7f8d9d"></span>Generation</h2>
+          <span class="run-count">0 running</span>
+        </div>
+        <div class="idle-body">
+          <span class="idle-glyph" aria-hidden="true"><svg class="ic"><use href="#i-layers"/></svg></span>
+          <p class="idle-title" id="idleTitle">Generation cancelled</p>
+          <p class="idle-text" id="idleText">The job stopped at step 18. Two prompts are still waiting in the queue.</p>
+          <button class="btn btn-secondary idle-btn" id="idleAction" type="button">Start next</button>
+        </div>
+        <div class="live-foot">
+          <span class="q-left"><svg class="ic ic-13"><use href="#i-layers"/></svg>Queue <strong id="queueCountIdle">2 waiting</strong></span>
+          <span class="q-next">Quiet limits</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel schedule" id="schedPanel" aria-labelledby="schedHeading">
+      <div class="panel-head">
+        <h2 id="schedHeading"><span class="run-dot" id="schedDot" aria-hidden="true"></span>Next schedule</h2>
+      </div>
+      <div class="sched-title-row">
+        <h2 class="sched-name">Autumn mist</h2>
+        <button class="btn btn-secondary btn-sm" id="pauseBtn" type="button" aria-pressed="false">
+          <svg class="ic" id="pauseIcon"><use href="#i-pause"/></svg><span id="pauseLabel">Pause</span>
+        </button>
+      </div>
+      <div class="sched-when">
+        <span>Daily 07:30</span><span class="dotsep" aria-hidden="true"></span><span class="when-in" id="schedIn">in 2h 14m</span>
+      </div>
+      <p class="sched-prompt">Low sun through birch crowns, river fog, still water</p>
+    </section>
+  </aside>
+
+  <!-- ======================================================== applied panel -->
+  <section class="panel applied" aria-labelledby="appliedTitle">
+    <div class="applied-label">
+      <svg class="ic ic-13"><use href="#i-desktop"/></svg>Currently applied
+    </div>
+    <h2 class="applied-title" id="appliedTitle">Aurora over Kvalvika</h2>
+    <p class="applied-prompt" id="appliedPrompt">Aurora over a fjord at dusk, glassy water and pine silhouettes, low cloud</p>
+    <div class="applied-meta">
+      <span class="res">1366 × 768</span><span class="dotsep" aria-hidden="true"></span><span id="appliedMeta">Applied 12 min ago</span>
+    </div>
+    <div class="applied-actions">
+      <button class="btn btn-secondary" id="regenBtn" type="button" disabled title="Regenerate becomes available when the current job finishes or is cancelled">
+        <svg class="ic"><use href="#i-refresh"/></svg>Regenerate
+      </button>
+      <button class="btn btn-primary" id="applyNextBtn" type="button" aria-pressed="false" title="Apply the next finished wallpaper automatically">
+        <svg class="ic" id="nextIcon"><use href="#i-arrow"/></svg><span id="nextLabel">Apply next</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ==================================================== quick prompt + recent -->
+  <div class="quick-row" role="group" aria-label="Quick prompts">
+    <span class="quick-label">Or try</span>
+    <button class="chip" type="button" data-prompt="Fog drifting over a black basalt coast, long exposure"><svg class="ic"><use href="#i-plus"/></svg>Basalt coast fog</button>
+    <button class="chip" type="button" data-prompt="Neon rain on an empty Osaka alley, wet asphalt reflections"><svg class="ic"><use href="#i-plus"/></svg>Neon alley rain</button>
+    <button class="chip" type="button" data-prompt="Alpine lake at dawn, mirror water, first pink light on the peaks"><svg class="ic"><use href="#i-plus"/></svg>Alpine lake dawn</button>
+  </div>
+
+  <form class="composer" id="composer" autocomplete="off" novalidate>
+    <label class="sr-only" for="promptInput">Describe a wallpaper to generate</label>
+    <span class="composer-icon" aria-hidden="true"><svg class="ic ic-16"><use href="#i-spark"/></svg></span>
+    <input id="promptInput" name="prompt" type="text" maxlength="220" placeholder="Describe a wallpaper to generate…" spellcheck="false" autocomplete="off">
+    <button class="btn btn-primary" id="generateBtn" type="submit" disabled>
+      <svg class="ic"><use href="#i-spark"/></svg>Generate
+    </button>
+  </form>
+
+  <section class="panel recent" aria-labelledby="recentHeading">
+    <div class="recent-head">
+      <h2 id="recentHeading"><svg class="ic ic-13"><use href="#i-history"/></svg>Recent</h2>
+      <span class="recent-count">6 of 128</span>
+    </div>
+    <div class="recent-strip">
+      <button class="recent-item" type="button" data-name="Tidal glass" data-prompt="Tidal glass, pale dawn over a cold sea, dark cliff on the right" title="Tidal glass — open in History">
+        <span class="art art-t1" aria-hidden="true"></span><span class="cap">Tidal glass</span>
+      </button>
+      <button class="recent-item" type="button" data-name="Pine fog" data-prompt="Pine fog, sea stacks fading into grey morning haze" title="Pine fog — open in History">
+        <span class="art art-t2" aria-hidden="true"></span><span class="cap">Pine fog</span>
+      </button>
+      <button class="recent-item" type="button" data-name="Salt flats" data-prompt="Salt flats at noon, hard sun, distant blue ridge" title="Salt flats — open in History">
+        <span class="art art-t3" aria-hidden="true"></span><span class="cap">Salt flats</span>
+      </button>
+      <button class="recent-item" type="button" data-name="Neon rain" data-prompt="Neon rain, empty city street after midnight, magenta and cyan haze" title="Neon rain — open in History">
+        <span class="art art-t4" aria-hidden="true"></span><span class="cap">Neon rain</span>
+      </button>
+      <button class="recent-item" type="button" data-name="Copper canyon" data-prompt="Copper canyon at golden hour, layered walls, thin river below" title="Copper canyon — open in History">
+        <span class="art art-t5" aria-hidden="true"></span><span class="cap">Canyon</span>
+      </button>
+      <button class="recent-item" type="button" data-name="Moonlit dunes" data-prompt="Moonlit dunes, cold blue night, one bright moon, soft sand ridges" title="Moonlit dunes — open in History">
+        <span class="art art-t6" aria-hidden="true"></span><span class="cap">Dunes</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ========================================================= backend monitor -->
+  <footer class="monitor" aria-label="Backend monitor">
+    <span class="mon-title" title="Resource use of Wallpaper AI's own service and inference worker, sampled by the service"><svg class="ic ic-13"><use href="#i-pulse"/></svg>Backend monitor</span>
+    <div class="mon-metrics">
+      <span class="metric" title="WallpaperAIService process ID"><span class="mk">Service</span><span class="mv">PID 4820</span></span>
+      <span class="metric" title="Inference worker process ID"><span class="mk">Worker</span><span class="mv">PID 9184</span></span>
+      <span class="metric" title="CPU use across all logical cores"><span class="mk">CPU</span><span class="mv">37.2%</span></span>
+      <span class="metric" title="Working set memory"><span class="mk">RAM</span><span class="mv">1,284 MB</span></span>
+      <span class="metric" title="Private bytes"><span class="mk">Private</span><span class="mv">1,106 MB</span></span>
+      <span class="metric" title="Disk I/O, read and write combined"><span class="mk">Disk</span><span class="mv">412 KB/s</span></span>
+      <span class="metric" title="GPU engine use of backend processes"><span class="mk">GPU</span><span class="mv">61.0%</span></span>
+      <span class="metric" title="Install and data folders on disk"><span class="mk">Size</span><span class="mv">2.48 GB</span></span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var TOTAL = 28;
+  var STEP_MS = 5000;
+  var APPLIED_NAME = "Aurora over Kvalvika";
+  var APPLIED_PROMPT = "Aurora over a fjord at dusk, glassy water and pine silhouettes, low cloud";
+  var QUEUE_DEFAULT = [
+    { short: "Pine ridge", prompt: "Mist drifting through a ridge of old pines at first light", name: "Misty pine ridge" },
+    { short: "Salt flats at noon", prompt: "Salt flats under a hard noon sun, cracked white crust, distant blue ridge", name: "Salt flats at noon" }
+  ];
+  var PROMPT_MAP = {
+    "Mist drifting through a ridge of old pines at first light": { name: "Misty pine ridge", prompt: "Mist drifting through a ridge of old pines at first light" },
+    "Salt flats under a hard noon sun, cracked white crust, distant blue ridge": { name: "Salt flats at noon", prompt: "Salt flats under a hard noon sun, cracked white crust, distant blue ridge" }
+  };
+
+  var state = {
+    running: true,
+    step: 18,
+    prompt: APPLIED_PROMPT,
+    queue: QUEUE_DEFAULT.slice(),
+    nextOn: false,
+    paused: false,
+    timer: null,
+    saveTimer: null,
+    toastTimer: null
+  };
+
+  /* ------------------------------------------------------------- toast */
+  function toast(message) {
+    var el = $("toast");
+    el.textContent = message;
+    el.classList.add("is-visible");
+    window.clearTimeout(state.toastTimer);
+    state.toastTimer = window.setTimeout(function () { el.classList.remove("is-visible"); }, 2900);
+  }
+
+  /* ---------------------------------------------------------- queue views */
+  function queueWord(n) { return n + (n === 1 ? " waiting" : " waiting"); }
+
+  function renderQueue() {
+    var n = state.queue.length;
+    $("queueCount").textContent = queueWord(n);
+    $("queueCountIdle").textContent = queueWord(n);
+    var next = state.queue.length ? state.queue[0].short : "Queue is empty";
+    $("queueNext").textContent = state.queue.length ? "Next · " + next : next;
+    if (n === 0) $("idleAction").textContent = "Generate another";
+  }
+
+  /* ---------------------------------------------------------- progress UI */
+  function pct(step) { return Math.round(step / TOTAL * 100); }
+
+  function renderProgress() {
+    var p = pct(state.step);
+    $("stepText").textContent = "Step " + state.step + " / " + TOTAL;
+    $("pctText").textContent = p + "%";
+    $("barFill").style.width = (state.step / TOTAL * 100).toFixed(2) + "%";
+    $("barWrap").setAttribute("aria-valuenow", String(state.step));
+    $("barWrap").setAttribute("aria-valuetext", "Step " + state.step + " of " + TOTAL + ", " + p + " percent");
+  }
+
+  function stopTimers() {
+    window.clearInterval(state.timer);
+    window.clearTimeout(state.saveTimer);
+    state.timer = null;
+    state.saveTimer = null;
+  }
+
+  function scheduleStep() {
+    stopTimers();
+    state.timer = window.setInterval(function () {
+      if (!state.running) return;
+      if (state.step < TOTAL) {
+        state.step += 1;
+        renderProgress();
+        if (state.step === TOTAL) {
+          window.clearInterval(state.timer);
+          state.timer = null;
+          $("liveHeading").lastChild.textContent = "Saving PNG";
+          state.saveTimer = window.setTimeout(finishJob, 1800);
+        }
+      }
+    }, STEP_MS);
+  }
+
+  function startJob(prompt, shortName, startStep) {
+    stopTimers();
+    state.running = true;
+    state.step = startStep || 1;
+    state.prompt = prompt;
+    $("jobIdle").hidden = true;
+    $("jobLive").hidden = false;
+    $("liveHeading").innerHTML = '<span class="run-dot" aria-hidden="true"></span>Live generation';
+    $("livePrompt").textContent = prompt;
+    $("runCount").textContent = "1 running";
+    $("cancelBtn").disabled = false;
+    $("regenBtn").disabled = true;
+    $("regenBtn").title = "Regenerate becomes available when the current job finishes or is cancelled";
+    renderProgress();
+    renderQueue();
+    scheduleStep();
+  }
+
+  function showIdle(title, text, actionLabel) {
+    state.running = false;
+    stopTimers();
+    $("jobLive").hidden = true;
+    $("jobIdle").hidden = false;
+    $("idleTitle").textContent = title;
+    $("idleText").textContent = text;
+    $("idleAction").textContent = actionLabel;
+    $("runCount").textContent = "0 running";
+    $("regenBtn").disabled = false;
+    $("regenBtn").title = "Generate this wallpaper again";
+    renderQueue();
+  }
+
+  function finishJob() {
+    var finished = state.prompt;
+    if (state.nextOn) {
+      var info = PROMPT_MAP[finished] || { name: finished.split(",")[0], prompt: finished };
+      $("appliedTitle").textContent = info.name;
+      $("appliedPrompt").textContent = info.prompt;
+      $("appliedMeta").textContent = "Applied just now";
+      setNextOn(false);
+    }
+    var next = state.queue.shift();
+    if (next) {
+      startJob(next.prompt, next.name, 1);
+      toast("Finished. Now generating “" + next.short + "”.");
+    } else {
+      showIdle("Generation finished", "“" + finished.split(",")[0] + "” is saved to History.", "Generate another");
+      toast("Generation finished · saved to History");
+      $("idleAction").focus();
+    }
+  }
+
+  /* ---------------------------------------------------------- apply next */
+  function setNextOn(on) {
+    state.nextOn = on;
+    $("applyNextBtn").setAttribute("aria-pressed", on ? "true" : "false");
+    $("nextLabel").textContent = on ? "Applying next" : "Apply next";
+    $("nextIcon").innerHTML = '<use href="#' + (on ? "i-check" : "i-arrow") + '"/>';
+  }
+
+  /* ------------------------------------------------------------- composer */
+  function syncGenerate() {
+    var empty = $("promptInput").value.trim().length === 0;
+    $("generateBtn").disabled = empty;
+  }
+
+  function queuePrompt(text) {
+    var clean = text.trim().replace(/\s+/g, " ");
+    if (!clean) return;
+    var shortName = clean.split(",")[0].split("—")[0].trim();
+    if (shortName.length > 34) shortName = shortName.slice(0, 33).trim() + "…";
+    if (!state.running) {
+      startJob(clean, shortName, 1);
+      toast("Generating “" + shortName + "”");
+      return;
+    }
+    state.queue.push({ short: shortName, prompt: clean, name: shortName });
+    renderQueue();
+    toast("Queued “" + shortName + "” · " + queueWord(state.queue.length));
+  }
+
+  /* ================================================================ wiring */
+  $("promptInput").addEventListener("input", syncGenerate);
+  $("composer").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var value = $("promptInput").value;
+    if (!value.trim()) return;
+    queuePrompt(value);
+    $("promptInput").value = "";
+    syncGenerate();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (chip) {
+    chip.addEventListener("click", function () {
+      queuePrompt(chip.getAttribute("data-prompt") || chip.textContent);
+    });
+  });
+
+  $("cancelBtn").addEventListener("click", function () {
+    if (!state.running) return;
+    var stoppedAt = state.step;
+    var waiting = state.queue.length;
+    showIdle(
+      "Generation cancelled",
+      "The job stopped at step " + stoppedAt + ". " + (waiting ? waiting + (waiting === 1 ? " prompt is" : " prompts are") + " still queued." : "The queue is empty."),
+      waiting ? "Start next" : "Generate another"
+    );
+    toast("Job cancelled" + (waiting ? " · " + waiting + " still queued" : ""));
+  });
+
+  $("idleAction").addEventListener("click", function () {
+    if (state.running) return;
+    var next = state.queue.shift();
+    if (next) {
+      startJob(next.prompt, next.name, 1);
+      toast("Generating “" + next.short + "”");
+    } else {
+      $("promptInput").focus();
+      toast("Write a prompt or pick a quick prompt to start again");
+    }
+  });
+
+  $("regenBtn").addEventListener("click", function () {
+    if (state.running) return;
+    startJob(APPLIED_PROMPT, "Aurora over Kvalvika", 1);
+    toast("Regenerating “Aurora over Kvalvika”");
+  });
+
+  $("applyNextBtn").addEventListener("click", function () {
+    setNextOn(!state.nextOn);
+    toast(state.nextOn
+      ? "“Apply next” is on · the next finished wallpaper goes straight to your desktop"
+      : "“Apply next” is off");
+  });
+
+  $("pauseBtn").addEventListener("click", function () {
+    state.paused = !state.paused;
+    var panel = $("schedPanel");
+    panel.classList.toggle("is-paused", state.paused);
+    $("pauseBtn").setAttribute("aria-pressed", state.paused ? "true" : "false");
+    $("pauseLabel").textContent = state.paused ? "Resume" : "Pause";
+    $("pauseIcon").innerHTML = '<use href="#' + (state.paused ? "i-play" : "i-pause") + '"/>';
+    $("schedIn").textContent = state.paused ? "Paused" : "in 2h 14m";
+    $("schedDot").style.background = state.paused ? "#f2b85a" : "";
+    toast(state.paused
+      ? "“Autumn mist” paused · scheduled runs will be skipped"
+      : "“Autumn mist” resumed · next run in 2h 14m");
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".rail-item"), function (item) {
+    item.addEventListener("click", function () {
+      var page = item.getAttribute("data-page");
+      if (page === "now") {
+        toast("You are on Now — the overview of what is applied, generating and scheduled");
+      } else {
+        var label = item.getAttribute("data-tip");
+        toast("“" + label + "” lives in this concept's page set; Now is the page previewed here");
+      }
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".recent-item"), function (item) {
+    item.addEventListener("click", function () {
+      toast("“" + item.getAttribute("data-name") + "” · 1366 × 768 · ready to apply from History");
+    });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      $("toast").classList.remove("is-visible");
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    }
+  });
+
+  /* ------------------------------------------------------------- startup */
+  renderQueue();
+  syncGenerate();
+  scheduleStep();
+})();
+</script>
+</body>
+</html>

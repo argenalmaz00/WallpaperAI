@@ -1,0 +1,1856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1120, initial-scale=1">
+<title>Wallpaper AI — Settings</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --backdrop: #08090b;
+    --bg: #0e1115;
+    --chrome: #0b0e12;
+    --subnav: #0f1217;
+    --pane: #11151a;
+    --raise: #151b22;
+    --raise-2: #1a212a;
+    --inset: #0c1015;
+    --line: #1b2129;
+    --line-soft: #181e25;
+    --line-strong: #2a333e;
+    --text: #e9eef4;
+    --text-2: #b3bfcd;
+    --muted: #8f9cae;
+    --faint: #7f8c9e;
+    --accent: #38c6f4;
+    --accent-hi: #70d9fa;
+    --accent-ink: #03161f;
+    --accent-soft: rgba(56, 198, 244, 0.10);
+    --accent-line: rgba(56, 198, 244, 0.30);
+    --ok: #58d3a6;
+    --danger: #f38477;
+    --danger-soft: rgba(243, 132, 119, 0.10);
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--backdrop);
+  }
+  body {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 1120px;
+    height: 664px;
+    margin: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.35;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button, a, input, [tabindex] { -webkit-tap-highlight-color: transparent; }
+  :focus { outline: none; }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  svg { display: block; flex: none; }
+  .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .i-sm { width: 13px; height: 13px; }
+  .i-lg { width: 18px; height: 18px; }
+  ::selection { background: rgba(56, 198, 244, 0.28); color: #fff; }
+
+  /* ───────────── Title bar ───────────── */
+  .titlebar {
+    flex: 0 0 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    position: relative;
+    z-index: 5;
+  }
+  .title-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 12px;
+    height: 100%;
+    font-size: 11.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .brand-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 3.5px;
+    background: var(--accent);
+    display: grid;
+    place-items: center;
+  }
+  .brand-mark svg { width: 12px; height: 12px; color: var(--accent-ink); }
+  .title-app { color: var(--text); font-weight: 600; letter-spacing: 0.01em; }
+  .title-sep { width: 1px; height: 12px; background: var(--line-strong); margin: 0 2px; }
+  .title-page { color: var(--muted); }
+  .titlebar-drag { flex: 1; height: 100%; }
+  .win-controls { display: flex; height: 100%; }
+  .win-btn {
+    width: 46px;
+    height: 31px;
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    display: grid;
+    place-items: center;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .win-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.15; }
+  .win-btn:hover { background: #171c23; color: var(--text); }
+  .win-btn.close:hover { background: #c42b1c; color: #fff; }
+  .win-btn:focus-visible { outline-offset: -2px; }
+
+  /* ───────────── Workspace ───────────── */
+  .workspace { flex: 0 0 596px; height: 596px; display: flex; min-height: 0; }
+
+  /* Icon rail */
+  .rail {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 100%;
+    background: var(--chrome);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 0 9px;
+    gap: 4px;
+  }
+  .rail-btn {
+    position: relative;
+    width: 56px;
+    height: 52px;
+    flex: 0 0 52px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 9.5px;
+    font-weight: 500;
+    letter-spacing: 0.015em;
+    line-height: 1;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .rail-btn .i { width: 19px; height: 19px; stroke-width: 1.65; }
+  .rail-btn span { white-space: nowrap; }
+  .rail-btn:hover { background: #131920; color: var(--text); }
+  .rail-btn.active {
+    background: #111b22;
+    border-color: var(--accent-line);
+    color: #d9f4fe;
+  }
+  .rail-btn.active .i { color: var(--accent); }
+  .rail-btn.active::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 3px;
+    width: 20px;
+    height: 2px;
+    margin-left: -10px;
+    border-radius: 2px;
+    background: var(--accent);
+    box-shadow: 0 0 9px rgba(56, 198, 244, 0.55);
+  }
+  .rail-spacer { flex: 1; }
+  .rail-ver { font-family: var(--font-mono); font-size: 9.5px; color: var(--faint); letter-spacing: 0.02em; }
+
+  /* Settings sub-navigation */
+  .subnav {
+    flex: 0 0 180px;
+    width: 180px;
+    height: 100%;
+    background: var(--subnav);
+    border-right: 1px solid var(--line);
+    padding: 18px 10px 14px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .subnav-title {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.035em;
+    color: var(--text-2);
+    padding: 0 9px 12px;
+  }
+  .subnav-list { display: flex; flex-direction: column; gap: 2px; }
+  .subnav-btn {
+    width: 100%;
+    height: 34px;
+    flex: 0 0 34px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+    transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+  }
+  .subnav-btn .i { width: 15px; height: 15px; color: var(--faint); transition: color 110ms ease; }
+  .subnav-btn:hover { background: #141a21; color: var(--text); }
+  .subnav-btn:hover .i { color: var(--text-2); }
+  .subnav-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: #c8f0ff;
+    font-weight: 600;
+  }
+  .subnav-btn.active .i { color: var(--accent); }
+  .subnav-btn .count {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--muted);
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #161c24;
+    border: 1px solid #232b35;
+  }
+  .subnav-btn.active .count { color: #a9e5fa; background: rgba(56, 198, 244, 0.10); border-color: rgba(56, 198, 244, 0.24); }
+  .subnav-spacer { flex: 1; }
+  .subnav-foot {
+    border-top: 1px solid var(--line-soft);
+    padding: 11px 9px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .subnav-foot-label { font-size: 10.5px; color: var(--faint); letter-spacing: 0.04em; text-transform: uppercase; font-weight: 600; }
+  .subnav-foot-val { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-2); }
+
+  /* Main pane */
+  .pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--pane);
+    position: relative;
+  }
+  .pane-header {
+    flex: 0 0 74px;
+    height: 74px;
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .pane-heading { min-width: 0; }
+  .pane-heading h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 25px;
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: 0.012em;
+    color: var(--text);
+  }
+  .pane-heading p {
+    margin: 5px 0 0;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pane-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .save-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-right: 4px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .save-state .i { width: 12px; height: 12px; color: var(--ok); }
+  .save-state.dirty { color: #b9e9fa; }
+  .save-state.dirty .i { color: var(--accent); }
+
+  .pane-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 17px 26px 20px;
+    scrollbar-width: thin;
+    scrollbar-color: #303a46 transparent;
+    scroll-behavior: smooth;
+  }
+  .pane-scroll::-webkit-scrollbar { width: 9px; }
+  .pane-scroll::-webkit-scrollbar-track { background: transparent; }
+  .pane-scroll::-webkit-scrollbar-thumb {
+    background: #2f3945;
+    border-radius: 6px;
+    border: 2px solid var(--pane);
+  }
+  .pane-scroll::-webkit-scrollbar-thumb:hover { background: #3c4857; }
+  .pane-section[hidden] { display: none; }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 5px;
+    border: 1px solid #29323d;
+    background: #151b22;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background 110ms ease, border-color 110ms ease, color 110ms ease, transform 80ms ease;
+  }
+  .btn:hover { background: #1b232c; border-color: #3a4654; }
+  .btn:active { transform: translateY(0.5px); background: #11171d; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 650;
+  }
+  .btn.primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
+  .btn.primary:active { background: #25b2e2; border-color: #25b2e2; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn.ghost:hover { background: #171e26; border-color: #252e38; color: var(--text); }
+  .btn.ghost:active { background: #11171d; }
+  .btn .i { width: 14px; height: 14px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn:disabled:hover { background: #151b22; border-color: #29323d; }
+
+  /* Section pattern */
+  .settings-section { margin-top: 22px; }
+  .settings-section:first-child { margin-top: 0; }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 15.5px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: 0.025em;
+    color: var(--text);
+  }
+  .section-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .rows { border-top: 1px solid var(--line-soft); }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    min-height: 54px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .setting-row:last-child { border-bottom: 0; padding-bottom: 4px; }
+  .row-text { min-width: 0; max-width: 460px; }
+  .row-label { font-size: 12.5px; font-weight: 600; color: var(--text); line-height: 1.3; }
+  .row-hint { margin-top: 3px; font-size: 11.25px; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+  .row-control { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex: none; }
+  .unit { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .divider { height: 1px; background: var(--line-soft); margin: 18px 0; border: 0; }
+
+  /* Segmented control */
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    background: var(--inset);
+    border: 1px solid #242c36;
+    border-radius: 6px;
+  }
+  .seg button {
+    height: 25px;
+    padding: 0 11px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+  }
+  .seg button .i { width: 13px; height: 13px; }
+  .seg button:hover { color: var(--text); background: #131920; }
+  .seg button.is-active {
+    background: rgba(56, 198, 244, 0.12);
+    border-color: var(--accent-line);
+    color: #c4efff;
+    font-weight: 600;
+  }
+  .seg button:focus-visible { outline-offset: 1px; }
+
+  /* Inputs */
+  .field {
+    height: 30px;
+    width: 88px;
+    padding: 0 9px;
+    background: var(--inset);
+    border: 1px solid #2a333f;
+    border-radius: 5px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    text-align: right;
+    user-select: text;
+    transition: border-color 110ms ease, box-shadow 110ms ease;
+  }
+  .field::placeholder { color: var(--faint); opacity: 1; }
+  .field:hover { border-color: #3a4655; }
+  .field:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56, 198, 244, 0.15); outline: none; }
+  .field-sm { width: 64px; }
+  .field-md { width: 110px; }
+  .field-wide { width: 100%; text-align: left; font-family: var(--font-ui); font-size: 12px; }
+  .field:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pair { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; }
+  .pair .x { color: var(--faint); font-family: var(--font-mono); font-size: 11px; }
+  .readout {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    background: #0e1318;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .readout .i { width: 13px; height: 13px; color: var(--muted); }
+
+  /* Checkbox */
+  .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    cursor: pointer;
+    position: relative;
+  }
+  .check input {
+    position: absolute;
+    opacity: 0;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+  }
+  .check-box {
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    border-radius: 3.5px;
+    border: 1px solid #3a4654;
+    background: var(--inset);
+    display: grid;
+    place-items: center;
+    transition: background 100ms ease, border-color 100ms ease;
+  }
+  .check-box svg { width: 11px; height: 11px; fill: none; stroke: var(--accent-ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+  .check input:checked + .check-box { background: var(--accent); border-color: var(--accent); }
+  .check input:checked + .check-box svg { opacity: 1; }
+  .check:hover .check-box { border-color: #5a6879; }
+  .check input:checked:hover + .check-box { border-color: var(--accent-hi); background: var(--accent-hi); }
+  .check input:focus-visible + .check-box { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .check input:disabled ~ .check-box { opacity: 0.4; }
+  .check-text { display: block; }
+  .check-title { font-size: 12.5px; font-weight: 500; color: var(--text); line-height: 1.35; }
+  .check-hint { margin-top: 2px; font-size: 11.25px; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
+  .check-row { border-bottom: 1px solid var(--line-soft); padding: 11px 0 12px; }
+  .check-row:last-child { border-bottom: 0; }
+  .check-row .check { width: 100%; }
+  .check-row .row-control { margin-left: auto; }
+
+  /* ───────────── Models pane ───────────── */
+  .model-list { border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+  .model-cols,
+  .model-row {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr) 52px 168px 62px 204px;
+    align-items: center;
+    column-gap: 10px;
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+  .model-cols {
+    height: 25px;
+    font-family: var(--font-ui);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.075em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .model-cols .col-actions { text-align: right; }
+  .model-row {
+    min-height: 57px;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    border-top: 1px solid var(--line-soft);
+    transition: background 120ms ease;
+  }
+  .model-row:hover { background: #141a21; }
+  .model-row.is-default { background: rgba(56, 198, 244, 0.05); box-shadow: inset 0 0 0 1px rgba(56, 198, 244, 0.22); border-radius: 5px; }
+  .model-row.is-default:hover { background: rgba(56, 198, 244, 0.075); }
+  .model-row.is-removing { opacity: 0; transform: translateX(8px); transition: opacity 160ms ease, transform 160ms ease; }
+  .model-glyph {
+    width: 26px;
+    height: 26px;
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    background: #171e26;
+    border: 1px solid #28313c;
+    color: var(--muted);
+  }
+  .model-glyph .i { width: 14px; height: 14px; }
+  .model-row.is-default .model-glyph { background: rgba(56, 198, 244, 0.11); border-color: rgba(56, 198, 244, 0.30); color: var(--accent); }
+  .model-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .model-sub {
+    margin-top: 3px;
+    font-size: 10.5px;
+    color: var(--muted);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .model-size { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); white-space: nowrap; }
+  .path-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    max-width: 168px;
+    padding: 0 7px;
+    background: #0d1116;
+    border: 1px solid #232b34;
+    border-radius: 4px;
+    color: #a4b1c1;
+    font-family: var(--font-mono);
+    font-size: 9.75px;
+    line-height: 1;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .path-chip .i { width: 11px; height: 11px; color: var(--muted); }
+  .path-chip span { overflow: hidden; text-overflow: ellipsis; }
+  .model-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ok);
+    white-space: nowrap;
+  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .model-status.checking { color: var(--accent); }
+  .model-status.checking .status-dot { animation: pulse 0.9s ease-in-out infinite; }
+  .model-status.error { color: var(--danger); }
+  .spin { width: 11px; height: 11px; border: 1.5px solid rgba(56, 198, 244, 0.25); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .model-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+  .row-btn {
+    height: 26px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 4px;
+    border: 1px solid #28313c;
+    background: #151b22;
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  .row-btn .i { width: 11px; height: 11px; stroke-width: 2; }
+  .row-btn:hover { background: #1d2630; border-color: #3b4856; color: var(--text); }
+  .row-btn:active { background: #10161c; }
+  .row-btn.set-default { color: #c8f0ff; border-color: var(--accent-line); background: rgba(56, 198, 244, 0.08); }
+  .row-btn.set-default:hover { background: rgba(56, 198, 244, 0.15); border-color: rgba(56, 198, 244, 0.5); color: #e2f8ff; }
+  .row-btn.is-default { color: var(--accent); border-color: rgba(56, 198, 244, 0.36); background: rgba(56, 198, 244, 0.11); cursor: default; }
+  .row-btn.is-default:hover { background: rgba(56, 198, 244, 0.11); border-color: rgba(56, 198, 244, 0.36); color: var(--accent); }
+  .row-btn.delete:hover:not(:disabled) { background: var(--danger-soft); border-color: rgba(243, 132, 119, 0.42); color: var(--danger); }
+  .row-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  .row-btn:disabled:hover { background: #151b22; border-color: #28313c; color: var(--text-2); }
+
+  .library-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    min-height: 32px;
+  }
+  .library-actions .btn { height: 31px; }
+  .inline-note { margin-left: auto; font-size: 10.75px; color: var(--muted); white-space: nowrap; }
+  .copy-row { border-top: 1px solid var(--line-soft); margin-top: 12px; padding: 12px 0 2px; }
+  .copy-row .check-title { font-size: 12.5px; }
+  .copy-row .check-hint { max-width: 690px; margin-top: 3px; }
+
+  .storage-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+  .storage-section .section-head { margin-bottom: 4px; }
+  .storage-list { display: flex; flex-direction: column; }
+  .storage-line {
+    display: grid;
+    grid-template-columns: 102px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 23px;
+    font-size: 11px;
+  }
+  .storage-label { color: var(--muted); }
+  .storage-path { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+  .storage-meta { font-family: var(--font-mono); font-size: 10px; color: var(--faint); white-space: nowrap; }
+
+  /* ───────────── Other settings panes ───────────── */
+  .empty-state {
+    border-top: 1px solid var(--line-soft);
+    border-bottom: 1px solid var(--line-soft);
+    padding: 30px 0 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .empty-state > .i { width: 25px; height: 25px; color: var(--muted); stroke-width: 1.45; margin-bottom: 10px; }
+  .empty-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .empty-copy { margin-top: 4px; max-width: 420px; font-size: 11.5px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+  .empty-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .path-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 12px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .path-line .i { width: 13px; height: 13px; }
+  code { font-family: var(--font-mono); font-size: 0.94em; color: var(--text-2); }
+  .footnote {
+    margin: 12px 0 0;
+    max-width: 660px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .two-col-fields { display: flex; gap: 14px; }
+  .mini-field { display: flex; flex-direction: column; gap: 4px; }
+  .mini-field > span { font-size: 10.5px; color: var(--muted); }
+  .mini-field .field { width: 76px; text-align: left; }
+  .mini-field .field.sm { width: 62px; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; max-width: 300px; }
+  .choice {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid #28313c;
+    background: #12181e;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  .choice:hover { color: var(--text); border-color: #3a4756; background: #182028; }
+  .choice.is-active { background: rgba(56, 198, 244, 0.11); border-color: var(--accent-line); color: #c4efff; font-weight: 600; }
+
+  /* ───────────── Backend monitor strip ───────────── */
+  .monitor {
+    flex: 0 0 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    background: var(--chrome);
+    border-top: 1px solid var(--line);
+    padding: 0 14px 0 13px;
+    gap: 14px;
+    position: relative;
+    z-index: 4;
+    white-space: nowrap;
+  }
+  .monitor-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.035em;
+    color: var(--text);
+    text-transform: uppercase;
+    flex: none;
+  }
+  .monitor-live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 7px rgba(88, 211, 166, 0.45);
+    flex: none;
+  }
+  .monitor-metrics {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+    flex: 1;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+  }
+  .metric { display: inline-flex; align-items: baseline; gap: 5px; }
+  .metric .k { color: var(--muted); font-size: 9.5px; letter-spacing: 0.045em; text-transform: uppercase; }
+  .metric .v { color: var(--text); font-weight: 500; }
+  .metric .v.accent { color: var(--accent); }
+  .monitor-right { display: flex; align-items: center; gap: 10px; flex: none; font-family: var(--font-mono); font-size: 9.75px; color: var(--muted); }
+  .monitor-pid { color: var(--faint); }
+  .monitor-updated { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .monitor-updated .i { width: 11px; height: 11px; }
+
+  /* Toast */
+  .toast {
+    position: absolute;
+    right: 18px;
+    bottom: 48px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 420px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    background: #1b232c;
+    border: 1px solid #35414f;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+    color: var(--text);
+    font-size: 11.5px;
+    line-height: 1.35;
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast .i { width: 14px; height: 14px; color: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Window chrome -->
+  <header class="titlebar">
+    <div class="title-brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 12 12" fill="none"><path d="M1.3 9.4 4.2 4.5l1.9 2.8 1.5-2.1 3.1 4.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.8" cy="2.3" r="0.95" fill="currentColor"/></svg>
+      </span>
+      <span class="title-app">Wallpaper AI</span>
+      <span class="title-sep" aria-hidden="true"></span>
+      <span class="title-page">Settings</span>
+    </div>
+    <div class="titlebar-drag"></div>
+    <div class="win-controls" aria-label="Window controls">
+      <button class="win-btn" type="button" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10"><path d="M0.5 5.5h9"/></svg>
+      </button>
+      <button class="win-btn" type="button" aria-label="Maximize" title="Maximize">
+        <svg viewBox="0 0 10 10"><rect x="0.8" y="0.8" width="8.4" height="8.4" rx="0.6"/></svg>
+      </button>
+      <button class="win-btn close" type="button" aria-label="Close" title="Close">
+        <svg viewBox="0 0 10 10"><path d="M1 1l8 8M9 1 1 9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Icon rail -->
+    <nav class="rail" aria-label="Main navigation">
+      <button class="rail-btn" type="button" data-rail="Generate" title="Generate">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.4l1.9 4.5 4.5 1.9-4.5 1.9L10 15.2l-1.9-4.5-4.5-1.9 4.5-1.9L10 2.4z"/><path d="M15.7 13.1l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7.7-1.6z"/></svg>
+        <span>Generate</span>
+      </button>
+      <button class="rail-btn" type="button" data-rail="Schedules" title="Schedules">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.8"/></svg>
+        <span>Schedules</span>
+      </button>
+      <button class="rail-btn" type="button" data-rail="History" title="History">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="1.8"/><path d="M3 8h14M7.5 8v8.5"/></svg>
+        <span>History</span>
+      </button>
+      <button class="rail-btn active" type="button" data-rail="Settings" aria-current="page" title="Settings">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7.3" cy="5" r="1.9" fill="currentColor" stroke="none"/><circle cx="13" cy="10" r="1.9" fill="currentColor" stroke="none"/><circle cx="8.6" cy="15" r="1.9" fill="currentColor" stroke="none"/></svg>
+        <span>Settings</span>
+      </button>
+      <button class="rail-btn" type="button" data-rail="Status &amp; Logs" title="Status &amp; Logs">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h3.2l2.2-5 3.7 10 2.3-5H18"/></svg>
+        <span style="font-size:9px;letter-spacing:-0.01em">Status &amp; Logs</span>
+      </button>
+      <button class="rail-btn" type="button" data-rail="Weather" title="Weather (coming later)">
+        <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.6 15.2h8.9a3.1 3.1 0 0 0 .3-6.18A5 5 0 0 0 5.05 8.6a3.35 3.35 0 0 0 .55 6.6z"/></svg>
+        <span>Weather</span>
+      </button>
+      <div class="rail-spacer"></div>
+      <span class="rail-ver">v1.0</span>
+    </nav>
+
+    <!-- Settings sub-navigation -->
+    <aside class="subnav" aria-label="Settings sections">
+      <div class="subnav-title">Settings</div>
+      <div class="subnav-list" role="tablist" aria-orientation="vertical">
+        <button class="subnav-btn" type="button" role="tab" id="tab-appearance" aria-controls="pane-appearance" aria-selected="false" data-pane="appearance">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.2v2.1M10 15.7v2.1M2.2 10h2.1M15.7 10h2.1M4.5 4.5l1.5 1.5M14 14l1.5 1.5M15.5 4.5 14 6M6 14l-1.5 1.5"/></svg>
+          <span>Appearance</span>
+        </button>
+        <button class="subnav-btn active" type="button" role="tab" id="tab-models" aria-controls="pane-models" aria-selected="true" data-pane="models">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6l6.6 3.5v7.8L10 17.4l-6.6-3.5V6.1L10 2.6z"/><path d="M3.4 6.1 10 9.7l6.6-3.6M10 9.7v7.7"/></svg>
+          <span>Models</span>
+          <span class="count" id="modelCount">3</span>
+        </button>
+        <button class="subnav-btn" type="button" role="tab" id="tab-lora" aria-controls="pane-lora" aria-selected="false" data-pane="lora">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.8 6.8 10 10.6l7.2-3.8L10 3z"/><path d="M2.8 10.2 10 14l7.2-3.8M2.8 13.4 10 17.2l7.2-3.8"/></svg>
+          <span>LoRA adapters</span>
+          <span class="count">0</span>
+        </button>
+        <button class="subnav-btn" type="button" role="tab" id="tab-generation" aria-controls="pane-generation" aria-selected="false" data-pane="generation">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/><circle cx="7" cy="5.5" r="1.8" fill="var(--subnav)" stroke="currentColor"/><circle cx="13" cy="10" r="1.8" fill="var(--subnav)" stroke="currentColor"/><circle cx="8" cy="14.5" r="1.8" fill="var(--subnav)" stroke="currentColor"/></svg>
+          <span>Generation</span>
+        </button>
+        <button class="subnav-btn" type="button" role="tab" id="tab-wallpaper" aria-controls="pane-wallpaper" aria-selected="false" data-pane="wallpaper">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10.5" rx="1.6"/><path d="M7 17h6M10 14v3"/></svg>
+          <span>Wallpaper</span>
+        </button>
+        <button class="subnav-btn" type="button" role="tab" id="tab-quiet" aria-controls="pane-quiet" aria-selected="false" data-pane="quiet">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.4 12.1A6.8 6.8 0 0 1 7.9 3.6a6.8 6.8 0 1 0 8.5 8.5z"/></svg>
+          <span>Quiet mode &amp; limits</span>
+        </button>
+        <button class="subnav-btn" type="button" role="tab" id="tab-automation" aria-controls="pane-automation" aria-selected="false" data-pane="automation">
+          <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.1V10l2.6 1.7"/><path d="M15.8 3.7v2.9h-2.9"/></svg>
+          <span>Automation</span>
+        </button>
+      </div>
+      <div class="subnav-spacer"></div>
+      <div class="subnav-foot">
+        <span class="subnav-foot-label">Local library</span>
+        <span class="subnav-foot-val" id="libraryFoot">3.0 GB · local only</span>
+      </div>
+    </aside>
+
+    <!-- Main pane -->
+    <main class="pane">
+      <div class="pane-header">
+        <div class="pane-heading">
+          <h1 id="paneTitle">Models</h1>
+          <p id="paneDesc">Local checkpoints for on-device generation. Nothing leaves this PC.</p>
+        </div>
+        <div class="pane-actions">
+          <span class="save-state" id="saveState" aria-live="polite">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.4l3.1 3.1L13 4.6"/></svg>
+            <span id="saveStateText">All changes saved</span>
+          </span>
+          <button class="btn ghost" type="button" id="reloadBtn" title="Discard edits and reload from WallpaperAIService">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 6.1A5.6 5.6 0 1 0 13 10"/><path d="M13.4 2.8v3.5H9.9"/></svg>
+            Reload
+          </button>
+          <button class="btn primary" type="button" id="saveBtn">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h8.2L13.5 4.8V13.5H3V2.5z"/><path d="M5.2 2.5v3.8h5V2.5M5.2 13.5V9.4h5.6v4.1"/></svg>
+            Save settings
+          </button>
+        </div>
+      </div>
+
+      <div class="pane-scroll" id="paneScroll">
+
+        <!-- ══════════ APPEARANCE ══════════ -->
+        <section class="pane-section" id="pane-appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Theme &amp; language</h2></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Theme</div>
+                  <div class="row-hint">System follows the Windows light or dark setting and switches live.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Theme" data-seg="theme">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="system">
+                      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8.6" rx="1.2"/><path d="M5.5 13.6h5M8 11.4v2.2"/></svg>
+                      System
+                    </button>
+                    <button type="button" aria-pressed="false" data-value="light">
+                      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.7"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+                      Light
+                    </button>
+                    <button type="button" aria-pressed="false" data-value="dark">
+                      <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.7A5.5 5.5 0 0 1 6.3 2.8a5.5 5.5 0 1 0 6.9 6.9z"/></svg>
+                      Dark
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Language</div>
+                  <div class="row-hint">Auto follows the Windows display language. A choice applies immediately across the app.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Language" data-seg="language">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="auto">Auto</button>
+                    <button type="button" aria-pressed="false" data-value="en">English</button>
+                    <button type="button" aria-pressed="false" data-value="ru">Русский</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>History</h2><span class="section-meta">Applied on save and service start</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">History image limit</div>
+                  <div class="row-hint">Keep only the newest entries and their image files. Older ones are removed from the database and from the images folder when the next job finishes. Use 0 for unlimited.</div>
+                </div>
+                <div class="row-control">
+                  <input class="field" id="historyLimit" type="text" inputmode="numeric" value="100" aria-label="History image limit" data-dirty>
+                  <span class="unit">images kept</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Images folder</div>
+                  <div class="row-hint">History images live here. Clearing the limit does not delete existing files until the service applies the new value.</div>
+                </div>
+                <div class="row-control">
+                  <span class="readout">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+                    %LocalAppData%\WallpaperAI\images
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══════════ MODELS ══════════ -->
+        <section class="pane-section" id="pane-models" role="tabpanel" aria-labelledby="tab-models">
+          <div class="settings-section">
+            <div class="section-head">
+              <h2>Installed models</h2>
+              <span class="section-meta" id="modelSummary">3 models · 4.5 GB indexed</span>
+            </div>
+            <div class="model-list" id="modelList" role="table" aria-label="Installed models">
+              <div class="model-cols" role="row">
+                <span role="columnheader" aria-label="Model type"></span>
+                <span role="columnheader">Model</span>
+                <span role="columnheader">Size</span>
+                <span role="columnheader">Location</span>
+                <span role="columnheader">Status</span>
+                <span role="columnheader" class="col-actions">Actions</span>
+              </div>
+
+              <div class="model-row is-default" role="row" data-name="DreamShaper 8" data-size="1.5" data-default="true" data-in-library="true">
+                <div class="model-glyph" aria-hidden="true">
+                  <svg class="i" viewBox="0 0 16 16"><path d="M8 1.9 13.4 4.8v6.4L8 14.1l-5.4-2.9V4.8L8 1.9z"/><path d="M2.6 4.8 8 7.7l5.4-2.9M8 7.7v6.4"/></svg>
+                </div>
+                <div class="model-id">
+                  <div class="model-name">DreamShaper 8</div>
+                  <div class="model-sub">SD 1.5 · Q4_0 · stored in library</div>
+                </div>
+                <div class="model-size">1.5 GB</div>
+                <div class="path-cell">
+                  <span class="path-chip" title="%LocalAppData%\WallpaperAI\models\dreamshaper8-q4.gguf">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+                    <span>…\dreamshaper8-q4.gguf</span>
+                  </span>
+                </div>
+                <div class="model-status-cell" role="cell">
+                  <span class="model-status"><span class="status-dot"></span>Ready</span>
+                </div>
+                <div class="model-actions">
+                  <button class="row-btn is-default" type="button" aria-pressed="true">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.4l3.1 3.1L13 4.6"/></svg>
+                    Default
+                  </button>
+                  <button class="row-btn verify" type="button">Verify</button>
+                  <button class="row-btn delete" type="button" disabled title="Set another model as default before deleting this one.">Delete</button>
+                </div>
+              </div>
+
+              <div class="model-row" role="row" data-name="Realistic Vision 5.1" data-size="1.5" data-default="false" data-in-library="false">
+                <div class="model-glyph" aria-hidden="true">
+                  <svg class="i" viewBox="0 0 16 16"><path d="M8 1.9 13.4 4.8v6.4L8 14.1l-5.4-2.9V4.8L8 1.9z"/><path d="M2.6 4.8 8 7.7l5.4-2.9M8 7.7v6.4"/></svg>
+                </div>
+                <div class="model-id">
+                  <div class="model-name">Realistic Vision 5.1</div>
+                  <div class="model-sub">SD 1.5 · Q4_0 · linked in place on D:</div>
+                </div>
+                <div class="model-size">1.5 GB</div>
+                <div class="path-cell">
+                  <span class="path-chip" title="D:\SD\realvis51-q4.gguf">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.9 4.4H3.4A1.4 1.4 0 0 0 2 5.8v5.8a1.4 1.4 0 0 0 1.4 1.4h8.2a1.4 1.4 0 0 0 1.4-1.4V8.4"/><path d="M9.2 2.8h4.4v4.4M13.4 3 7.8 8.6"/></svg>
+                    <span>D:\SD\realvis51-q4.gguf</span>
+                  </span>
+                </div>
+                <div class="model-status-cell" role="cell">
+                  <span class="model-status"><span class="status-dot"></span>Ready</span>
+                </div>
+                <div class="model-actions">
+                  <button class="row-btn set-default" type="button">Set default</button>
+                  <button class="row-btn verify" type="button">Verify</button>
+                  <button class="row-btn delete" type="button">Delete</button>
+                </div>
+              </div>
+
+              <div class="model-row" role="row" data-name="Anything v5" data-size="1.5" data-default="false" data-in-library="true">
+                <div class="model-glyph" aria-hidden="true">
+                  <svg class="i" viewBox="0 0 16 16"><path d="M8 1.9 13.4 4.8v6.4L8 14.1l-5.4-2.9V4.8L8 1.9z"/><path d="M2.6 4.8 8 7.7l5.4-2.9M8 7.7v6.4"/></svg>
+                </div>
+                <div class="model-id">
+                  <div class="model-name">Anything v5</div>
+                  <div class="model-sub">SD 1.5 · Q4_0 · stored in library</div>
+                </div>
+                <div class="model-size">1.5 GB</div>
+                <div class="path-cell">
+                  <span class="path-chip" title="%LocalAppData%\WallpaperAI\models\anythingv5-q4.gguf">
+                    <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+                    <span>…\anythingv5-q4.gguf</span>
+                  </span>
+                </div>
+                <div class="model-status-cell" role="cell">
+                  <span class="model-status"><span class="status-dot"></span>Ready</span>
+                </div>
+                <div class="model-actions">
+                  <button class="row-btn set-default" type="button">Set default</button>
+                  <button class="row-btn verify" type="button">Verify</button>
+                  <button class="row-btn delete" type="button">Delete</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="library-actions">
+              <button class="btn primary" type="button" id="importModelBtn">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.8V2.6M4.9 5.6 8 2.5l3.1 3.1M2.4 9.8v2.3a1.3 1.3 0 0 0 1.3 1.3h8.6a1.3 1.3 0 0 0 1.3-1.3V9.8"/></svg>
+                Import model…
+              </button>
+              <button class="btn" type="button" id="openModelsBtn">
+                <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+                Open models folder
+              </button>
+              <span class="inline-note">Imports are validated by loading with the active backend.</span>
+            </div>
+
+            <div class="copy-row">
+              <label class="check" for="copyImports">
+                <input type="checkbox" id="copyImports" checked data-dirty>
+                <span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span>
+                <span class="check-text">
+                  <span class="check-title">Copy imported models and LoRA files into the library folder</span>
+                  <span class="check-hint">When off, imported files stay in their current folder and are linked in place, so large checkpoints needn’t use drive C:. Removing a linked entry leaves the original file untouched; a moved file shows as missing.</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="storage-section">
+              <div class="section-head">
+                <h2>Storage locations</h2>
+                <span class="section-meta">Local disk only</span>
+              </div>
+              <div class="storage-list">
+                <div class="storage-line">
+                  <span class="storage-label">Models</span>
+                  <span class="storage-path">%LocalAppData%\WallpaperAI\models</span>
+                  <span class="storage-meta" id="storageModels">3.0 GB</span>
+                </div>
+                <div class="storage-line">
+                  <span class="storage-label">LoRA adapters</span>
+                  <span class="storage-path">%LocalAppData%\WallpaperAI\loras</span>
+                  <span class="storage-meta">empty</span>
+                </div>
+                <div class="storage-line">
+                  <span class="storage-label">History images</span>
+                  <span class="storage-path">%LocalAppData%\WallpaperAI\images</span>
+                  <span class="storage-meta">1.2 GB</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══════════ LORA ADAPTERS ══════════ -->
+        <section class="pane-section" id="pane-lora" role="tabpanel" aria-labelledby="tab-lora" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Installed adapters</h2><span class="section-meta">0 adapters</span></div>
+            <div class="empty-state">
+              <svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2.8 6.8 10 10.6l7.2-3.8L10 3z"/><path d="M2.8 10.2 10 14l7.2-3.8M2.8 13.4 10 17.2l7.2-3.8"/></svg>
+              <div class="empty-title">No LoRA adapters yet</div>
+              <div class="empty-copy">Import a <code>.safetensors</code>, <code>.ckpt</code>, <code>.pt</code>, <code>.pth</code> or <code>.gguf</code> adapter, then attach it with a weight. Attached adapters apply to manual, scheduled and automatic generations unless a schedule overrides them.</div>
+              <div class="empty-actions">
+                <button class="btn primary" type="button" id="importLoraBtn">
+                  <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10.8V2.6M4.9 5.6 8 2.5l3.1 3.1M2.4 9.8v2.3a1.3 1.3 0 0 0 1.3 1.3h8.6a1.3 1.3 0 0 0 1.3-1.3V9.8"/></svg>
+                  Import LoRA…
+                </button>
+                <button class="btn" type="button" id="openLorasBtn">
+                  <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+                  Open LoRA folder
+                </button>
+              </div>
+            </div>
+            <div class="path-line">
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.4 1.6H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2z"/></svg>
+              %LocalAppData%\WallpaperAI\loras
+            </div>
+            <p class="footnote">Weights range from −4.0 to 4.0; 0 skips an adapter. Several adapters can be combined in list order, and the engine validates each one the first time it is used. The “Copy imported models and LoRA files” option under Models applies here too.</p>
+          </div>
+        </section>
+
+        <!-- ══════════ GENERATION ══════════ -->
+        <section class="pane-section" id="pane-generation" role="tabpanel" aria-labelledby="tab-generation" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Compute</h2><span class="section-meta">Defaults for new manual runs</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Backend</div>
+                  <div class="row-hint">Auto picks the fastest installed engine this machine can initialise: CUDA, then Vulkan, then CPU.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Backend" data-seg="backend">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="auto">Auto</button>
+                    <button type="button" aria-pressed="false" data-value="cuda">CUDA</button>
+                    <button type="button" aria-pressed="false" data-value="vulkan">Vulkan</button>
+                    <button type="button" aria-pressed="false" data-value="cpu">CPU</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Device &amp; threads</div>
+                  <div class="row-hint">Leave device blank for auto-selection. Threads 0 = automatic; CPU cores accept a list such as 0,2-5, or blank for all cores.</div>
+                </div>
+                <div class="row-control">
+                  <input class="field field-md" type="text" value="" placeholder="device: auto" aria-label="Device" data-dirty>
+                  <input class="field field-sm" type="text" value="0" aria-label="Threads" data-dirty>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Sampler &amp; scheduler</div>
+                  <div class="row-hint">Auto uses the engine’s recommended pair for the selected model and backend.</div>
+                </div>
+                <div class="row-control">
+                  <button class="choice is-active" type="button" data-choice="sampler">Sampler: Auto</button>
+                  <button class="choice is-active" type="button" data-choice="scheduler">Scheduler: Auto</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>Image defaults</h2><span class="section-meta">Steps · CFG · seed</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Default size</div>
+                  <div class="row-hint">Used when no desktop resolution is requested. Generate can match the primary monitor at any time.</div>
+                </div>
+                <div class="row-control">
+                  <div class="pair"><input class="field field-sm" type="text" value="512" aria-label="Default width" data-dirty><span class="x">×</span><input class="field field-sm" type="text" value="512" aria-label="Default height" data-dirty><span>px</span></div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Steps, CFG &amp; seed</div>
+                  <div class="row-hint">Seed −1 draws a fresh random seed for each run.</div>
+                </div>
+                <div class="row-control">
+                  <div class="pair"><input class="field field-sm" type="text" value="20" aria-label="Steps" data-dirty><input class="field field-sm" type="text" value="7.0" aria-label="CFG" data-dirty><input class="field field-sm" type="text" value="-1" aria-label="Seed" data-dirty></div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Optional VAE path</div>
+                  <div class="row-hint">Leave blank to use the VAE bundled with the model.</div>
+                </div>
+                <div class="row-control">
+                  <input class="field" style="width:232px;text-align:left;font-family:var(--font-mono);font-size:10.5px" type="text" value="" placeholder="No external VAE" aria-label="VAE path" data-dirty>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>After generation</h2></div>
+            <div class="check-row"><label class="check"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span><span class="check-text"><span class="check-title">Apply after manual generation</span><span class="check-hint">Make the finished image the desktop wallpaper as soon as it is saved.</span></span></label></div>
+            <div class="check-row"><label class="check"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span><span class="check-text"><span class="check-title">Apply after scheduled generation</span><span class="check-hint">Runs started by the scheduler replace the wallpaper when they finish successfully.</span></span></label></div>
+            <div class="check-row"><label class="check"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span><span class="check-text"><span class="check-title">Low priority for manual runs</span><span class="check-hint">Keep the desktop responsive while a manual image is being generated.</span></span></label></div>
+          </div>
+        </section>
+
+        <!-- ══════════ WALLPAPER ══════════ -->
+        <section class="pane-section" id="pane-wallpaper" role="tabpanel" aria-labelledby="tab-wallpaper" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Placement</h2><span class="section-meta">Desktop agent applies the file</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Position</div>
+                  <div class="row-hint">How Windows fits the image to each monitor. Span stretches one image across the whole desktop.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Wallpaper position" data-seg="fit">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="fill">Fill</button>
+                    <button type="button" aria-pressed="false" data-value="fit">Fit</button>
+                    <button type="button" aria-pressed="false" data-value="stretch">Stretch</button>
+                    <button type="button" aria-pressed="false" data-value="center">Center</button>
+                    <button type="button" aria-pressed="false" data-value="tile">Tile</button>
+                    <button type="button" aria-pressed="false" data-value="span">Span</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Monitor</div>
+                  <div class="row-hint">All lets Windows use the position above on every display. Pick one monitor to target it only.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Monitor" data-seg="monitor">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="all">All displays</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Fit generated images to the desktop</div>
+                  <div class="row-hint">Centre-crop and resize without stretching so the saved PNG targets the primary monitor exactly.</div>
+                </div>
+                <div class="row-control">
+                  <label class="check" aria-label="Fit generated images to the desktop"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Allow Lanczos upscaling</div>
+                  <div class="row-hint">Upscale a smaller render to the exact desktop width × height using Lanczos3. Leave off to keep native detail.</div>
+                </div>
+                <div class="row-control">
+                  <label class="check" aria-label="Allow Lanczos upscaling"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>Rotation &amp; desktop behaviour</h2></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Rotate wallpapers from history</div>
+                  <div class="row-hint">Cycle through saved wallpapers on an interval. Rotation pauses while a new image is being generated.</div>
+                </div>
+                <div class="row-control">
+                  <label class="check" aria-label="Rotate wallpapers from history"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label>
+                  <input class="field field-sm" type="text" value="30" aria-label="Rotation interval" data-dirty>
+                  <span class="unit">minutes</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Show notifications</div>
+                  <div class="row-hint">Let the desktop agent report generation results and failures.</div>
+                </div>
+                <div class="row-control">
+                  <label class="check" aria-label="Show notifications"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Close button hides to the tray</div>
+                  <div class="row-hint">Keep the GUI and backend running so schedules and active jobs continue. Use Quit from the tray menu to exit fully.</div>
+                </div>
+                <div class="row-control">
+                  <label class="check" aria-label="Close button hides to the tray"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label>
+                </div>
+              </div>
+            </div>
+            <div style="margin-top:10px"><button class="btn" type="button" id="restoreBtn">Restore previous wallpaper</button></div>
+          </div>
+        </section>
+
+        <!-- ══════════ QUIET MODE & LIMITS ══════════ -->
+        <section class="pane-section" id="pane-quiet" role="tabpanel" aria-labelledby="tab-quiet" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Quiet mode</h2><span class="section-meta">Limits while you are at the PC</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Always use quiet mode for background jobs</div>
+                  <div class="row-hint">Fewer CPU cores, lower process priority, tiled VAE decoding and a GPU memory cap keep foreground work smooth.</div>
+                </div>
+                <div class="row-control"><label class="check" aria-label="Always use quiet mode for background jobs"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label></div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Lower priority in quiet mode</div>
+                  <div class="row-hint">Run background inference at below-normal CPU priority.</div>
+                </div>
+                <div class="row-control"><label class="check" aria-label="Lower priority in quiet mode"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label></div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Quiet limits</div>
+                  <div class="row-hint">Threads, memory budget and GPU cap for background jobs. Away delay is how long after you leave the PC full power is allowed.</div>
+                </div>
+                <div class="row-control">
+                  <div class="two-col-fields">
+                    <label class="mini-field"><span>Threads</span><input class="field sm" type="text" value="2" data-dirty></label>
+                    <label class="mini-field"><span>Memory MB</span><input class="field" type="text" value="2048" data-dirty></label>
+                    <label class="mini-field"><span>GPU cap MB</span><input class="field" type="text" value="3072" data-dirty></label>
+                    <label class="mini-field"><span>Away after, min</span><input class="field sm" type="text" value="5" data-dirty></label>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Pause schedules on battery</div>
+                  <div class="row-hint">Scheduled runs wait until the device is on AC power.</div>
+                </div>
+                <div class="row-control"><label class="check" aria-label="Pause schedules on battery"><input type="checkbox" checked data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label></div>
+              </div>
+            </div>
+            <p class="footnote">When the desktop is locked or you are away past the delay, background jobs may use full power after passing RAM, VRAM and battery checks. If another user signs in, the previous user’s background jobs are cancelled.</p>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>Memory guard</h2></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Require free RAM before automatic runs</div>
+                  <div class="row-hint">Automatic jobs are skipped when free memory is below this value.</div>
+                </div>
+                <div class="row-control"><input class="field" type="text" value="1024" aria-label="Minimum free RAM before automatic runs" data-dirty><span class="unit">MB</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══════════ AUTOMATION ══════════ -->
+        <section class="pane-section" id="pane-automation" role="tabpanel" aria-labelledby="tab-automation" hidden>
+          <div class="settings-section">
+            <div class="section-head"><h2>Idle generation</h2><span class="section-meta">Pre-checks apply</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Generate automatically when idle</div>
+                  <div class="row-hint">Start a background job after the PC has been idle long enough and CPU, free RAM and battery conditions are met.</div>
+                </div>
+                <div class="row-control"><label class="check" aria-label="Generate automatically when idle"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label></div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Idle thresholds</div>
+                  <div class="row-hint">All three must hold before an idle job starts. A running schedule still takes priority.</div>
+                </div>
+                <div class="row-control">
+                  <div class="two-col-fields">
+                    <label class="mini-field"><span>Idle minutes</span><input class="field sm" type="text" value="10" data-dirty></label>
+                    <label class="mini-field"><span>CPU below %</span><input class="field sm" type="text" value="20" data-dirty></label>
+                    <label class="mini-field"><span>Free RAM min, MB</span><input class="field" type="text" value="1024" data-dirty></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>Lock-screen generation</h2></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Generate when the desktop gets locked</div>
+                  <div class="row-hint">Fires once per lock event after the same pre-checks and a 5-minute cooldown. The wallpaper changes quietly for your return.</div>
+                </div>
+                <div class="row-control"><label class="check" aria-label="Generate when the desktop gets locked"><input type="checkbox" data-dirty><span class="check-box" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 6.3l2.5 2.5 5.1-5.4"/></svg></span></label></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="section-head"><h2>Random prompts &amp; seasons</h2><span class="section-meta">Used by random schedules</span></div>
+            <div class="rows">
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Prompt categories</div>
+                  <div class="row-hint">Enabled categories feed the random prompt pool. Leave at least one on for random schedules.</div>
+                </div>
+                <div class="row-control"><div class="chip-row" role="group" aria-label="Prompt categories"><button class="choice is-active" type="button" aria-pressed="true">Landscape</button><button class="choice is-active" type="button" aria-pressed="true">Space</button><button class="choice is-active" type="button" aria-pressed="true">Abstract</button><button class="choice" type="button" aria-pressed="false">City</button><button class="choice is-active" type="button" aria-pressed="true">Nature</button></div></div>
+              </div>
+              <div class="setting-row">
+                <div class="row-text">
+                  <div class="row-label">Hemisphere &amp; season</div>
+                  <div class="row-hint">Auto follows the calendar for the selected hemisphere. A season override applies to every seasonal schedule.</div>
+                </div>
+                <div class="row-control">
+                  <div class="seg" role="group" aria-label="Hemisphere" data-seg="hemisphere">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="north">Northern</button>
+                    <button type="button" aria-pressed="false" data-value="south">Southern</button>
+                  </div>
+                  <div class="seg" role="group" aria-label="Season" data-seg="season">
+                    <button type="button" class="is-active" aria-pressed="true" data-value="auto">Auto</button>
+                    <button type="button" aria-pressed="false" data-value="spring">Spring</button>
+                    <button type="button" aria-pressed="false" data-value="summer">Summer</button>
+                    <button type="button" aria-pressed="false" data-value="autumn">Autumn</button>
+                    <button type="button" aria-pressed="false" data-value="winter">Winter</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.4l3.1 3.1L13 4.6"/></svg>
+        <span id="toastText"></span>
+      </div>
+    </main>
+  </div>
+
+  <!-- Backend monitor strip -->
+  <footer class="monitor" aria-label="Backend monitor">
+    <div class="monitor-title"><span class="monitor-live" aria-hidden="true"></span>Backend monitor</div>
+    <div class="monitor-metrics" aria-label="Service and worker resource use">
+      <span class="metric"><span class="k">CPU</span><span class="v">2.4%</span></span>
+      <span class="metric"><span class="k">RAM</span><span class="v">412 MB</span></span>
+      <span class="metric"><span class="k">Private</span><span class="v">389 MB</span></span>
+      <span class="metric"><span class="k">Disk</span><span class="v">0.0 KB/s</span></span>
+      <span class="metric"><span class="k">GPU</span><span class="v">0.0%</span></span>
+      <span class="metric"><span class="k">Install</span><span class="v">2.84 GB</span></span>
+    </div>
+    <div class="monitor-right">
+      <span class="monitor-pid">PID 4812 · 9316</span>
+      <span class="monitor-updated">
+        <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 6.1A5.6 5.6 0 1 0 13 10"/><path d="M13.4 2.8v3.5H9.9"/></svg>
+        live · 1 s
+      </span>
+    </div>
+  </footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var paneMeta = {
+    appearance: {
+      title: "Appearance",
+      desc: "Theme, language and how many history images stay on disk."
+    },
+    models: {
+      title: "Models",
+      desc: "Local checkpoints for on-device generation. Nothing leaves this PC."
+    },
+    lora: {
+      title: "LoRA adapters",
+      desc: "Optional style and character adapters you can attach to generations."
+    },
+    generation: {
+      title: "Generation",
+      desc: "Default compute and image settings for new manual runs."
+    },
+    wallpaper: {
+      title: "Wallpaper",
+      desc: "How generated images are placed, rotated and kept on your desktop."
+    },
+    quiet: {
+      title: "Quiet mode & limits",
+      desc: "Keep background generation out of the way while you use the PC."
+    },
+    automation: {
+      title: "Automation",
+      desc: "Hands-free generation when the PC is idle or the desktop locks."
+    }
+  };
+
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".subnav-btn"));
+  var panes = Array.prototype.slice.call(document.querySelectorAll(".pane-section"));
+  var scroller = document.getElementById("paneScroll");
+  var paneTitle = document.getElementById("paneTitle");
+  var paneDesc = document.getElementById("paneDesc");
+  var saveState = document.getElementById("saveState");
+  var saveStateText = document.getElementById("saveStateText");
+  var toast = document.getElementById("toast");
+  var toastText = document.getElementById("toastText");
+  var toastTimer = null;
+  var dirty = false;
+  var stateEpoch = 0;
+
+  function showToast(message) {
+    toastText.textContent = message;
+    toast.classList.add("show");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () {
+      toast.classList.remove("show");
+    }, 2800);
+  }
+
+  function setDirty(value) {
+    dirty = value;
+    saveState.classList.toggle("dirty", dirty);
+    saveStateText.textContent = dirty ? "Unsaved changes" : "All changes saved";
+    var icon = saveState.querySelector("svg path");
+    icon.setAttribute("d", dirty ? "M8 2.6v6.2M8 11.6v1.6" : "M3 8.4l3.1 3.1L13 4.6");
+  }
+
+  /* Two-level navigation */
+  function activatePane(key, moveFocus) {
+    tabs.forEach(function (tab) {
+      var on = tab.dataset.pane === key;
+      tab.classList.toggle("active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+      if (on && moveFocus) tab.focus();
+    });
+    panes.forEach(function (pane) {
+      pane.hidden = pane.id !== "pane-" + key;
+    });
+    paneTitle.textContent = paneMeta[key].title;
+    paneDesc.textContent = paneMeta[key].desc;
+    scroller.scrollTop = 0;
+  }
+
+  tabs.forEach(function (tab, index) {
+    tab.tabIndex = tab.classList.contains("active") ? 0 : -1;
+    tab.addEventListener("click", function () { activatePane(tab.dataset.pane, false); });
+    tab.addEventListener("keydown", function (event) {
+      var next = null;
+      if (event.key === "ArrowDown") next = (index + 1) % tabs.length;
+      if (event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
+      if (event.key === "Home") next = 0;
+      if (event.key === "End") next = tabs.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      activatePane(tabs[next].dataset.pane, true);
+    });
+  });
+
+  /* Segmented controls */
+  document.querySelectorAll(".seg").forEach(function (group) {
+    var buttons = Array.prototype.slice.call(group.querySelectorAll("button"));
+    buttons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        buttons.forEach(function (other) {
+          var on = other === button;
+          other.classList.toggle("is-active", on);
+          other.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+        setDirty(true);
+      });
+    });
+  });
+
+  /* Toggle chips (categories, sampler placeholders) */
+  document.querySelectorAll(".choice").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (button.dataset.choice) {
+        showToast("Sampler and scheduler prompts would open here; the prototype keeps the Auto defaults.");
+        return;
+      }
+      button.classList.toggle("is-active");
+      button.setAttribute("aria-pressed", button.classList.contains("is-active") ? "true" : "false");
+      setDirty(true);
+    });
+  });
+
+  /* Any field or checkbox edit marks the form dirty */
+  document.querySelectorAll("[data-dirty]").forEach(function (control) {
+    control.addEventListener("input", function () { setDirty(true); });
+    control.addEventListener("change", function () { setDirty(true); });
+  });
+
+  /* History limit sanity hint only; the service owns validation */
+  var historyLimit = document.getElementById("historyLimit");
+  if (historyLimit) {
+    historyLimit.addEventListener("blur", function () {
+      var raw = historyLimit.value.trim();
+      if (raw !== "" && !/^\d+$/.test(raw)) {
+        historyLimit.value = "100";
+        showToast("History image limit must be a whole number. 0 means unlimited.");
+      }
+    });
+  }
+
+  /* ── Model library state ── */
+  var modelList = document.getElementById("modelList");
+  var modelCount = document.getElementById("modelCount");
+  var modelSummary = document.getElementById("modelSummary");
+  var storageModels = document.getElementById("storageModels");
+  var libraryFoot = document.getElementById("libraryFoot");
+
+  function rows() {
+    return Array.prototype.slice.call(modelList.querySelectorAll(".model-row"));
+  }
+
+  function formatGB(value) {
+    return (Math.round(value * 10) / 10).toFixed(1) + " GB";
+  }
+
+  function updateLibraryMeta() {
+    var list = rows();
+    var total = 0;
+    var inLibrary = 0;
+    list.forEach(function (row) {
+      var size = parseFloat(row.dataset.size) || 0;
+      total += size;
+      if (row.dataset.inLibrary === "true") inLibrary += size;
+    });
+    modelCount.textContent = String(list.length);
+    modelSummary.textContent = list.length + (list.length === 1 ? " model · " : " models · ") + formatGB(total) + " indexed";
+    storageModels.textContent = formatGB(inLibrary);
+    libraryFoot.textContent = formatGB(inLibrary) + " · local only";
+  }
+
+  function syncRowActions() {
+    rows().forEach(function (row) {
+      var isDefault = row.dataset.default === "true";
+      row.classList.toggle("is-default", isDefault);
+      var setBtn = row.querySelector(".set-default, .row-btn.is-default");
+      var deleteBtn = row.querySelector(".delete");
+      if (setBtn) {
+        if (isDefault) {
+          setBtn.classList.remove("set-default");
+          setBtn.classList.add("is-default");
+          setBtn.setAttribute("aria-pressed", "true");
+          setBtn.innerHTML = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.4l3.1 3.1L13 4.6"/></svg>Default';
+        } else {
+          setBtn.classList.remove("is-default");
+          setBtn.classList.add("set-default");
+          setBtn.removeAttribute("aria-pressed");
+          setBtn.textContent = "Set default";
+        }
+      }
+      if (deleteBtn) {
+        deleteBtn.disabled = isDefault;
+        deleteBtn.title = isDefault ? "Set another model as default before deleting this one." : "";
+      }
+    });
+    updateLibraryMeta();
+  }
+
+  function handleRowAction(event) {
+    var button = event.target.closest("button");
+    if (!button) return;
+    var row = button.closest(".model-row");
+    if (!row) return;
+    var name = row.dataset.name;
+
+    if (button.classList.contains("set-default") || button.classList.contains("is-default")) {
+      if (row.dataset.default === "true") return;
+      rows().forEach(function (other) { other.dataset.default = other === row ? "true" : "false"; });
+      syncRowActions();
+      setDirty(true);
+      showToast(name + " is now the default model. Save settings to apply it.");
+      return;
+    }
+
+    if (button.classList.contains("verify")) {
+      if (row.classList.contains("is-busy")) return;
+      row.classList.add("is-busy");
+      var status = row.querySelector(".model-status");
+      status.className = "model-status checking";
+      status.innerHTML = '<span class="spin" aria-hidden="true"></span>Verifying…';
+      button.disabled = true;
+      var verifyEpoch = stateEpoch;
+      showToast("Loading " + name + " with the active backend…");
+      window.setTimeout(function () {
+        if (verifyEpoch !== stateEpoch) return;
+        status.className = "model-status";
+        status.innerHTML = '<span class="status-dot"></span>Ready';
+        button.disabled = false;
+        row.classList.remove("is-busy");
+        showToast(name + " verified and ready to generate.");
+      }, 1300);
+      return;
+    }
+
+    if (button.classList.contains("delete")) {
+      if (button.disabled || row.classList.contains("is-busy")) return;
+      var wasLinked = row.dataset.inLibrary === "false";
+      var deleteEpoch = stateEpoch;
+      row.classList.add("is-removing");
+      window.setTimeout(function () {
+        if (deleteEpoch !== stateEpoch) return;
+        row.remove();
+        var remaining = rows();
+        if (remaining.length > 0 && !remaining.some(function (r) { return r.dataset.default === "true"; })) {
+          remaining[0].dataset.default = "true";
+        }
+        syncRowActions();
+        setDirty(true);
+        showToast(name + " removed from the list" + (wasLinked ? "; the linked file was left untouched" : "") + ". Save settings to finish.");
+      }, 170);
+    }
+  }
+
+  modelList.addEventListener("click", handleRowAction);
+
+  /* Import / folder actions describe the native picker hand-off */
+  var importModelBtn = document.getElementById("importModelBtn");
+  if (importModelBtn) importModelBtn.addEventListener("click", function () {
+    showToast("Import model… opens the Windows file picker for .gguf, .safetensors and .ckpt files.");
+  });
+  var openModelsBtn = document.getElementById("openModelsBtn");
+  if (openModelsBtn) openModelsBtn.addEventListener("click", function () {
+    showToast("Opening %LocalAppData%\\WallpaperAI\\models in File Explorer.");
+  });
+  var importLoraBtn = document.getElementById("importLoraBtn");
+  if (importLoraBtn) importLoraBtn.addEventListener("click", function () {
+    showToast("Import LoRA… opens the Windows file picker for adapter files.");
+  });
+  var openLorasBtn = document.getElementById("openLorasBtn");
+  if (openLorasBtn) openLorasBtn.addEventListener("click", function () {
+    showToast("Opening %LocalAppData%\\WallpaperAI\\loras in File Explorer.");
+  });
+  var restoreBtn = document.getElementById("restoreBtn");
+  if (restoreBtn) restoreBtn.addEventListener("click", function () {
+    showToast("Restoring the wallpaper that was active before Wallpaper AI last changed it.");
+  });
+
+  /* Snapshot the initial state so Reload really discards every edit in this prototype. */
+  var initialModelsHTML = modelList.innerHTML;
+  var initialSegs = Array.prototype.slice.call(document.querySelectorAll(".seg")).map(function (group) {
+    return Array.prototype.slice.call(group.querySelectorAll("button")).map(function (button) {
+      return button.classList.contains("is-active");
+    });
+  });
+  var initialChoices = Array.prototype.slice.call(document.querySelectorAll(".choice")).map(function (button) {
+    return button.classList.contains("is-active");
+  });
+
+  /* Save / reload */
+  document.getElementById("saveBtn").addEventListener("click", function () {
+    setDirty(false);
+    showToast("Settings saved to WallpaperAIService.");
+  });
+  document.getElementById("reloadBtn").addEventListener("click", function () {
+    if (!dirty) {
+      showToast("Already showing the saved settings.");
+      return;
+    }
+    stateEpoch += 1;
+    document.querySelectorAll(".pane-section input[type=text]").forEach(function (input) {
+      input.value = input.defaultValue;
+    });
+    document.querySelectorAll(".pane-section input[type=checkbox]").forEach(function (input) {
+      input.checked = input.defaultChecked;
+    });
+    document.querySelectorAll(".seg").forEach(function (group, groupIndex) {
+      Array.prototype.slice.call(group.querySelectorAll("button")).forEach(function (button, buttonIndex) {
+        var on = initialSegs[groupIndex][buttonIndex];
+        button.classList.toggle("is-active", on);
+        button.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    });
+    document.querySelectorAll(".choice").forEach(function (button, index) {
+      button.classList.toggle("is-active", initialChoices[index]);
+      if (button.hasAttribute("aria-pressed")) {
+        button.setAttribute("aria-pressed", initialChoices[index] ? "true" : "false");
+      }
+    });
+    modelList.innerHTML = initialModelsHTML;
+    syncRowActions();
+    setDirty(false);
+    showToast("Changes discarded. Showing the last saved settings.");
+  });
+
+  /* Rail and window chrome are intentionally inert in this Settings-only mockup. */
+  document.querySelectorAll(".rail-btn").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (button.classList.contains("active")) return;
+      showToast("Open " + button.dataset.rail + " from the main navigation in the full app.");
+    });
+  });
+
+  syncRowActions();
+})();
+</script>
+</body>
+</html>

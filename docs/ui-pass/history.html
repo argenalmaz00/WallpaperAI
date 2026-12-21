@@ -1,0 +1,1315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallpaper AI — History</title>
+<style>
+  :root{
+    --backdrop:#08090b;
+    --bg:#0b0e12;
+    --surface:#11151b;
+    --surface-2:#151b23;
+    --surface-3:#1b222c;
+    --line:#1e252e;
+    --line-2:#2a323d;
+    --line-3:#3a4553;
+    --text:#eef2f7;
+    --text-2:#b7c1ce;
+    --muted:#909baa;
+    --accent:#46d7ff;
+    --accent-strong:#7ae4ff;
+    --accent-ink:#04151c;
+    --accent-soft:rgba(70,215,255,.12);
+    --danger:#ff9d9d;
+    --warn:#ffc470;
+    --ok:#7ad98a;
+    --font-ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;
+    --font-display:"Bahnschrift","Segoe UI Variable Display","Segoe UI",sans-serif;
+    --font-mono:"Cascadia Mono","Cascadia Code",Consolas,"Courier New",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;min-height:100vh;background:var(--backdrop);color:var(--text);
+    font-family:var(--font-ui);display:grid;place-items:center;overflow:auto;
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  }
+  button,input{font-family:inherit}
+  button{-webkit-tap-highlight-color:transparent}
+  ::selection{background:rgba(70,215,255,.28);color:#fff}
+
+  /* ---------- fixed app frame ---------- */
+  .app{
+    position:relative;flex:none;width:1120px;height:664px;overflow:hidden;isolation:isolate;
+    display:flex;background:var(--bg);border-radius:7px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.035),0 28px 80px rgba(0,0,0,.6);
+  }
+  .svg-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+
+  /* ---------- icon rail ---------- */
+  .rail{
+    width:56px;flex:none;display:flex;flex-direction:column;align-items:center;
+    padding:12px 0 11px;background:#090b0f;border-right:1px solid #1a2028;z-index:3;
+  }
+  .brand{
+    width:31px;height:31px;border-radius:7px;display:grid;place-items:center;margin-bottom:14px;
+    color:var(--accent);background:linear-gradient(160deg,#121d26,#0a1017);
+    border:1px solid #22313d;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 4px 12px rgba(0,0,0,.35);
+  }
+  .brand svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .rail-nav{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%}
+  .rail-item{
+    position:relative;width:52px;height:46px;border:0;border-radius:6px;background:transparent;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    color:#929dac;font:500 8.5px/1 var(--font-ui);letter-spacing:.025em;cursor:pointer;
+    transition:color .15s ease,background .15s ease;
+  }
+  .rail-item svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .rail-item:hover{color:#e8eef5;background:#10151b}
+  .rail-item:focus-visible{outline:1.5px solid var(--accent);outline-offset:-2px}
+  .rail-item.is-active{color:var(--accent);background:linear-gradient(180deg,rgba(70,215,255,.11),rgba(70,215,255,.025))}
+  .rail-item.is-active::after{
+    content:"";position:absolute;left:17px;right:17px;bottom:2px;height:2px;border-radius:2px;
+    background:var(--accent);box-shadow:0 0 9px rgba(70,215,255,.65);
+  }
+  .rail-foot{
+    margin-top:auto;width:28px;height:28px;border-radius:6px;display:grid;place-items:center;
+    color:#7f8b9a;border:1px dashed #2a333f;
+  }
+  .rail-foot svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* ---------- shell ---------- */
+  .shell{
+    flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative;
+    background:
+      radial-gradient(820px 300px at 22% -12%,rgba(70,215,255,.07),transparent 68%),
+      linear-gradient(180deg,#0d1015 0%,#0a0c10 100%);
+  }
+
+  /* ---------- header ---------- */
+  .head{height:58px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 16px}
+  .head-copy{min-width:0}
+  .title-row{display:flex;align-items:baseline;gap:12px}
+  h1{margin:0;font:600 23px/24px var(--font-display);letter-spacing:.012em;color:#f4f7fa}
+  .count{
+    font:500 11.5px/1 var(--font-ui);color:#aab4c2;white-space:nowrap;padding-left:12px;
+    border-left:1px solid #2b333e;font-variant-numeric:tabular-nums;
+  }
+  .hint{display:flex;align-items:center;gap:5px;margin-top:4px;font:400 10.5px/14px var(--font-ui);color:#909baa;white-space:nowrap}
+  .hint svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .hint .dot{color:#5c6877}
+  .link{
+    border:0;background:none;padding:0;color:var(--accent);font:500 10.5px/14px var(--font-ui);cursor:pointer;
+    text-decoration:underline;text-decoration-color:rgba(70,215,255,.38);text-underline-offset:2px;
+  }
+  .link:hover{color:var(--accent-strong);text-decoration-color:currentColor}
+  .link:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px;border-radius:2px}
+  .head-tools{display:flex;align-items:center;gap:8px;flex:none}
+  .search{
+    position:relative;display:flex;align-items:center;width:252px;height:31px;border-radius:5px;
+    background:#0a0d11;border:1px solid #27303b;transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
+  }
+  .search:focus-within{border-color:var(--accent);background:#0b0f14;box-shadow:0 0 0 2px rgba(70,215,255,.16)}
+  .search>svg{position:absolute;left:9px;width:14px;height:14px;color:#909baa;pointer-events:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .search input{
+    width:100%;height:100%;border:0;outline:0;background:transparent;color:var(--text);
+    font:400 12px/1 var(--font-ui);padding:0 36px 0 29px;
+  }
+  .search input::placeholder{color:#909baa;opacity:1}
+  .search input::-webkit-search-cancel-button,.search input::-webkit-search-decoration{-webkit-appearance:none;appearance:none}
+  .kbd{
+    position:absolute;right:7px;top:6px;min-width:18px;height:18px;display:grid;place-items:center;pointer-events:none;
+    border:1px solid #2b3440;border-radius:4px;background:#0e1319;color:#909baa;font:500 10px/1 var(--font-mono);
+  }
+  .search.has-value .kbd{display:none}
+  .search-clear{
+    display:none;position:absolute;right:4px;top:4px;width:21px;height:21px;border:0;border-radius:4px;
+    background:transparent;color:#9ba6b5;cursor:pointer;place-items:center;padding:0;
+  }
+  .search-clear svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+  .search-clear:hover{background:#1b222b;color:#f0f4f8}
+  .search-clear:focus-visible{outline:1.5px solid var(--accent);outline-offset:0}
+  .search.has-value .search-clear{display:grid}
+  .btn{
+    height:31px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:5px;flex:none;
+    border:1px solid #2b3440;background:#11161c;color:#e8eef5;font:500 12px/1 var(--font-ui);cursor:pointer;
+    transition:background .15s ease,border-color .15s ease,color .15s ease;white-space:nowrap;
+  }
+  .btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .btn:hover{background:#171e27;border-color:#3e4a5a}
+  .btn:active{background:#0e1319}
+  .btn:focus-visible{outline:1.5px solid var(--accent);outline-offset:2px}
+
+  /* ---------- stage: gallery + inspector ---------- */
+  .stage{flex:1;min-height:0;display:flex;gap:14px;padding:10px 16px 12px}
+  .gallery-col{position:relative;flex:1;min-width:0;min-height:0}
+  .gallery-col::after{
+    content:"";position:absolute;left:0;right:4px;bottom:0;height:26px;pointer-events:none;border-radius:0 0 4px 4px;
+    background:linear-gradient(180deg,rgba(10,13,17,0),rgba(10,13,17,.94));opacity:1;transition:opacity .2s ease;
+  }
+  .gallery-col.at-end::after{opacity:0}
+  .gallery-scroll{
+    height:100%;overflow-y:auto;overflow-x:hidden;padding-right:4px;overscroll-behavior:contain;
+    scrollbar-width:thin;scrollbar-color:#303a47 transparent;
+  }
+  .gallery-scroll::-webkit-scrollbar{width:6px}
+  .gallery-scroll::-webkit-scrollbar-track{background:transparent}
+  .gallery-scroll::-webkit-scrollbar-thumb{background:#303a47;border-radius:3px}
+  .gallery-scroll::-webkit-scrollbar-thumb:hover{background:#435063}
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
+
+  .card{
+    position:relative;display:flex;flex-direction:column;min-width:0;overflow:hidden;cursor:pointer;outline:none;
+    background:#0f1319;border:1px solid #1f2630;border-radius:7px;
+    transition:border-color .18s ease,box-shadow .18s ease,background .18s ease;
+  }
+  .card:hover{border-color:#3b4756;background:#11161d}
+  .card:focus-visible{border-color:var(--accent);box-shadow:0 0 0 2px rgba(70,215,255,.22)}
+  .card.is-selected{
+    border-color:rgba(70,215,255,.82);background:#10171e;
+    box-shadow:0 0 0 1px rgba(70,215,255,.26),0 10px 26px rgba(0,0,0,.42);
+  }
+  .card[hidden]{display:none}
+  .thumb{position:relative;aspect-ratio:16/9;flex:none;overflow:hidden;background:#07090d}
+  .art{
+    position:absolute;inset:0;width:100%;height:100%;display:block;
+    transition:transform .55s cubic-bezier(.16,1,.3,1);will-change:transform;
+  }
+  .card.is-selected .art{transform:scale(1.015)}
+  .card:hover .art,.card:focus-within .art{transform:scale(1.04)}
+  .thumb::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+  .badges{position:absolute;left:6px;top:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px;pointer-events:none}
+  .badge{
+    display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 6px;border-radius:3px;
+    font:600 9.5px/1 var(--font-ui);letter-spacing:.015em;white-space:nowrap;backdrop-filter:blur(4px);
+  }
+  .badge svg{width:10px;height:10px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .badge-applied{color:#8fe8ff;background:rgba(5,13,18,.82);border:1px solid rgba(70,215,255,.38)}
+  .badge-applied i{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 6px rgba(70,215,255,.9)}
+  .badge-warn{color:var(--warn);background:rgba(36,25,11,.9);border:1px solid rgba(255,180,84,.42)}
+
+  .actions{
+    position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:3px;padding:26px 6px 6px;
+    background:linear-gradient(180deg,rgba(4,7,11,0) 0%,rgba(4,7,11,.72) 44%,rgba(4,7,11,.96) 100%);
+    opacity:0;transform:translateY(7px);pointer-events:none;
+    transition:opacity .18s ease,transform .26s cubic-bezier(.16,1,.3,1);
+  }
+  .card:hover .actions,.card:focus-within .actions,.card.is-selected .actions{opacity:1;transform:none;pointer-events:auto}
+  .act{
+    height:23px;display:inline-flex;align-items:center;padding:0 6px;border-radius:4px;cursor:pointer;white-space:nowrap;
+    border:1px solid #3b4654;background:rgba(15,20,27,.95);color:#edf2f7;font:500 10.5px/1 var(--font-ui);letter-spacing:.005em;
+    transition:background .12s ease,border-color .12s ease,color .12s ease;
+  }
+  .act:hover{background:#232c37;border-color:#5a697e}
+  .act:active{background:#121820}
+  .act:focus-visible{outline:1.5px solid var(--accent);outline-offset:1px}
+  .act:disabled{opacity:.62;cursor:default}
+  .act:disabled:hover{background:rgba(15,20,27,.95);border-color:#3b4654}
+  .act-primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+  .act-primary:hover{background:var(--accent-strong);border-color:var(--accent-strong);color:var(--accent-ink)}
+  .act-danger{color:var(--danger);border-color:#713236;background:rgba(42,15,18,.95)}
+  .act-danger:hover{color:#ffd2d2;border-color:#b84c52;background:#4b1a1f}
+
+  .card-body{padding:7px 9px 6px;display:flex;flex-direction:column;gap:4px;min-width:0}
+  .card-prompt{
+    margin:0;height:31.5px;color:#e9eef5;font:500 12px/1.31 var(--font-ui);letter-spacing:.003em;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;
+  }
+  .card-meta{display:flex;align-items:center;gap:4px;height:17px;min-width:0}
+  .card-date{flex:none;color:#96a1b0;font:500 10px/1 var(--font-mono);letter-spacing:-.015em;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .chip{height:17px;border-radius:3px;border:1px solid transparent;font:500 9.5px/1 var(--font-ui);letter-spacing:.012em;white-space:nowrap}
+  .chip-model{
+    margin-left:auto;min-width:0;max-width:96px;padding:0 5px;line-height:15px;color:#c5cfdb;
+    background:#171c24;border-color:#29323d;overflow:hidden;text-overflow:ellipsis;
+  }
+  .chip-model.is-missing{color:var(--warn);background:#241b10;border-color:rgba(255,180,84,.35)}
+  .chip-backend{
+    flex:none;display:inline-flex;align-items:center;gap:4px;padding:0 5px;color:#bdc8d5;
+    background:#10151b;border-color:#242c36;font:600 9px/1 var(--font-mono);letter-spacing:.055em;
+  }
+  .chip-backend i{width:5px;height:5px;border-radius:50%;background:#9aa6b4}
+  .chip-backend[data-b="CUDA"] i{background:#7ad98a}
+  .chip-backend[data-b="Vulkan"] i{background:#ffb058}
+  .chip-backend[data-b="CPU"] i{background:#b3bfcc}
+
+  /* empty / no-results state */
+  .empty{
+    min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+    text-align:center;border:1px dashed #29323d;border-radius:8px;background:rgba(13,17,22,.55);padding:28px;
+  }
+  .empty[hidden]{display:none}
+  .empty svg{width:28px;height:28px;color:#7f8b9a;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-bottom:3px}
+  .empty h2{margin:0;font:600 17px/1.2 var(--font-display);letter-spacing:.01em;color:#e9eef5}
+  .empty p{margin:0;max-width:38ch;color:var(--muted);font:400 12px/1.5 var(--font-ui)}
+  .empty .btn{margin-top:8px}
+
+  /* ---------- inspector ---------- */
+  .inspector{
+    width:324px;flex:none;height:100%;overflow:hidden;border:1px solid #222a34;border-radius:8px;
+    background:linear-gradient(180deg,#12161c 0%,#0e1117 100%);
+    box-shadow:0 12px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.035);
+    padding:12px 12px 11px;outline:none;
+  }
+  .inspector:focus-visible{outline:1.5px solid rgba(70,215,255,.85);outline-offset:2px}
+  .insp-head{display:flex;align-items:center;justify-content:space-between;height:16px;margin-bottom:9px}
+  .insp-title{font:600 10.5px/1 var(--font-ui);letter-spacing:.12em;text-transform:uppercase;color:#a7b2c0}
+  .insp-state{display:inline-flex;align-items:center;gap:5px;font:500 10.5px/1 var(--font-ui);color:var(--muted);white-space:nowrap}
+  .insp-state.is-applied{color:var(--accent)}
+  .insp-state i{width:5px;height:5px;border-radius:50%;background:currentColor}
+  .insp-preview{
+    position:relative;width:100%;height:154px;border-radius:6px;overflow:hidden;background:#07090d;
+    border:1px solid #2a333f;box-shadow:0 10px 24px rgba(0,0,0,.42);
+  }
+  .insp-preview > svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .insp-preview::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.055);border-radius:5px;pointer-events:none}
+  .insp-preview .badge{position:absolute;left:7px;top:7px;z-index:2}
+  .insp-title-row{display:flex;align-items:baseline;gap:8px;margin-top:10px}
+  .insp-name{margin:0;flex:1;min-width:0;font:600 16px/19px var(--font-display);letter-spacing:.012em;color:#f2f6fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .insp-id{flex:none;font:500 9.5px/1 var(--font-mono);color:#7e8a99;letter-spacing:.02em}
+  .insp-block{margin-top:7px}
+  .insp-label{display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;font:600 9.5px/13px var(--font-ui);letter-spacing:.09em;text-transform:uppercase;color:#8a96a6}
+  .insp-label span:last-child{font:500 9.5px/13px var(--font-mono);letter-spacing:0;text-transform:none;color:#778493}
+  .insp-text{margin:0;font:400 11.5px/15.5px var(--font-ui);color:#d3dbe5;letter-spacing:.002em}
+  .insp-text.neg{color:#aab5c3}
+  .insp-divider{height:1px;background:#212832;margin-top:8px}
+  .props{margin:5px 0 0;padding:0}
+  .prop{display:flex;align-items:center;justify-content:space-between;gap:12px;height:18.5px;border-bottom:1px solid #1a2028}
+  .prop:last-child{border-bottom:0}
+  .prop dt{flex:none;font:400 11px/1 var(--font-ui);color:#8f9aa9}
+  .prop dd{margin:0;min-width:0;text-align:right;font:500 11.5px/1 var(--font-ui);color:#e8eef5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+  .prop dd.mono{font-family:var(--font-mono);font-size:11px;letter-spacing:-.01em}
+  .prop dd.model-missing{color:var(--warn)}
+  .prop dd .b-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#9aa6b4;margin-right:6px;vertical-align:1px}
+  .prop dd .b-dot[data-b="CUDA"]{background:#7ad98a}
+  .prop dd .b-dot[data-b="Vulkan"]{background:#ffb058}
+  .prop dd .b-dot[data-b="CPU"]{background:#b3bfcc}
+  .prop dd .muted{color:#8f9aa9;font-weight:400;font-family:var(--font-ui)}
+
+  /* the one authored moment: chosen wallpaper settles into the inspector */
+  .inspector.swap .insp-preview{animation:insp-pick .34s cubic-bezier(.16,1,.3,1) both}
+  .inspector.swap .insp-detail{animation:insp-detail .3s .03s cubic-bezier(.16,1,.3,1) both}
+  @keyframes insp-pick{from{opacity:.45;transform:scale(.975) translateY(3px)}to{opacity:1;transform:none}}
+  @keyframes insp-detail{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  /* ---------- backend monitor strip ---------- */
+  .monitor{
+    height:44px;flex:none;display:flex;align-items:center;gap:16px;padding:0 16px;
+    background:#090b0f;border-top:1px solid #1c222b;
+  }
+  .mon-id{display:flex;align-items:center;gap:8px;flex:none;padding-right:16px;border-right:1px solid #232b35;height:20px}
+  .mon-led{position:relative;width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(122,217,138,.13)}
+  .mon-title{font:600 9.5px/1 var(--font-ui);letter-spacing:.13em;text-transform:uppercase;color:#c3cdd9;white-space:nowrap}
+  .mon-metrics{flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .metric{display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}
+  .metric .k{font:600 9px/1 var(--font-ui);letter-spacing:.09em;text-transform:uppercase;color:#8e99a8}
+  .metric .v{font:500 11px/1 var(--font-mono);color:#e3e9f0;letter-spacing:-.015em;font-variant-numeric:tabular-nums}
+  .metric .v.accent{color:var(--accent)}
+  .metric .v.quiet{color:#a9b4c2}
+
+  /* ---------- toast ---------- */
+  .toast{
+    position:absolute;left:calc(50% + 28px);bottom:54px;z-index:20;max-width:520px;
+    transform:translate(-50%,7px);opacity:0;pointer-events:none;
+    display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:6px;
+    background:#1a222c;border:1px solid #3a4757;color:#eff4f9;font:500 11.5px/1.35 var(--font-ui);
+    box-shadow:0 12px 28px rgba(0,0,0,.5);transition:opacity .18s ease,transform .26s cubic-bezier(.16,1,.3,1);
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast svg{width:13px;height:13px;flex:none;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+    .inspector.swap .insp-preview{animation:none}
+    .inspector.swap .insp-detail{animation:insp-detail-rm .12s linear both}
+    @keyframes insp-detail-rm{from{opacity:.35}to{opacity:1}}
+    .card:hover .art,.card:focus-within .art,.card.is-selected .art{transform:none}
+    .actions{transform:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ procedural wallpaper artworks (inline SVG, no external assets) ============ -->
+<svg class="svg-defs" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="b1" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.2"/></filter>
+    <filter id="b3" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3"/></filter>
+    <filter id="b6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter id="b12" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="12"/></filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.6" result="g"/><feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+
+    <!-- 01 · Neon District -->
+    <linearGradient id="neonSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#040817"/><stop offset=".55" stop-color="#0a1a35"/><stop offset="1" stop-color="#143a4d"/></linearGradient>
+    <linearGradient id="neonRoad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#11283c"/><stop offset=".45" stop-color="#091624"/><stop offset="1" stop-color="#04080e"/></linearGradient>
+    <radialGradient id="neonHaze" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#54e2ff" stop-opacity=".55"/><stop offset="1" stop-color="#54e2ff" stop-opacity="0"/></radialGradient>
+    <pattern id="winA" width="7" height="8" patternUnits="userSpaceOnUse"><rect x="1.5" y="2" width="3.2" height="3" fill="#ffc56e" opacity=".78"/></pattern>
+    <pattern id="winB" width="9" height="7" patternUnits="userSpaceOnUse"><rect x="2" y="1.6" width="4" height="2.6" fill="#5ad9ff" opacity=".66"/></pattern>
+    <clipPath id="neonL"><rect x="0" y="16" width="64" height="106"/><rect x="54" y="38" width="44" height="86"/><rect x="86" y="60" width="30" height="62"/></clipPath>
+    <clipPath id="neonR"><rect x="214" y="42" width="52" height="84"/><rect x="254" y="20" width="66" height="106"/><rect x="194" y="78" width="30" height="48"/></clipPath>
+    <pattern id="rain" width="17" height="27" patternUnits="userSpaceOnUse" patternTransform="rotate(14)"><line x1="3" y1="0" x2="1" y2="11" stroke="#cfeeff" stroke-width=".6" opacity=".45"/><line x1="12" y1="13" x2="10.5" y2="21" stroke="#cfeeff" stroke-width=".5" opacity=".3"/></pattern>
+
+    <!-- 02 · Aurora coast -->
+    <linearGradient id="aurSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#02060f"/><stop offset=".45" stop-color="#07182a"/><stop offset=".8" stop-color="#0d3540"/><stop offset="1" stop-color="#12525a"/></linearGradient>
+    <linearGradient id="aurA" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#27e6b0" stop-opacity="0"/><stop offset=".25" stop-color="#2fe8a8" stop-opacity=".85"/><stop offset=".55" stop-color="#4fe7ff" stop-opacity=".9"/><stop offset=".8" stop-color="#8a7dff" stop-opacity=".55"/><stop offset="1" stop-color="#8a7dff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="aurB" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#62ffd0" stop-opacity="0"/><stop offset=".3" stop-color="#62ffd0" stop-opacity=".9"/><stop offset=".62" stop-color="#8ceeff" stop-opacity=".75"/><stop offset="1" stop-color="#8ceeff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="aurSea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b313c"/><stop offset=".5" stop-color="#071c29"/><stop offset="1" stop-color="#02080f"/></linearGradient>
+
+    <!-- 03 · Misty pine lake -->
+    <linearGradient id="lakeSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7593a0"/><stop offset=".45" stop-color="#c5d4d0"/><stop offset=".78" stop-color="#f0d9bf"/><stop offset="1" stop-color="#f6e3c8"/></linearGradient>
+    <linearGradient id="lakeWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d3d8cc"/><stop offset=".28" stop-color="#8fa9a8"/><stop offset=".72" stop-color="#4f7278"/><stop offset="1" stop-color="#233f47"/></linearGradient>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3ead9" stop-opacity="0"/><stop offset=".5" stop-color="#f3ead9" stop-opacity=".62"/><stop offset="1" stop-color="#f3ead9" stop-opacity="0"/></linearGradient>
+    <radialGradient id="lakeSun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff6df" stop-opacity=".95"/><stop offset=".35" stop-color="#ffe9c4" stop-opacity=".5"/><stop offset="1" stop-color="#ffe9c4" stop-opacity="0"/></radialGradient>
+
+    <!-- 04 · Desert dunes -->
+    <linearGradient id="duneSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#142f47"/><stop offset=".38" stop-color="#3d5c72"/><stop offset=".66" stop-color="#d69069"/><stop offset=".86" stop-color="#ffd08e"/><stop offset="1" stop-color="#ffe2ae"/></linearGradient>
+    <radialGradient id="duneSun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff5d6"/><stop offset=".45" stop-color="#ffd88e"/><stop offset="1" stop-color="#ffb866" stop-opacity="0"/></radialGradient>
+    <linearGradient id="dune1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3a05b"/><stop offset="1" stop-color="#b8683c"/></linearGradient>
+    <linearGradient id="dune2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d98a4c"/><stop offset=".55" stop-color="#9d4a28"/><stop offset="1" stop-color="#5c2618"/></linearGradient>
+    <linearGradient id="dune3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c2703b"/><stop offset=".5" stop-color="#7e371f"/><stop offset="1" stop-color="#3a1813"/></linearGradient>
+    <linearGradient id="dune4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a4224"/><stop offset="1" stop-color="#24100e"/></linearGradient>
+
+    <!-- 05 · Bloom in glass -->
+    <radialGradient id="bloomBg" cx=".5" cy=".46" r=".72"><stop offset="0" stop-color="#2b1c1f"/><stop offset=".5" stop-color="#140e12"/><stop offset="1" stop-color="#070608"/></radialGradient>
+    <linearGradient id="petalA" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#9d214e"/><stop offset=".45" stop-color="#ff5e6c"/><stop offset=".85" stop-color="#ffb06b"/><stop offset="1" stop-color="#ffe6ae"/></linearGradient>
+    <linearGradient id="petalB" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#6d1748"/><stop offset=".55" stop-color="#c43a74"/><stop offset="1" stop-color="#ff9d8f"/></linearGradient>
+    <radialGradient id="bloomCore" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff6d8"/><stop offset=".45" stop-color="#ffc76e"/><stop offset="1" stop-color="#ff7a4e" stop-opacity="0"/></radialGradient>
+
+    <!-- 06 · Orbital rings -->
+    <linearGradient id="spaceBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#02040b"/><stop offset=".55" stop-color="#071124"/><stop offset="1" stop-color="#0d1730"/></linearGradient>
+    <radialGradient id="planet" cx=".32" cy=".28" r=".82"><stop offset="0" stop-color="#a4f0ff"/><stop offset=".28" stop-color="#45b9dd"/><stop offset=".62" stop-color="#1c5d8c"/><stop offset="1" stop-color="#06162d"/></radialGradient>
+    <linearGradient id="ringArc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffcf8a" stop-opacity=".25"/><stop offset=".35" stop-color="#8fe8ff" stop-opacity=".95"/><stop offset=".7" stop-color="#e9fbff" stop-opacity=".9"/><stop offset="1" stop-color="#ffcf8a" stop-opacity=".3"/></linearGradient>
+    <radialGradient id="orbGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#48d4ff" stop-opacity=".38"/><stop offset="1" stop-color="#48d4ff" stop-opacity="0"/></radialGradient>
+
+    <!-- 07 · Cloudbreak peaks -->
+    <linearGradient id="peakSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c2137"/><stop offset=".35" stop-color="#2e5878"/><stop offset=".62" stop-color="#cb7f70"/><stop offset=".82" stop-color="#ffc389"/><stop offset="1" stop-color="#ffe6bd"/></linearGradient>
+    <linearGradient id="peakBack" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b8eae"/><stop offset=".55" stop-color="#37587a"/><stop offset="1" stop-color="#223a58"/></linearGradient>
+    <linearGradient id="peakMid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b4765"/><stop offset="1" stop-color="#101f33"/></linearGradient>
+    <linearGradient id="peakCloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe8cc" stop-opacity=".85"/><stop offset="1" stop-color="#d6a48a" stop-opacity=".25"/></linearGradient>
+    <radialGradient id="peakSun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff7dd"/><stop offset=".4" stop-color="#ffd596" stop-opacity=".75"/><stop offset="1" stop-color="#ffb877" stop-opacity="0"/></radialGradient>
+
+    <!-- 08 · Tidal glass -->
+    <linearGradient id="tideBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#03141c"/><stop offset=".5" stop-color="#06222c"/><stop offset="1" stop-color="#020a10"/></linearGradient>
+    <linearGradient id="tideA" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0e6b86" stop-opacity=".1"/><stop offset=".28" stop-color="#27c7e6" stop-opacity=".85"/><stop offset=".58" stop-color="#8df2ff" stop-opacity=".92"/><stop offset=".82" stop-color="#2b8fb4" stop-opacity=".65"/><stop offset="1" stop-color="#0c3f57" stop-opacity=".1"/></linearGradient>
+    <linearGradient id="tideB" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0c5f6a" stop-opacity="0"/><stop offset=".35" stop-color="#36d9c4" stop-opacity=".7"/><stop offset=".7" stop-color="#b7ffe9" stop-opacity=".8"/><stop offset="1" stop-color="#0c5f6a" stop-opacity="0"/></linearGradient>
+    <linearGradient id="tideC" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7c5a2a" stop-opacity="0"/><stop offset=".42" stop-color="#ffd089" stop-opacity=".7"/><stop offset=".72" stop-color="#ffeacc" stop-opacity=".85"/><stop offset="1" stop-color="#7c5a2a" stop-opacity="0"/></linearGradient>
+    <radialGradient id="tideGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#2fd6ee" stop-opacity=".38"/><stop offset="1" stop-color="#2fd6ee" stop-opacity="0"/></radialGradient>
+
+    <!-- 09 · Lighthouse storm -->
+    <linearGradient id="stormSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#040a11"/><stop offset=".45" stop-color="#0d222c"/><stop offset=".8" stop-color="#1b3c42"/><stop offset="1" stop-color="#275057"/></linearGradient>
+    <linearGradient id="stormSea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f333a"/><stop offset=".5" stop-color="#081c24"/><stop offset="1" stop-color="#02090d"/></linearGradient>
+    <linearGradient id="tower" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff6e4"/><stop offset=".55" stop-color="#d9cdb8"/><stop offset="1" stop-color="#7b7468"/></linearGradient>
+    <linearGradient id="beam" x1="1" y1=".5" x2="0" y2=".5"><stop offset="0" stop-color="#ffe0a0" stop-opacity=".62"/><stop offset=".45" stop-color="#ffe0a0" stop-opacity=".2"/><stop offset="1" stop-color="#ffe0a0" stop-opacity="0"/></linearGradient>
+    <radialGradient id="lampGlow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffe2a6" stop-opacity=".8"/><stop offset=".4" stop-color="#ffc66d" stop-opacity=".32"/><stop offset="1" stop-color="#ffc66d" stop-opacity="0"/></radialGradient>
+  </defs>
+
+  <!-- 01 Neon District, After Rain -->
+  <symbol id="art-neon" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#neonSky)"/>
+    <ellipse cx="166" cy="106" rx="118" ry="46" fill="url(#neonHaze)" opacity=".6"/>
+    <g fill="#0f1b35">
+      <rect x="124" y="52" width="20" height="64"/><rect x="146" y="74" width="13" height="42"/>
+      <rect x="172" y="46" width="16" height="70"/><rect x="190" y="78" width="22" height="38"/>
+      <rect x="112" y="86" width="14" height="30"/>
+    </g>
+    <g fill="#59d9ff" opacity=".7">
+      <rect x="180" y="54" width="2" height="3"/><rect x="184" y="62" width="2" height="3"/><rect x="176" y="70" width="2" height="3"/>
+      <rect x="130" y="60" width="2" height="3"/><rect x="136" y="72" width="2" height="3"/><rect x="196" y="86" width="2" height="3"/>
+    </g>
+    <g fill="#ffc56e" opacity=".7"><rect x="152" y="84" width="2" height="3"/><rect x="124" y="72" width="2" height="3"/><rect x="200" y="94" width="2" height="3"/></g>
+    <rect x="0" y="110" width="320" height="14" fill="#3ad4ff" opacity=".1" filter="url(#b6)"/>
+    <!-- left block -->
+    <g fill="#0a1224"><rect x="0" y="16" width="64" height="106"/><rect x="54" y="38" width="44" height="86"/><rect x="86" y="60" width="30" height="62"/></g>
+    <g clip-path="url(#neonL)"><rect x="0" y="16" width="120" height="108" fill="url(#winA)" opacity=".55"/><rect x="54" y="60" width="62" height="64" fill="url(#winB)" opacity=".38"/></g>
+    <g fill="#060b16"><rect x="0" y="56" width="34" height="66"/><rect x="34" y="30" width="30" height="92"/><rect x="64" y="76" width="32" height="46"/></g>
+    <g clip-path="url(#neonL)"><rect x="34" y="30" width="30" height="92" fill="url(#winB)" opacity=".42"/><rect x="0" y="68" width="34" height="54" fill="url(#winA)" opacity=".5"/></g>
+    <!-- neon signs left -->
+    <g filter="url(#glow)">
+      <rect x="92" y="46" width="12" height="42" rx="2" fill="#081120" stroke="#ff5d8e" stroke-width="1.6"/>
+      <path d="M96 52v9M100 52v16M96 66v12M100 72v8" stroke="#ff7aa2" stroke-width="1.4" stroke-linecap="round"/>
+      <rect x="42" y="58" width="28" height="8" rx="1.5" fill="#0b1526" stroke="#ffb14d" stroke-width="1.4"/>
+      <path d="M46 62h6M56 62h9" stroke="#ffc66e" stroke-width="2" stroke-linecap="round"/>
+      <path d="M8 42h26v7H8z" fill="none" stroke="#49dcff" stroke-width="1.5"/>
+      <path d="M12 45.5h5M21 45.5h8" stroke="#77e7ff" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M76 98h18" stroke="#49dcff" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <!-- right block -->
+    <g fill="#0a1326"><rect x="214" y="42" width="52" height="84"/><rect x="254" y="20" width="66" height="106"/><rect x="194" y="78" width="30" height="48"/></g>
+    <g clip-path="url(#neonR)"><rect x="194" y="20" width="126" height="108" fill="url(#winB)" opacity=".48"/><rect x="254" y="46" width="66" height="82" fill="url(#winA)" opacity=".42"/></g>
+    <g fill="#060b17"><rect x="236" y="68" width="30" height="58"/><rect x="266" y="46" width="54" height="80"/></g>
+    <g clip-path="url(#neonR)"><rect x="236" y="68" width="30" height="58" fill="url(#winA)" opacity=".42"/><rect x="266" y="60" width="54" height="66" fill="url(#winB)" opacity=".34"/></g>
+    <!-- neon signs right -->
+    <g filter="url(#glow)">
+      <rect x="238" y="52" width="50" height="12" rx="2" fill="#0a1526" stroke="#46dcff" stroke-width="1.6"/>
+      <path d="M244 58h8M256 58h12M272 58h10" stroke="#8cebff" stroke-width="2.2" stroke-linecap="round"/>
+      <rect x="276" y="74" width="11" height="34" rx="2" fill="#0b1422" stroke="#ff6b8f" stroke-width="1.5"/>
+      <path d="M281.5 80v9M281.5 93v10" stroke="#ff97b3" stroke-width="2" stroke-linecap="round"/>
+      <path d="M296 84v22M301 88v14" stroke="#ffb85c" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <!-- far traffic glow -->
+    <circle cx="152" cy="113" r="2.4" fill="#ff5c5c" filter="url(#glow)"/>
+    <circle cx="160" cy="114" r="1.8" fill="#ffe1a3" filter="url(#glow)"/>
+    <!-- street -->
+    <polygon points="118,116 204,116 320,180 0,180" fill="url(#neonRoad)"/>
+    <g filter="url(#b3)" opacity=".85">
+      <rect x="62" y="118" width="13" height="52" fill="#2dd9ff" opacity=".45"/>
+      <rect x="242" y="120" width="15" height="54" fill="#ff5d8f" opacity=".4"/>
+      <rect x="282" y="124" width="8" height="46" fill="#ffb14d" opacity=".42"/>
+      <rect x="148" y="118" width="9" height="58" fill="#6fe6ff" opacity=".3"/>
+      <rect x="100" y="122" width="6" height="42" fill="#ffb14d" opacity=".38"/>
+    </g>
+    <g opacity=".55">
+      <path d="M124 132h72M112 144h96M96 158h128M72 172h176" stroke="#bfefff" stroke-width=".7" opacity=".22"/>
+      <path d="M76 126l-8 48M92 126l-6 40M236 126l10 48M252 128l8 36M170 124v38" stroke="#bfefff" stroke-width=".6" opacity=".16"/>
+      <path d="M66 128v34M88 128v28M238 128v32M262 130v30M144 124v40M160 124v44" stroke="#6fe6ff" stroke-width="1.6" stroke-linecap="round" opacity=".35"/>
+    </g>
+    <rect x="0" y="0" width="320" height="180" fill="url(#rain)" opacity=".3"/>
+    <rect x="0" y="0" width="320" height="180" fill="none"/>
+  </symbol>
+
+  <!-- 02 Aurora over Quiet Coast -->
+  <symbol id="art-aurora" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#aurSky)"/>
+    <g fill="#d9f4ff">
+      <circle cx="22" cy="18" r=".9"/><circle cx="58" cy="32" r=".6" opacity=".7"/><circle cx="96" cy="14" r=".8"/><circle cx="132" cy="36" r=".6" opacity=".6"/>
+      <circle cx="172" cy="16" r=".9"/><circle cx="206" cy="30" r=".6" opacity=".7"/><circle cx="242" cy="12" r=".8"/><circle cx="282" cy="26" r=".7"/><circle cx="306" cy="48" r=".5"/>
+      <circle cx="38" cy="52" r=".5" opacity=".6"/><circle cx="286" cy="62" r=".6" opacity=".7"/><circle cx="118" cy="8" r=".5"/><circle cx="228" cy="44" r=".5" opacity=".6"/>
+    </g>
+    <g fill="none" stroke-linecap="round">
+      <path d="M-24 52 C 42 18 86 84 156 46 S 262 16 344 44" stroke="url(#aurA)" stroke-width="26" opacity=".62" filter="url(#b6)"/>
+      <path d="M-12 72 C 54 40 110 104 190 68 S 286 42 344 66" stroke="url(#aurB)" stroke-width="15" opacity=".62" filter="url(#b6)"/>
+      <path d="M-24 52 C 42 18 86 84 156 46 S 262 16 344 44" stroke="url(#aurA)" stroke-width="5" opacity=".75" filter="url(#b1)"/>
+      <path d="M-12 72 C 54 40 110 104 190 68 S 286 42 344 66" stroke="url(#aurB)" stroke-width="2.2" opacity=".8"/>
+      <path d="M24 34 C 70 26 96 58 140 48" stroke="#b8ffe4" stroke-width="1.2" opacity=".55"/>
+    </g>
+    <!-- mountains -->
+    <path d="M0 118 L34 104 L58 110 L92 90 L118 106 L150 92 L176 108 L208 96 L240 110 L272 98 L300 108 L320 100 L320 140 L0 140 Z" fill="#0a202b"/>
+    <path d="M0 124 L28 104 L44 112 L66 92 L82 106 L100 98 L118 114 L146 122 L170 112 L200 122 L236 108 L262 120 L296 104 L320 114 L320 142 L0 142 Z" fill="#06141d"/>
+    <path d="M28 104 L34 107 L31 108 L37 113 L31 112 L20 121 Z M66 92 L73 100 L68 99 L71 104 L62 101 Z M296 104 L303 100 L300 107 L308 113 L295 118 Z" fill="#9fd7d8" opacity=".55"/>
+    <!-- water -->
+    <rect x="0" y="128" width="320" height="52" fill="url(#aurSea)"/>
+    <path d="M0 128 H320" stroke="#8be9e0" stroke-width=".8" opacity=".35"/>
+    <g filter="url(#b3)" opacity=".55">
+      <rect x="54" y="131" width="46" height="3" fill="#48f0b8"/><rect x="118" y="134" width="72" height="2.5" fill="#5be6f2"/><rect x="204" y="131" width="42" height="3" fill="#8ceeff"/>
+      <rect x="88" y="140" width="60" height="2" fill="#48f0b8" opacity=".7"/><rect x="172" y="142" width="44" height="2" fill="#8ceeff" opacity=".7"/>
+    </g>
+    <g stroke="#9ff1e8" stroke-width=".7" opacity=".4"><path d="M18 140h46M96 148h64M206 146h50M36 158h72M146 162h58M248 156h44"/></g>
+    <!-- headland + cabin -->
+    <path d="M0 180 L0 142 L22 136 L44 144 L58 152 L70 162 L82 180 Z" fill="#03090e"/>
+    <path d="M246 180 L262 148 L286 138 L320 130 L320 180 Z" fill="#03090e"/>
+    <rect x="277" y="128" width="11" height="8" fill="#0a1116"/>
+    <path d="M275 128 L282.5 122 L290 128 Z" fill="#0a1116"/>
+    <rect x="282" y="130" width="3" height="3" fill="#ffd47a"/>
+    <circle cx="283.5" cy="131.5" r="7" fill="#ffc66d" opacity=".3" filter="url(#b3)"/>
+    <path d="M282 139v14M286 140v10" stroke="#ffc66d" stroke-width="1.4" opacity=".35" stroke-linecap="round"/>
+    <path d="M12 150l4-18 3 12 4-10 3 18M30 146l3-12 3 12" stroke="#03090e" stroke-width="2" fill="none" stroke-linejoin="round"/>
+  </symbol>
+
+  <!-- 03 Misty Pine Lake -->
+  <symbol id="art-lake" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#lakeSky)"/>
+    <circle cx="226" cy="70" r="56" fill="url(#lakeSun)"/>
+    <circle cx="226" cy="70" r="11" fill="#fff3d6" opacity=".9"/>
+    <path d="M0 96 C 30 88 48 72 76 80 C 96 62 122 72 142 88 C 168 76 190 86 214 92 C 240 82 262 92 284 96 C 300 90 312 92 320 96 L320 118 L0 118 Z" fill="#93aeb0" opacity=".55"/>
+    <path d="M0 104 C 28 94 56 92 82 82 C 104 96 128 98 154 90 C 178 100 210 102 238 92 C 262 102 292 100 320 94 L320 122 L0 122 Z" fill="#64858c" opacity=".75"/>
+    <rect x="0" y="100" width="320" height="24" fill="url(#mist)"/>
+    <path d="M0 118 C 38 104 62 112 92 98 C 118 108 144 106 170 96 C 202 110 228 106 258 98 C 284 108 304 108 320 104 L320 130 L0 130 Z" fill="#35565f"/>
+    <rect x="0" y="112" width="320" height="20" fill="url(#mist)" opacity=".8"/>
+    <!-- lake -->
+    <rect x="0" y="126" width="320" height="54" fill="url(#lakeWater)"/>
+    <ellipse cx="226" cy="134" rx="10" ry="36" fill="#ffe6c2" opacity=".45" filter="url(#b3)"/>
+    <path d="M0 126 H320" stroke="#e9efe6" stroke-width=".9" opacity=".5"/>
+    <g fill="#28494f" opacity=".55">
+      <path d="M0 140 L24 134 L44 140 L58 136 L72 142 L96 137 L120 142 L146 138 L178 142 L320 140 L320 150 L0 150 Z"/>
+    </g>
+    <g fill="#3d6066" opacity=".5">
+      <path d="M0 152 L32 147 L58 152 L90 148 L118 153 L150 149 L182 153 L222 148 L254 153 L290 149 L320 152 L320 160 L0 160 Z"/>
+    </g>
+    <g filter="url(#b3)" opacity=".45"><rect x="210" y="130" width="32" height="2" fill="#ffe8c6"/><rect x="214" y="138" width="22" height="1.6" fill="#ffe8c6"/><rect x="208" y="146" width="30" height="1.4" fill="#ffe8c6"/><rect x="216" y="154" width="16" height="1.2" fill="#ffe8c6"/></g>
+    <g stroke="#d9e6df" stroke-width=".6" opacity=".5"><path d="M38 134h28M92 136h36M130 142h42M56 150h50M162 150h28M246 144h34M196 160h46M26 164h42"/></g>
+    <!-- pine shores -->
+    <g fill="#122c31">
+      <path d="M0 128 L0 72 L5 88 L9 70 L14 92 L19 78 L24 100 L28 88 L34 110 L38 100 L44 122 L48 112 L54 128 Z"/>
+      <path d="M270 128 L276 110 L280 120 L286 98 L291 112 L296 86 L301 104 L306 78 L311 98 L316 88 L320 100 L320 128 Z" opacity=".85"/>
+    </g>
+    <g fill="#1b3d41" opacity=".9">
+      <path d="M18 128 L24 100 L28 112 L35 88 L40 108 L46 94 L52 118 L58 108 L64 128 Z"/>
+      <path d="M236 128 L242 110 L247 118 L253 100 L259 114 L266 128 Z"/>
+    </g>
+    <g fill="#0a1d22" opacity=".8">
+      <path d="M0 180 L0 154 L48 150 L118 156 L196 152 L262 158 L320 152 L320 180 Z"/>
+    </g>
+    <path d="M0 156 C 60 150 110 158 170 155 C 220 152 270 158 320 154" stroke="#d7e6e0" stroke-width=".7" fill="none" opacity=".35"/>
+  </symbol>
+
+  <!-- 04 Dunes at Golden Hour -->
+  <symbol id="art-dunes" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#duneSky)"/>
+    <circle cx="212" cy="88" r="52" fill="url(#duneSun)"/>
+    <circle cx="212" cy="88" r="15" fill="#fff1cc"/>
+    <g fill="#ffe9c4" opacity=".35"><ellipse cx="96" cy="52" rx="58" ry="4"/><ellipse cx="246" cy="42" rx="40" ry="2.6"/><ellipse cx="160" cy="64" rx="34" ry="2.2"/></g>
+    <path d="M0 96 C 40 88 74 92 108 96 C 140 88 180 92 214 96 C 250 90 286 92 320 96 L320 180 L0 180 Z" fill="url(#dune1)"/>
+    <path d="M0 108 C 34 94 70 100 104 108 C 140 116 168 96 208 100 C 246 104 282 114 320 104 L320 180 L0 180 Z" fill="url(#dune2)"/>
+    <path d="M0 128 C 44 114 86 112 120 120 C 152 128 174 142 214 132 C 244 124 280 122 320 130 L320 180 L0 180 Z" fill="url(#dune3)"/>
+    <path d="M0 180 L0 150 C 40 138 76 136 112 146 C 146 156 174 168 214 158 C 252 148 288 144 320 150 L320 180 Z" fill="url(#dune4)"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M0 108 C 34 94 70 100 104 108 C 140 116 168 96 208 100 C 246 104 282 114 320 104" stroke="#ffd79a" stroke-width="1" opacity=".55"/>
+      <path d="M0 128 C 44 114 86 112 120 120 C 152 128 174 142 214 132 C 244 124 280 122 320 130" stroke="#ffbd7c" stroke-width=".9" opacity=".5"/>
+      <path d="M0 150 C 40 138 76 136 112 146 C 146 156 174 168 214 158 C 252 148 288 144 320 150" stroke="#e59a5c" stroke-width=".8" opacity=".4"/>
+    </g>
+    <path d="M104 108 C 140 116 168 96 208 100 C 180 104 150 112 128 126 Z" fill="#4f2015" opacity=".3"/>
+    <path d="M214 132 C 244 124 280 122 320 130 L320 146 C 284 138 246 140 214 146 Z" fill="#2c120e" opacity=".28"/>
+    <!-- caravan for scale -->
+    <g fill="#2a120f" stroke="#2a120f" stroke-linecap="round">
+      <path d="M156 99.5 q2.5-3.4 5 0 q2-3 4.2.2 l1 2.2 h-11 z" stroke="none"/>
+      <path d="M159 101v3.4M162 101v3.4M165 101v3.4" stroke-width=".7"/>
+      <path d="M170 101 q2.2-3 4.4 0 q2-2.6 3.8.2 l.8 1.8 h-9.6 z" stroke="none"/>
+      <path d="M172.6 102.2v3M175.4 102.2v3M178 102.2v3" stroke-width=".6"/>
+      <path d="M183 101.5 l1.4-2.4 1.2 3 .8-1 .1 2.4 h-3.8z" stroke="none"/>
+      <path d="M164 100.6l5-1.6M178 102l4-1.4" stroke-width=".5" fill="none"/>
+    </g>
+    <g stroke="#3a1a12" stroke-width=".9" fill="none" opacity=".7" stroke-linecap="round">
+      <path d="M42 146l-3-9M44 146l1-8M46 146l4-6M60 143l-2-6M62 143l3-5M286 150l-2-8M288 150l3-7M290 150l5-5"/>
+      <path d="M52 140h20M290 146h18" opacity=".35"/>
+    </g>
+    <rect x="0" y="0" width="320" height="180" fill="none"/>
+  </symbol>
+
+  <!-- 05 Bloom in Glass -->
+  <symbol id="art-bloom" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#bloomBg)"/>
+    <circle cx="160" cy="92" r="78" fill="#ff7a4e" opacity=".1" filter="url(#b12)"/>
+    <g fill="none" stroke="#ffd6a8" opacity=".14">
+      <circle cx="160" cy="92" r="62"/><circle cx="160" cy="92" r="84" stroke-dasharray="1 7"/><circle cx="160" cy="92" r="104" opacity=".6"/>
+    </g>
+    <g transform="translate(160 94)">
+      <g fill="url(#petalB)" opacity=".5" stroke="#ffb6a0" stroke-opacity=".28" stroke-width=".7">
+        <path d="M0 4 C -30 -20 -38 -58 -8 -82 C 22 -62 26 -24 0 4 Z" transform="rotate(15) scale(1.08)"/>
+        <path d="M0 4 C -30 -20 -38 -58 -8 -82 C 22 -62 26 -24 0 4 Z" transform="rotate(135) scale(1.08)"/>
+        <path d="M0 4 C -30 -20 -38 -58 -8 -82 C 22 -62 26 -24 0 4 Z" transform="rotate(255) scale(1.08)"/>
+      </g>
+      <g fill="url(#petalA)" opacity=".66" stroke="#ffd1a6" stroke-opacity=".32" stroke-width=".7">
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(0)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(30)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(60)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(90)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(120)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(150)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(180)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(210)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(240)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(270)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(300)"/>
+        <path d="M0 4 C -27 -16 -33 -54 -6 -78 C 19 -58 23 -22 0 4 Z" transform="rotate(330)"/>
+      </g>
+      <g fill="url(#petalA)" opacity=".84" stroke="#fff0cf" stroke-opacity=".4" stroke-width=".6">
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(15)"/>
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(75)"/>
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(135)"/>
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(195)"/>
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(255)"/>
+        <path d="M0 4 C -19 -10 -22 -38 -3 -55 C 14 -40 15 -14 0 4 Z" transform="rotate(315)"/>
+      </g>
+      <g fill="#ffd58f" opacity=".56">
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(0)"/>
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(60)"/>
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(120)"/>
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(180)"/>
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(240)"/>
+        <path d="M0 2 C -10 -6 -12 -24 -1 -34 C 8 -24 8 -8 0 2 Z" transform="rotate(300)"/>
+      </g>
+      <circle r="14" fill="url(#bloomCore)" filter="url(#glow)"/>
+      <circle r="4.5" fill="#fff3d4"/>
+    </g>
+    <g fill="#ffd48c">
+      <circle cx="42" cy="44" r="1.2" opacity=".65"/><circle cx="272" cy="52" r="1" opacity=".55"/><circle cx="62" cy="136" r=".9" opacity=".45"/>
+      <circle cx="264" cy="132" r="1.3" opacity=".6"/><circle cx="286" cy="96" r=".8" opacity=".4"/><circle cx="34" cy="96" r=".8" opacity=".45"/><circle cx="220" cy="30" r=".8" opacity=".45"/>
+    </g>
+  </symbol>
+
+  <!-- 06 Orbital Rings -->
+  <symbol id="art-orbital" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#spaceBg)"/>
+    <ellipse cx="86" cy="96" rx="118" ry="86" fill="url(#orbGlow)" opacity=".55"/>
+    <ellipse cx="286" cy="36" rx="72" ry="46" fill="#ffb05c" opacity=".08" filter="url(#b12)"/>
+    <g fill="#e9f4ff">
+      <circle cx="14" cy="22" r=".8"/><circle cx="46" cy="14" r=".5" opacity=".7"/><circle cx="74" cy="36" r=".7"/><circle cx="36" cy="62" r=".5" opacity=".6"/><circle cx="108" cy="18" r=".6"/>
+      <circle cx="198" cy="22" r=".9"/><circle cx="226" cy="44" r=".5" opacity=".7"/><circle cx="262" cy="18" r=".7"/><circle cx="288" cy="70" r=".6"/><circle cx="300" cy="98" r=".8"/>
+      <circle cx="242" cy="112" r=".6" opacity=".7"/><circle cx="218" cy="150" r=".8"/><circle cx="288" cy="150" r=".5"/><circle cx="22" cy="146" r=".7" opacity=".6"/><circle cx="78" cy="166" r=".5"/>
+      <circle cx="176" cy="76" r=".5" opacity=".6"/><circle cx="272" cy="90" r=".5"/><circle cx="136" cy="14" r=".5" opacity=".5"/>
+    </g>
+    <g fill="none" stroke-linecap="round">
+      <ellipse cx="132" cy="104" rx="118" ry="31" transform="rotate(-18 132 104)" stroke="#8fe7ff" stroke-width=".7" opacity=".25"/>
+      <ellipse cx="132" cy="104" rx="128" ry="36" transform="rotate(-18 132 104)" stroke="#8fe7ff" stroke-width=".6" opacity=".16"/>
+      <ellipse cx="132" cy="104" rx="98" ry="23" transform="rotate(-18 132 104)" stroke="#ffcf8a" stroke-width="1" opacity=".4"/>
+    </g>
+    <g transform="rotate(-18 132 104)">
+      <ellipse cx="132" cy="104" rx="108" ry="26" fill="none" stroke="url(#ringArc)" stroke-width="3.4" opacity=".9"/>
+      <ellipse cx="132" cy="104" rx="113" ry="28.4" fill="none" stroke="#bfefff" stroke-width=".8" opacity=".5"/>
+    </g>
+    <circle cx="132" cy="104" r="62" fill="url(#planet)"/>
+    <path d="M132 42 A62 62 0 0 1 132 166 C 168 152 190 126 188 96 C 186 72 168 52 132 42 Z" fill="#020711" opacity=".55"/>
+    <g fill="none" stroke="#dff8ff" opacity=".16">
+      <path d="M80 84 C 106 74 154 72 186 84"/><path d="M74 104 C 104 94 158 92 194 106"/><path d="M82 126 C 110 116 154 116 182 126"/>
+    </g>
+    <circle cx="132" cy="104" r="62" fill="none" stroke="#9deeff" stroke-width="1.2" opacity=".42"/>
+    <ellipse cx="132" cy="104" rx="64.5" ry="64.5" fill="none" stroke="#7fe4ff" stroke-width="2.4" opacity=".16" filter="url(#b3)"/>
+    <g transform="rotate(-18 132 104)">
+      <ellipse cx="132" cy="104" rx="108" ry="26" fill="none" stroke="url(#ringArc)" stroke-width="3.8" stroke-dasharray="248 248"/>
+      <ellipse cx="132" cy="104" rx="99" ry="22.6" fill="none" stroke="#ffe2b8" stroke-width="1.1" stroke-dasharray="225 225" opacity=".65"/>
+    </g>
+    <circle cx="270" cy="40" r="9" fill="#ead9c4"/>
+    <path d="M270 31 A9 9 0 0 1 270 49 C 262 45 264 35 270 31 Z" fill="#463a34" opacity=".65"/>
+    <circle cx="270" cy="40" r="9" fill="none" stroke="#fff2e0" stroke-width=".8" opacity=".4"/>
+  </symbol>
+
+  <!-- 07 Cloudbreak Peaks -->
+  <symbol id="art-peaks" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#peakSky)"/>
+    <circle cx="182" cy="92" r="66" fill="url(#peakSun)"/>
+    <g opacity=".5" fill="#ffe6c6"><ellipse cx="62" cy="62" rx="54" ry="3"/><ellipse cx="260" cy="48" rx="46" ry="2.4"/><ellipse cx="110" cy="82" rx="32" ry="2"/></g>
+    <!-- back range -->
+    <path d="M0 128 L26 108 L44 114 L74 84 L96 104 L116 66 L140 96 L162 84 L186 102 L210 72 L238 100 L262 76 L286 104 L304 92 L320 106 L320 180 L0 180 Z" fill="url(#peakBack)"/>
+    <g fill="#ffe4c6" opacity=".72">
+      <path d="M116 66 L128 82 L120 80 L114 86 L108 80 Z"/><path d="M210 72 L222 86 L214 84 L208 90 L202 84 Z"/><path d="M74 84 L84 94 L78 93 L72 98 L66 92 Z"/><path d="M262 76 L272 88 L265 86 L260 92 L254 86 Z"/>
+    </g>
+    <g fill="#1c3552" opacity=".62">
+      <path d="M116 66 L128 82 L114 86 L104 112 L84 130 L128 140 L140 96 Z"/><path d="M210 72 L222 86 L208 90 L200 124 L188 138 L238 142 L238 100 Z"/><path d="M74 84 L84 94 L72 98 L62 122 L46 134 L96 142 L96 104 Z"/>
+    </g>
+    <!-- sea of clouds -->
+    <g filter="url(#b6)">
+      <ellipse cx="58" cy="136" rx="76" ry="15" fill="url(#peakCloud)"/>
+      <ellipse cx="176" cy="139" rx="96" ry="15" fill="url(#peakCloud)"/>
+      <ellipse cx="292" cy="134" rx="72" ry="15" fill="url(#peakCloud)"/>
+    </g>
+    <g fill="#ffe9d0" opacity=".55" filter="url(#b3)"><ellipse cx="44" cy="128" rx="34" ry="5"/><ellipse cx="130" cy="146" rx="44" ry="5"/><ellipse cx="236" cy="140" rx="42" ry="5"/><ellipse cx="300" cy="126" rx="28" ry="4"/></g>
+    <!-- front ridge -->
+    <path d="M0 180 L0 152 L28 144 L52 150 L78 138 L104 150 L132 156 L160 168 L190 160 L216 170 L250 158 L284 148 L320 156 L320 180 Z" fill="url(#peakMid)"/>
+    <path d="M0 152 L28 144 L52 150 L78 138 L104 150 L132 156 L96 162 L50 160 L0 166 Z" fill="#7fa2bf" opacity=".28"/>
+    <path d="M78 138 L88 142 L80 144 L86 148 L72 146 L66 150 Z M250 158 L262 152 L258 158 L268 158 L254 166 Z" fill="#ffe6d0" opacity=".55"/>
+    <g fill="#09131f">
+      <path d="M0 180 L0 162 L30 160 L58 164 L84 170 L104 180 Z"/>
+      <path d="M276 180 L286 168 L300 166 L312 160 L320 158 L320 180 Z"/>
+      <path d="M14 166l3-11 3 9 3-8 3 10zM38 168l3-9 3 8 3-7 3 9z"/>
+    </g>
+    <path d="M40 180 L54 171 L72 174 L90 170 L112 178 L128 180 Z" fill="#0b1622" opacity=".85"/>
+  </symbol>
+
+  <!-- 08 Tidal Glass -->
+  <symbol id="art-tide" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#tideBg)"/>
+    <ellipse cx="126" cy="70" rx="150" ry="80" fill="url(#tideGlow)" opacity=".8"/>
+    <circle cx="258" cy="44" r="56" fill="#ffcd8c" opacity=".08" filter="url(#b12)"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M-30 154 C 42 72 92 164 162 104 C 208 64 256 74 350 42" stroke="url(#tideA)" stroke-width="44" opacity=".25" filter="url(#b12)"/>
+      <path d="M-20 44 C 64 96 108 22 186 64 C 236 90 272 122 340 96" stroke="url(#tideB)" stroke-width="22" opacity=".3" filter="url(#b12)"/>
+      <path d="M-30 154 C 42 72 92 164 162 104 C 208 64 256 74 350 42" stroke="url(#tideA)" stroke-width="26" opacity=".8"/>
+      <path d="M-20 44 C 64 96 108 22 186 64 C 236 90 272 122 340 96" stroke="url(#tideB)" stroke-width="11" opacity=".72"/>
+      <path d="M-30 172 C 58 122 108 184 182 136 C 236 102 276 108 350 82" stroke="url(#tideC)" stroke-width="6" opacity=".7"/>
+      <path d="M20 118 C 78 74 112 130 172 92 C 216 64 256 58 312 38" stroke="url(#tideA)" stroke-width="3.2" opacity=".85"/>
+      <path d="M-20 44 C 64 96 108 22 186 64 C 236 90 272 122 340 96" stroke="#d7fff7" stroke-width="1.1" opacity=".55"/>
+      <path d="M-30 154 C 42 72 92 164 162 104 C 208 64 256 74 350 42" stroke="#c6f6ff" stroke-width="1.2" opacity=".5"/>
+    </g>
+    <g fill="none" stroke="#e6fcff" stroke-linecap="round" opacity=".5">
+      <path d="M68 124 C 82 110 96 114 104 122" stroke-width="1"/><path d="M198 78 C 212 68 226 68 236 76" stroke-width=".9"/>
+      <path d="M250 88 C 262 88 270 94 276 100" stroke-width=".8"/><path d="M118 60 C 130 52 142 54 150 60" stroke-width=".7"/>
+    </g>
+    <g fill="#dffaff">
+      <circle cx="84" cy="142" r="1.4" opacity=".7"/><circle cx="150" cy="118" r="1" opacity=".6"/><circle cx="238" cy="72" r="1.2" opacity=".7"/>
+      <circle cx="286" cy="52" r=".9" opacity=".6"/><circle cx="52" cy="96" r=".9" opacity=".5"/><circle cx="196" cy="146" r="1.1" opacity=".5"/>
+    </g>
+  </symbol>
+
+  <!-- 09 Lighthouse in the Storm -->
+  <symbol id="art-storm" viewBox="0 0 320 180">
+    <rect width="320" height="180" fill="url(#stormSky)"/>
+    <g fill="#061019" filter="url(#b6)">
+      <ellipse cx="56" cy="34" rx="78" ry="26"/><ellipse cx="164" cy="52" rx="66" ry="20"/><ellipse cx="282" cy="26" rx="70" ry="24"/>
+    </g>
+    <g fill="#4f7a80" opacity=".2" filter="url(#b6)"><ellipse cx="96" cy="58" rx="50" ry="8"/><ellipse cx="224" cy="70" rx="58" ry="7"/><ellipse cx="20" cy="84" rx="40" ry="6"/></g>
+    <!-- beams -->
+    <polygon points="278,54 0,6 0,82" fill="url(#beam)" opacity=".85"/>
+    <polygon points="292,54 320,32 320,64" fill="url(#beam)" opacity=".4" transform="rotate(180 306 48)"/>
+    <ellipse cx="286" cy="55" rx="44" ry="40" fill="url(#lampGlow)"/>
+    <!-- sea -->
+    <rect x="0" y="122" width="320" height="58" fill="url(#stormSea)"/>
+    <path d="M0 122 H320" stroke="#6aa3a6" stroke-width=".8" opacity=".35"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M0 134 C 30 126 52 140 86 132 C 118 124 142 140 174 132 C 206 124 232 138 264 132" stroke="#7fb1b5" stroke-width="1.2" opacity=".35"/>
+      <path d="M0 148 C 34 140 64 154 100 146 C 134 138 160 152 196 146 C 228 140 256 150 286 146" stroke="#5f9199" stroke-width="1.2" opacity=".3"/>
+      <path d="M0 164 C 40 156 72 168 112 162 C 150 156 186 168 224 162 C 256 156 288 166 320 160" stroke="#4d7c85" stroke-width="1.4" opacity=".3"/>
+      <path d="M22 138 q10-5 20 0M126 140 q9-5 18 0M200 150 q9-4 18 0M74 158 q10-5 20 0M158 168 q10-5 20 0" stroke="#c9ecea" stroke-width="1" opacity=".4"/>
+    </g>
+    <!-- warm reflection -->
+    <g fill="#ffd388" opacity=".5">
+      <rect x="280" y="132" width="14" height="2" rx="1" filter="url(#b1)"/><rect x="283" y="141" width="10" height="1.6" rx=".8" filter="url(#b1)"/><rect x="277" y="151" width="16" height="1.4" rx=".7" opacity=".6" filter="url(#b1)"/><rect x="284" y="162" width="8" height="1.2" rx=".6" opacity=".5"/>
+    </g>
+    <!-- cliff -->
+    <path d="M320 180 L320 96 L312 102 L300 100 L292 116 L282 124 L270 136 L262 152 L250 162 L242 180 Z" fill="#050b10"/>
+    <path d="M320 96 L312 102 L300 100 L292 116 L304 114 L316 118 L320 112 Z" fill="#1a2e35" opacity=".7"/>
+    <!-- lighthouse -->
+    <path d="M279 124 L293 124 L296 66 L276 66 Z" fill="url(#tower)"/>
+    <path d="M278 96 L294.2 96 L295.2 82 L277.2 82 Z" fill="#b64b42"/>
+    <path d="M280.6 112 L292.5 112 L293.3 102 L279.8 102 Z" fill="#b64b42" opacity=".85"/>
+    <rect x="272" y="62" width="28" height="5" rx="1" fill="#0a1117"/>
+    <rect x="277" y="49" width="18" height="13" fill="#ffd383"/>
+    <path d="M279.5 49v13M282.5 49v13M285.5 49v13M288.5 49v13M291.5 49v13" stroke="#3a2c1a" stroke-width=".9"/>
+    <rect x="276" y="47" width="20" height="3" rx="1" fill="#0a1117"/>
+    <path d="M275 47 L286 36 L297 47 Z" fill="#0a1117"/>
+    <path d="M286 36 V31" stroke="#0a1117" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="283" y="58" width="6" height="5" rx="3" fill="#fff0c4" filter="url(#glow)"/>
+    <path d="M273 132 L299 132 L302 140 L270 140 Z" fill="#050b10"/>
+    <!-- rain -->
+    <g stroke="#cfe9ee" stroke-width=".6" opacity=".3" stroke-linecap="round">
+      <path d="M24 18l-8 22M58 42l-9 24M94 16l-8 20M128 52l-9 24M164 24l-8 22M198 60l-9 24M232 18l-8 22M264 86l-7 18M14 90l-8 22M88 96l-8 22M150 96l-8 22M218 104l-7 20M48 128l-7 18"/>
+    </g>
+    <path d="M0 0 H320 V180 H0 Z" fill="none"/>
+  </symbol>
+</svg>
+
+<!-- ============================ APP WINDOW ============================ -->
+<main class="app" id="app" aria-label="Wallpaper AI — History">
+
+  <!-- left icon rail -->
+  <nav class="rail" aria-label="Primary navigation">
+    <div class="brand" title="Wallpaper AI" aria-label="Wallpaper AI">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3.5 16.2l5-4.6 4.2 3.8 3.1-2.8 4.7 4.2"/><circle cx="16.4" cy="9.2" r="1.4"/></svg>
+    </div>
+    <div class="rail-nav">
+      <button class="rail-item" data-nav="Generate" title="Generate" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9-1.9 4.9-1.9-4.9-4.9-1.9 4.9-1.9z"/><path d="M18.6 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>
+        <span>Generate</span>
+      </button>
+      <button class="rail-item" data-nav="Schedules" title="Schedules" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 13.5v3l2 1.2"/></svg>
+        <span>Schedules</span>
+      </button>
+      <button class="rail-item is-active" data-nav="History" title="History" aria-current="page" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.8 15.8l4.7-4.3 3.8 3.4 3.1-2.7 4.8 4.3"/><circle cx="15.8" cy="9" r="1.4"/></svg>
+        <span>History</span>
+      </button>
+      <button class="rail-item" data-nav="Settings" title="Settings" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h10M18 17h2"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="17" r="2"/></svg>
+        <span>Settings</span>
+      </button>
+      <button class="rail-item" data-nav="Status &amp; Logs" title="Status &amp; Logs" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12.5h4l2.4-6 4 12 2.4-6h6.2"/></svg>
+        <span>Status</span>
+      </button>
+      <button class="rail-item" data-nav="Weather" title="Weather (coming later)" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 18.5h9.6a3.6 3.6 0 0 0 .7-7.1 5.3 5.3 0 0 0-10.2-1A4.1 4.1 0 0 0 7.2 18.5z"/></svg>
+        <span>Weather</span>
+      </button>
+    </div>
+    <div class="rail-foot" title="On-device generation. No cloud, no account." aria-label="On-device generation. No cloud, no account.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+    </div>
+  </nav>
+
+  <div class="shell">
+    <!-- header -->
+    <header class="head">
+      <div class="head-copy">
+        <div class="title-row">
+          <h1>History</h1>
+          <span class="count" id="count" aria-live="polite">24 generations · 412 MB on disk</span>
+        </div>
+        <div class="hint">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h16v10.2a1.8 1.8 0 0 1-1.8 1.8H5.8A1.8 1.8 0 0 1 4 18.7z"/><path d="M3 4.5h18v4H3zM9.5 12.5h5"/></svg>
+          <span>Oldest auto-removed beyond limit 100</span>
+          <span class="dot">·</span>
+          <button class="link" id="limitLink" type="button">Storage settings</button>
+        </div>
+      </div>
+      <div class="head-tools">
+        <label class="search" id="searchBox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.6 15.6L20 20"/></svg>
+          <input id="search" type="search" placeholder="Search by prompt…" aria-label="Search wallpapers by prompt" autocomplete="off" spellcheck="false">
+          <kbd class="kbd" aria-hidden="true">/</kbd>
+          <button class="search-clear" id="searchClear" type="button" aria-label="Clear search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </label>
+        <button class="btn" id="openFolder" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.2a2 2 0 0 1 2-2h4l2 2.3h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>
+          Open folder
+        </button>
+      </div>
+    </header>
+
+    <!-- gallery + inspector -->
+    <section class="stage" aria-label="Wallpaper gallery">
+      <div class="gallery-col">
+        <div class="gallery-scroll" id="galleryScroll" tabindex="-1">
+          <div class="grid" id="grid" role="list" aria-label="Generated wallpapers"></div>
+          <div class="empty" id="empty" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.6 15.6L20 20M8.4 10.8h4.8"/></svg>
+            <h2 id="emptyTitle">No wallpapers match that search</h2>
+            <p id="emptyText">Try a subject, a style or a model name.</p>
+            <button class="btn" id="emptyAction" type="button">Clear search</button>
+          </div>
+        </div>
+      </div>
+      <aside class="inspector" id="inspector" aria-label="Selected wallpaper details"></aside>
+    </section>
+
+    <!-- persistent backend monitor -->
+    <footer class="monitor" aria-label="Backend monitor">
+      <div class="mon-id" title="Service #4820 and inference worker #9136">
+        <span class="mon-led" aria-hidden="true"></span>
+        <span class="mon-title">Backend monitor</span>
+      </div>
+      <div class="mon-metrics" role="group" aria-label="Backend resource use">
+        <span class="metric"><span class="k">CPU</span><span class="v">1.8%</span></span>
+        <span class="metric"><span class="k">RAM</span><span class="v">214 MB</span></span>
+        <span class="metric"><span class="k">Private</span><span class="v">188 MB</span></span>
+        <span class="metric"><span class="k">Disk I/O</span><span class="v">36 KB/s</span></span>
+        <span class="metric"><span class="k">GPU</span><span class="v quiet">0.0%</span></span>
+        <span class="metric"><span class="k">Install size</span><span class="v">1.65 GB</span></span>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</main>
+
+<script>
+(function(){
+  'use strict';
+
+  var NEG = 'blurry, low contrast, oversaturated, text, watermark, jpeg artifacts';
+  var MODELS = {
+    ds:   { chip:'DreamShaper XL', full:'DreamShaper XL Turbo v2.1' },
+    jug:  { chip:'Juggernaut XL', full:'Juggernaut XL v9' },
+    sd15: { chip:'SD 1.5 Q4_0',   full:'stable-diffusion-v1-5-Q4_0' },
+    sdxl: { chip:'SDXL Base 1.0', full:'SDXL Base 1.0 Q5_K_M' },
+    neb:  { chip:'Nebula Mix v3', full:'NebulaMix_v3' }
+  };
+
+  function item(id, art, o){
+    var m = MODELS[o.model];
+    return {
+      id:id, art:art, filter:o.filter || 'none', title:o.title,
+      prompt:o.prompt, negative:o.negative || NEG,
+      model:m.chip, modelFull:m.full, modelMissing:!!o.modelMissing,
+      backend:o.backend, steps:o.steps, cfg:o.cfg, seed:o.seed, sampler:o.sampler,
+      createdShort:o.createdShort, createdFull:o.createdFull, createdOrder:o.createdOrder,
+      mb:o.mb, size:'1366×768', duration:o.duration
+    };
+  }
+
+  /* 24 generations: nine original artworks, fifteen later variations. */
+  var items = [
+    item(24, 'neon', {title:'Neon District, After Rain', model:'ds', backend:'CUDA', steps:28, cfg:'7.0', seed:'1842907315', sampler:'DPM++ 2M', createdShort:'Today 21:14', createdFull:'Today, 21:14', createdOrder:0, mb:2.4, duration:'41.8 s',
+      prompt:'Rain-slick city street at night, neon signs in cyan and coral, wet asphalt reflections, cinematic, ultra detailed'}),
+    item(23, 'aurora', {title:'Aurora over Quiet Coast', model:'jug', backend:'CUDA', steps:32, cfg:'6.5', seed:'771042388', sampler:'DPM++ 2M', createdShort:'Today 20:52', createdFull:'Today, 20:52', createdOrder:1, mb:2.1, duration:'52.1 s',
+      prompt:'Green and cyan aurora rippling over a still arctic bay, dark headland, a single warm cabin light, wide angle'}),
+    item(22, 'lake', {title:'Misty Pine Lake', model:'sd15', backend:'Vulkan', steps:30, cfg:'7.5', seed:'4429017', sampler:'Euler a', createdShort:'Today 19:40', createdFull:'Today, 19:40', createdOrder:2, mb:1.8, duration:'1 m 14 s',
+      prompt:'Misty pine lake at first light, layered ridges fading into fog, mirror-still water, peach sun glow, muted teal palette'}),
+    item(21, 'dunes', {title:'Dunes at Golden Hour', model:'ds', backend:'CUDA', steps:26, cfg:'6.0', seed:'938471205', sampler:'DPM++ 2M', createdShort:'Today 18:05', createdFull:'Today, 18:05', createdOrder:3, mb:2.6, duration:'38.4 s',
+      prompt:'Wind-carved desert dunes at golden hour, long shadows, a tiny camel caravan on a ridge, warm sand and teal sky, painterly'}),
+    item(20, 'bloom', {title:'Bloom in Glass', model:'neb', modelMissing:true, backend:'CUDA', steps:24, cfg:'7.0', seed:'55813044', sampler:'DPM++ 2M', createdShort:'Today 16:31', createdFull:'Today, 16:31', createdOrder:4, mb:2.2, duration:'35.9 s',
+      prompt:'Abstract glass flower blooming in darkness, translucent coral and amber petals, soft inner glow, macro detail, elegant'}),
+    item(19, 'orbital', {title:'Orbital Rings', model:'jug', backend:'CUDA', steps:34, cfg:'7.0', seed:'902116473', sampler:'DPM++ 2M', createdShort:'Today 14:18', createdFull:'Today, 14:18', createdOrder:5, mb:2.0, duration:'57.6 s',
+      prompt:'Ringed ice giant with thin luminous rings, deep space starfield, cyan atmosphere glow, a small amber moon, serene and vast'}),
+    item(18, 'peaks', {title:'Cloudbreak Peaks', model:'sdxl', backend:'Vulkan', steps:30, cfg:'7.0', seed:'318846002', sampler:'Euler a', createdShort:'Today 11:42', createdFull:'Today, 11:42', createdOrder:6, mb:2.5, duration:'1 m 21 s',
+      prompt:'Sunrise breaking over sharp alpine peaks above a sea of clouds, layered ridges, warm light on snow, epic scale, crisp air'}),
+    item(17, 'tide', {title:'Tidal Glass', model:'ds', backend:'CUDA', steps:25, cfg:'6.5', seed:'60472918', sampler:'DPM++ 2M', createdShort:'Today 09:26', createdFull:'Today, 09:26', createdOrder:7, mb:2.3, duration:'36.7 s',
+      prompt:'Liquid glass ribbons flowing through dark teal water, luminous aqua and pale gold edges, abstract silk waves, high gloss'}),
+    item(16, 'storm', {title:'Lighthouse in the Storm', model:'jug', backend:'CUDA', steps:30, cfg:'6.5', seed:'217740965', sampler:'DPM++ 2M', createdShort:'Yesterday 23:08', createdFull:'Yesterday, 23:08', createdOrder:8, mb:1.9, duration:'49.3 s',
+      prompt:'Lone lighthouse on a black cliff during a night storm, twin amber beams cutting rain, churning sea, dramatic and moody'}),
+
+    item(15, 'neon', {title:'Rain District, Late Signal', filter:'hue-rotate(22deg) saturate(1.08)', model:'sdxl', backend:'Vulkan', steps:28, cfg:'7.0', seed:'66519024', sampler:'Euler a', createdShort:'Yesterday 21:36', createdFull:'Yesterday, 21:36', createdOrder:9, mb:2.3, duration:'1 m 16 s',
+      prompt:'Neon city alley in heavy rain, teal and amber signs, glossy puddles, low camera, moody noir atmosphere, sharp detail'}),
+    item(14, 'aurora', {title:'Aurora over Black Sand', filter:'hue-rotate(-18deg) saturate(1.12)', model:'ds', backend:'CUDA', steps:30, cfg:'6.5', seed:'811230487', sampler:'DPM++ 2M', createdShort:'Yesterday 19:12', createdFull:'Yesterday, 19:12', createdOrder:10, mb:2.0, duration:'47.2 s',
+      prompt:'Emerald aurora curtains above a black sand beach, mirror tide pools, far sea stacks, cold clear night, cinematic wide'}),
+    item(13, 'lake', {title:'Pines Before the Thaw', filter:'hue-rotate(12deg) saturate(.92) brightness(.98)', model:'sd15', backend:'CPU', steps:28, cfg:'7.5', seed:'33509081', sampler:'Euler a', createdShort:'Yesterday 16:50', createdFull:'Yesterday, 16:50', createdOrder:11, mb:1.7, duration:'3 m 02 s',
+      prompt:'Fog lifting off a pine lake at thaw, pale gold horizon, dark spruce silhouettes, glassy reflection, quiet and cold'}),
+    item(12, 'dunes', {title:'Red Dunes, Last Light', filter:'hue-rotate(-16deg) saturate(1.12) brightness(.96)', model:'ds', backend:'CUDA', steps:28, cfg:'6.0', seed:'190334776', sampler:'DPM++ 2M', createdShort:'20 Dec 22:31', createdFull:'Sun 20 Dec 2026, 22:31', createdOrder:12, mb:2.5, duration:'43.0 s',
+      prompt:'Crimson desert dunes under a fading sky, deep shadow curves, wind ripples in the sand, a lone traveler on the crest'}),
+    item(11, 'bloom', {title:'Amber Bloom', filter:'hue-rotate(38deg) saturate(1.05)', model:'jug', backend:'CUDA', steps:24, cfg:'7.0', seed:'71400862', sampler:'DPM++ 2M', createdShort:'20 Dec 20:14', createdFull:'Sun 20 Dec 2026, 20:14', createdOrder:13, mb:2.1, duration:'39.6 s',
+      prompt:'Molten amber flower of glass opening in the dark, gold and copper petals, soft rim light, abstract macro, luxurious'}),
+    item(10, 'orbital', {title:'Ringfall', filter:'hue-rotate(150deg) saturate(1.1)', model:'ds', backend:'CUDA', steps:32, cfg:'7.0', seed:'50912837', sampler:'DPM++ 2M', createdShort:'20 Dec 18:40', createdFull:'Sun 20 Dec 2026, 18:40', createdOrder:14, mb:2.2, duration:'51.4 s',
+      prompt:'Gas giant with broken rings scattering icy shards across a blue nebula, starlight, epic space vista, crisp and luminous'}),
+    item(9, 'peaks', {title:'First Light on the Ridge', filter:'hue-rotate(-14deg) saturate(1.05)', model:'sdxl', backend:'Vulkan', steps:30, cfg:'7.0', seed:'882019304', sampler:'Euler a', createdShort:'20 Dec 09:05', createdFull:'Sun 20 Dec 2026, 09:05', createdOrder:15, mb:2.4, duration:'1 m 19 s',
+      prompt:'Alpine ridge catching first light above soft clouds, cool blue shadows, warm summit snow, clear morning, wide vista'}),
+    item(8, 'tide', {title:'Tidal Glass II', filter:'hue-rotate(-28deg) saturate(1.08)', model:'ds', backend:'CUDA', steps:26, cfg:'6.5', seed:'41098233', sampler:'DPM++ 2M', createdShort:'19 Dec 23:22', createdFull:'Sat 19 Dec 2026, 23:22', createdOrder:16, mb:2.0, duration:'40.1 s',
+      prompt:'Translucent teal ribbons of water folding over each other in darkness, bright edges, abstract fluid sculpture, ultra clean'}),
+    item(7, 'storm', {title:'Breakwater Storm', filter:'hue-rotate(-10deg) saturate(.95)', model:'jug', backend:'CUDA', steps:30, cfg:'6.5', seed:'77330128', sampler:'DPM++ 2M', createdShort:'19 Dec 21:00', createdFull:'Sat 19 Dec 2026, 21:00', createdOrder:17, mb:1.8, duration:'46.8 s',
+      prompt:'White lighthouse holding against towering storm surf, amber lamp glow, slate sky, salt spray, dramatic maritime painting'}),
+    item(6, 'neon', {title:'Signal Rain', filter:'hue-rotate(-32deg) saturate(1.15)', model:'sdxl', backend:'Vulkan', steps:28, cfg:'7.0', seed:'126094875', sampler:'Euler a', createdShort:'19 Dec 17:48', createdFull:'Sat 19 Dec 2026, 17:48', createdOrder:18, mb:2.3, duration:'1 m 13 s',
+      prompt:'Night market street in rain, glowing stalls and wet cobbles, cyan and red reflections, cinematic depth, rich detail'}),
+    item(5, 'aurora', {title:'Northern Tide', filter:'hue-rotate(26deg) saturate(1.05) brightness(1.03)', model:'sd15', backend:'Vulkan', steps:28, cfg:'7.5', seed:'9327641', sampler:'Euler a', createdShort:'18 Dec 22:10', createdFull:'Fri 18 Dec 2026, 22:10', createdOrder:19, mb:1.9, duration:'1 m 09 s',
+      prompt:'Violet-green aurora sweeping over a frozen bay, distant cliffs, thin ice glow, star-filled sky, still and cold'}),
+    item(4, 'lake', {title:'Still Water, Early Fog', filter:'hue-rotate(-22deg) saturate(.9) brightness(1.01)', model:'sd15', backend:'CPU', steps:26, cfg:'7.5', seed:'24618003', sampler:'Euler a', createdShort:'18 Dec 07:30', createdFull:'Fri 18 Dec 2026, 07:30', createdOrder:20, mb:1.7, duration:'2 m 56 s',
+      prompt:'Blue-hour fog on a silent lake, near-black pines, faint peach glow on the horizon, soft reflections, minimal calm'}),
+    item(3, 'dunes', {title:'Sand Sea, Evening', filter:'hue-rotate(10deg) saturate(.9) brightness(.93)', model:'jug', backend:'CUDA', steps:28, cfg:'6.5', seed:'60811249', sampler:'DPM++ 2M', createdShort:'17 Dec 19:55', createdFull:'Thu 17 Dec 2026, 19:55', createdOrder:21, mb:2.6, duration:'45.2 s',
+      prompt:'Endless soft dunes at dusk, plum shadows and rose-gold crests, a faint caravan trail, wide open desert, serene'}),
+    item(2, 'bloom', {title:'Glass Petals at Dusk', filter:'hue-rotate(-36deg) saturate(1.02) brightness(1.04)', model:'ds', backend:'CUDA', steps:24, cfg:'7.0', seed:'38019257', sampler:'DPM++ 2M', createdShort:'17 Dec 15:20', createdFull:'Thu 17 Dec 2026, 15:20', createdOrder:22, mb:2.2, duration:'37.3 s',
+      prompt:'Glass petals unfolding in violet and rose light, thin gold veins, dark studio backdrop, abstract floral sculpture'}),
+    item(1, 'orbital', {title:'Orbit at Dawn', filter:'hue-rotate(215deg) saturate(1.05)', model:'sdxl', backend:'Vulkan', steps:32, cfg:'7.0', seed:'48100276', sampler:'DPM++ 2M', createdShort:'16 Dec 08:12', createdFull:'Wed 16 Dec 2026, 08:12', createdOrder:23, mb:2.1, duration:'1 m 22 s',
+      prompt:'Ringed planet at orbital dawn, warm terminator line, cool starfield, thin dust belt, luminous and quiet, sci-fi realism'})
+  ];
+
+  var diskMB = 412;
+  var selectedId = items[0].id;
+  var appliedId = items[0].id;
+  var query = '';
+  var toastTimer = null;
+
+  var gridEl = document.getElementById('grid');
+  var scrollEl = document.getElementById('galleryScroll');
+  var galleryColEl = scrollEl.parentElement;
+  var inspectorEl = document.getElementById('inspector');
+  var countEl = document.getElementById('count');
+  var searchEl = document.getElementById('search');
+  var searchBoxEl = document.getElementById('searchBox');
+  var emptyEl = document.getElementById('empty');
+  var emptyTitleEl = document.getElementById('emptyTitle');
+  var emptyTextEl = document.getElementById('emptyText');
+  var emptyActionEl = document.getElementById('emptyAction');
+  var toastEl = document.getElementById('toast');
+  var emptyMode = 'search';
+
+  function esc(s){
+    return String(s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function byId(id){ for (var i = 0; i < items.length; i++) if (items[i].id === id) return items[i]; return null; }
+  function visibleItems(){
+    var q = query.trim().toLowerCase();
+    if (!q) return items.slice();
+    return items.filter(function(it){
+      return (it.prompt + ' ' + it.title + ' ' + it.model + ' ' + it.backend).toLowerCase().indexOf(q) !== -1;
+    });
+  }
+
+  function badgeHTML(it){
+    var out = '';
+    if (appliedId === it.id) out += '<span class="badge badge-applied"><i></i>On desktop</span>';
+    if (it.modelMissing) out += '<span class="badge badge-warn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2l9.2 15.6H2.8z"/><path d="M12 10v4.3M12 17.2v.2"/></svg>Model unavailable</span>';
+    return out;
+  }
+
+  function cardHTML(it){
+    var artStyle = it.filter === 'none' ? '' : ' style="filter:' + esc(it.filter) + '"';
+    return '' +
+      '<article class="card' + (it.id === selectedId ? ' is-selected' : '') + '" role="listitem" tabindex="0" data-id="' + it.id + '" aria-label="' + esc(it.title + ', ' + it.model + ', ' + it.createdFull) + '"' + (it.id === selectedId ? ' aria-current="true"' : '') + '>' +
+        '<div class="thumb">' +
+          '<svg class="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true"' + artStyle + '><use href="#art-' + it.art + '"/></svg>' +
+          '<div class="badges">' + badgeHTML(it) + '</div>' +
+          '<div class="actions" role="group" aria-label="Actions for ' + esc(it.title) + '">' +
+            '<button class="act act-primary" type="button" data-act="apply" title="Apply as desktop wallpaper">Apply</button>' +
+            '<button class="act" type="button" data-act="show" title="Show in the inspector">Show</button>' +
+            '<button class="act" type="button" data-act="save" title="Save a copy of this image">Save image</button>' +
+            '<button class="act act-danger" type="button" data-act="delete" title="Delete this generation">Delete</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card-body">' +
+          '<p class="card-prompt" title="' + esc(it.prompt) + '">' + esc(it.prompt) + '</p>' +
+          '<div class="card-meta">' +
+            '<span class="card-date">' + esc(it.createdShort) + '</span>' +
+            '<span class="chip chip-model' + (it.modelMissing ? ' is-missing' : '') + '" title="' + (it.modelMissing ? 'Model file unavailable: ' : 'Model: ') + esc(it.modelFull) + '">' + esc(it.model) + '</span>' +
+            '<span class="chip chip-backend" data-b="' + esc(it.backend) + '" title="Backend: ' + esc(it.backend) + '"><i></i>' + esc(it.backend) + '</span>' +
+          '</div>' +
+        '</div>' +
+      '</article>';
+  }
+
+  function prop(label, value, cls){
+    return '<div class="prop"><dt>' + label + '</dt><dd' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</dd></div>';
+  }
+
+  function inspectorHTML(it){
+    var applied = appliedId === it.id;
+    var modelRow = it.modelMissing
+      ? prop('Model', 'Model unavailable', 'model-missing')
+      : prop('Model', esc(it.modelFull));
+    return '' +
+      '<div class="insp-head">' +
+        '<span class="insp-title">Inspector</span>' +
+        '<span class="insp-state' + (applied ? ' is-applied' : '') + '"><i></i>' + (applied ? 'On desktop' : 'Not applied') + '</span>' +
+      '</div>' +
+      '<div class="insp-preview">' +
+        '<div class="badges">' + badgeHTML(it) + '</div>' +
+        '<svg viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true"' + (it.filter === 'none' ? '' : ' style="filter:' + esc(it.filter) + '"') + '><use href="#art-' + it.art + '"/></svg>' +
+      '</div>' +
+      '<div class="insp-detail">' +
+        '<div class="insp-title-row"><h2 class="insp-name" title="' + esc(it.title) + '">' + esc(it.title) + '</h2><span class="insp-id">#' + pad(it.id) + '</span></div>' +
+        '<div class="insp-block">' +
+          '<div class="insp-label"><span>Prompt</span></div>' +
+          '<p class="insp-text">' + esc(it.prompt) + '</p>' +
+        '</div>' +
+        '<div class="insp-block">' +
+          '<div class="insp-label"><span>Negative prompt</span></div>' +
+          '<p class="insp-text neg">' + esc(it.negative) + '</p>' +
+        '</div>' +
+        '<div class="insp-divider"></div>' +
+        '<dl class="props">' +
+          prop('Size', esc(it.size), 'mono') +
+          prop('Steps', esc(it.steps), 'mono') +
+          prop('CFG', esc(it.cfg), 'mono') +
+          prop('Seed', esc(it.seed), 'mono') +
+          prop('Sampler', esc(it.sampler)) +
+          prop('Backend', '<span class="b-dot" data-b="' + esc(it.backend) + '"></span>' + esc(it.backend)) +
+          modelRow +
+          prop('Created', esc(it.createdFull)) +
+          prop('File size', esc(it.mb.toFixed(1) + ' MB') + ' <span class="muted">· PNG</span>', 'mono') +
+        '</dl>' +
+      '</div>';
+  }
+
+  function renderInspector(animate){
+    var it = byId(selectedId);
+    if (!it) return;
+    inspectorEl.innerHTML = inspectorHTML(it);
+    if (animate){
+      inspectorEl.classList.remove('swap');
+      void inspectorEl.offsetWidth;
+      inspectorEl.classList.add('swap');
+    }
+  }
+
+  function updateFade(){
+    galleryColEl.classList.toggle('at-end', scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2);
+  }
+  scrollEl.addEventListener('scroll', updateFade, {passive:true});
+  window.addEventListener('resize', updateFade);
+
+  function updateCount(){
+    var n = visibleItems().length;
+    var disk = (items.length === 0 ? 0 : Math.max(0, Math.round(diskMB))) + ' MB';
+    if (query.trim()) countEl.textContent = n + ' of ' + items.length + ' generations · ' + disk + ' on disk';
+    else countEl.textContent = items.length + ' generations · ' + disk + ' on disk';
+  }
+
+  function setEmptyState(){
+    if (items.length === 0){
+      emptyMode = 'empty';
+      emptyTitleEl.textContent = 'Nothing generated yet';
+      emptyTextEl.textContent = 'Your wallpapers will collect here. Start with a prompt on the Generate page.';
+      emptyActionEl.textContent = 'Go to Generate';
+      emptyEl.hidden = false;
+    } else if (visibleItems().length === 0){
+      emptyMode = 'search';
+      emptyTitleEl.textContent = 'No wallpapers match that search';
+      emptyTextEl.textContent = 'Try a subject, a style or a model name instead of “' + query.trim() + '”.';
+      emptyActionEl.textContent = 'Clear search';
+      emptyEl.hidden = false;
+    } else {
+      emptyEl.hidden = true;
+    }
+  }
+
+  function renderGrid(){
+    var vis = visibleItems();
+    gridEl.innerHTML = vis.map(cardHTML).join('');
+    setEmptyState();
+    updateCount();
+    scrollEl.scrollTop = 0;
+    updateFade();
+  }
+
+  function select(id, opts){
+    opts = opts || {};
+    var it = byId(id);
+    if (!it) return;
+    selectedId = id;
+    var cards = gridEl.querySelectorAll('.card');
+    for (var i = 0; i < cards.length; i++){
+      var on = Number(cards[i].getAttribute('data-id')) === id;
+      cards[i].classList.toggle('is-selected', on);
+      if (on) cards[i].setAttribute('aria-current', 'true'); else cards[i].removeAttribute('aria-current');
+    }
+    renderInspector(opts.animate !== false);
+    if (opts.reveal){
+      var card = gridEl.querySelector('.card[data-id="' + id + '"]');
+      if (card){
+        var top = card.offsetTop, bottom = top + card.offsetHeight;
+        if (top < scrollEl.scrollTop) scrollEl.scrollTo({top:top - 6, behavior:'smooth'});
+        else if (bottom > scrollEl.scrollTop + scrollEl.clientHeight) scrollEl.scrollTo({top:bottom - scrollEl.clientHeight + 6, behavior:'smooth'});
+      }
+      inspectorEl.classList.remove('swap');
+      void inspectorEl.offsetWidth;
+      inspectorEl.classList.add('swap');
+    }
+  }
+
+  function refreshBadges(){
+    var cards = gridEl.querySelectorAll('.card');
+    for (var i = 0; i < cards.length; i++){
+      var it = byId(Number(cards[i].getAttribute('data-id')));
+      if (!it) continue;
+      cards[i].querySelector('.badges').innerHTML = badgeHTML(it);
+    }
+  }
+
+  var ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  function showToast(msg){
+    toastEl.innerHTML = ICON_OK + '<span>' + esc(msg) + '</span>';
+    toastEl.classList.add('show');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function(){ toastEl.classList.remove('show'); }, 2600);
+  }
+
+  function handleAction(act, id, cardEl, btn){
+    var it = byId(id);
+    if (!it) return;
+    if (act === 'apply'){
+      appliedId = id;
+      refreshBadges();
+      renderInspector(false);
+      showToast('Applied “' + it.title + '” as desktop wallpaper.');
+    } else if (act === 'show'){
+      select(id, {animate:true});
+      showToast('“' + it.title + '” is open in the inspector.');
+      inspectorEl.setAttribute('tabindex','-1');
+      inspectorEl.focus({preventScroll:true});
+    } else if (act === 'save'){
+      var old = btn.textContent;
+      btn.textContent = 'Saved';
+      btn.disabled = true;
+      window.setTimeout(function(){
+        if (btn.isConnected){ btn.textContent = old; btn.disabled = false; }
+      }, 1300);
+      showToast('Saved a copy of “' + it.title + '” (' + it.mb.toFixed(1) + ' MB).');
+    } else if (act === 'delete'){
+      var vis = visibleItems();
+      var idx = -1;
+      for (var i = 0; i < vis.length; i++) if (vis[i].id === id){ idx = i; break; }
+      var wasSelected = selectedId === id;
+      if (appliedId === id) appliedId = null;
+      items = items.filter(function(x){ return x.id !== id; });
+      diskMB = Math.max(0, diskMB - it.mb);
+
+      var st = scrollEl.scrollTop;
+      var nextSel = selectedId;
+      if (wasSelected){
+        vis = visibleItems();
+        if (vis.length){
+          var pick = vis[Math.min(idx, vis.length - 1)];
+          nextSel = pick.id;
+        } else {
+          var fallback = items.length ? items[0].id : null;
+          nextSel = fallback;
+        }
+      }
+      selectedId = nextSel;
+      gridEl.innerHTML = visibleItems().map(cardHTML).join('');
+      scrollEl.scrollTop = st;
+      setEmptyState();
+      updateCount();
+      updateFade();
+      if (nextSel) renderInspector(false);
+      else inspectorEl.innerHTML = '';
+      showToast('Deleted “' + it.title + '” · ' + it.mb.toFixed(1) + ' MB freed.');
+    }
+  }
+
+  /* ---- gallery events ---- */
+  gridEl.addEventListener('click', function(e){
+    var actBtn = e.target.closest('.act');
+    var card = e.target.closest('.card');
+    if (!card) return;
+    var id = Number(card.getAttribute('data-id'));
+    if (actBtn){
+      e.stopPropagation();
+      handleAction(actBtn.getAttribute('data-act'), id, card, actBtn);
+      return;
+    }
+    select(id, {animate:true});
+  });
+
+  gridEl.addEventListener('keydown', function(e){
+    var card = e.target.closest('.card');
+    if (!card) return;
+    var cards = Array.prototype.slice.call(gridEl.querySelectorAll('.card'));
+    var idx = cards.indexOf(card);
+    var id = Number(card.getAttribute('data-id'));
+    if (e.target === card && (e.key === 'Enter' || e.key === ' ')){
+      e.preventDefault();
+      select(id, {animate:true});
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      if (e.target !== card) return;
+      e.preventDefault();
+      var delta = (e.key === 'ArrowRight') ? 1 : (e.key === 'ArrowLeft') ? -1 : (e.key === 'ArrowDown') ? 3 : -3;
+      var ni = Math.max(0, Math.min(cards.length - 1, idx + delta));
+      if (ni !== idx){ cards[ni].focus(); select(Number(cards[ni].getAttribute('data-id')), {animate:true}); }
+    }
+  });
+
+  /* ---- search ---- */
+  function onQuery(){
+    query = searchEl.value;
+    searchBoxEl.classList.toggle('has-value', query.length > 0);
+    var vis = visibleItems();
+    var st = scrollEl.scrollTop;
+    gridEl.innerHTML = vis.map(cardHTML).join('');
+    scrollEl.scrollTop = query ? 0 : st;
+    if (vis.length && !vis.some(function(x){ return x.id === selectedId; })){
+      selectedId = vis[0].id;
+      renderInspector(false);
+      var first = gridEl.querySelector('.card.is-selected');
+      if (first) first.classList.add('is-selected');
+    }
+    setEmptyState();
+    updateCount();
+    updateFade();
+  }
+  searchEl.addEventListener('input', onQuery);
+  searchEl.addEventListener('keydown', function(e){
+    if (e.key === 'Escape'){
+      e.preventDefault();
+      if (searchEl.value){ searchEl.value = ''; onQuery(); }
+      else searchEl.blur();
+    }
+  });
+  document.getElementById('searchClear').addEventListener('click', function(){
+    searchEl.value = '';
+    onQuery();
+    searchEl.focus();
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey){
+      var t = e.target;
+      var typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      if (!typing){ e.preventDefault(); searchEl.focus(); searchEl.select(); }
+    }
+  });
+
+  emptyActionEl.addEventListener('click', function(){
+    if (emptyMode === 'search'){
+      searchEl.value = '';
+      onQuery();
+      searchEl.focus();
+    } else {
+      showToast('Generate is not part of this History mockup.');
+    }
+  });
+
+  /* ---- header + rail affordances ---- */
+  document.getElementById('openFolder').addEventListener('click', function(){
+    showToast('Opening %LocalAppData%\\WallpaperAI\\images');
+  });
+  document.getElementById('limitLink').addEventListener('click', function(){
+    showToast('History limit lives in Settings → History.');
+  });
+  var railButtons = document.querySelectorAll('.rail-item');
+  for (var r = 0; r < railButtons.length; r++){
+    railButtons[r].addEventListener('click', function(){
+      var name = this.getAttribute('data-nav');
+      if (name === 'History') return;
+      showToast(name === 'Weather' ? 'Weather is a stub in version 1.0.' : name + ' is not part of this History mockup.');
+    });
+  }
+
+  /* ---- initial paint ---- */
+  renderGrid();
+  renderInspector(false);
+  updateFade();
+})();
+</script>
+</body>
+</html>

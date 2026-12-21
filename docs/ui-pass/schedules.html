@@ -1,0 +1,1778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallpaper AI — Schedules · Nightshift Control</title>
+<style>
+  :root {
+    --backdrop: #08090b;
+    --bg: #0b0e12;
+    --rail: #0c0f13;
+    --panel: #12171d;
+    --panel-2: #161c23;
+    --input: #0c1116;
+    --input-hover: #0f151b;
+    --line: #232b34;
+    --line-2: #2c3641;
+    --line-3: #3a4653;
+    --text: #eef2f6;
+    --text-2: #c3cdd8;
+    --muted: #98a5b3;
+    --dim: #8492a0;
+    --accent: #2fd0f5;
+    --accent-hover: #5bdcff;
+    --accent-ink: #03151c;
+    --accent-soft: rgba(47, 208, 245, 0.11);
+    --accent-line: rgba(47, 208, 245, 0.55);
+    --accent-ring: rgba(47, 208, 245, 0.20);
+    --warn: #f0b24a;
+    --warn-soft: rgba(240, 178, 74, 0.12);
+    --danger: #ff7b7b;
+    --danger-soft: rgba(255, 123, 123, 0.10);
+    --danger-line: rgba(255, 123, 123, 0.42);
+    --ok: #52d6a4;
+    --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", sans-serif;
+    --font-display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  html { background: var(--backdrop); }
+  body {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    background: var(--backdrop);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  ::selection { background: rgba(47, 208, 245, 0.28); color: #fff; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---------------------------------------------------------------- app frame */
+  .app {
+    position: relative;
+    width: 1120px;
+    height: 664px;
+    flex: none;
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid #1e252d;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.62);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  @media (min-width: 1120px) and (min-height: 664px) {
+    html, body { overflow: hidden; }
+  }
+  .app::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, #0d1115 0, var(--bg) 220px);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .app > * { position: relative; z-index: 1; }
+
+  /* ---------------------------------------------------------------- icon rail */
+  .rail {
+    position: absolute;
+    left: 0; top: 0; bottom: 34px;
+    width: 56px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 0 10px;
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+  }
+  .brand {
+    width: 32px; height: 32px;
+    display: grid; place-items: center;
+    border: 1px solid #303b47;
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--accent);
+    margin-bottom: 16px;
+  }
+  .brand svg { width: 19px; height: 19px; }
+  .rail-rule { width: 24px; height: 1px; background: var(--line); margin: 0 0 10px; }
+  .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .rail-item {
+    position: relative;
+    width: 40px; height: 40px;
+    display: grid; place-items: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #8d9baa;
+    transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+  }
+  .rail-item svg { width: 19px; height: 19px; }
+  .rail-item:hover { background: #151b22; color: var(--text); }
+  .rail-item:active { background: #1a222b; }
+  .rail-item.is-active {
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+  .rail-item.is-active::after {
+    content: "";
+    position: absolute;
+    left: 10px; right: 10px; bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .rail-item .stub-dot {
+    position: absolute; top: 6px; right: 6px;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--warn);
+    border: 1px solid var(--rail);
+  }
+  .rail-item::before {
+    content: attr(data-tip);
+    position: absolute;
+    left: 46px; top: 50%;
+    transform: translateY(-50%) translateX(-4px);
+    padding: 5px 8px;
+    white-space: nowrap;
+    background: #1b232c;
+    border: 1px solid var(--line-3);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.2;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 90ms ease, transform 90ms ease;
+    z-index: 70;
+  }
+  .rail-item:hover::before, .rail-item:focus-visible::before {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0);
+  }
+  .rail-item:focus-visible::before { display: none; }
+  .rail-spacer { flex: 1; }
+  .rail-version {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: var(--dim);
+  }
+
+  /* ---------------------------------------------------------------- workspace */
+  .workspace {
+    position: absolute !important;
+    left: 56px; right: 0; top: 0; bottom: 34px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .page {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 22px 28px 14px;
+    overflow: hidden;
+  }
+  .page-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 14px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .head-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 29px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.012em;
+    color: var(--text);
+  }
+  .title-count {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding-left: 12px;
+    border-left: 1px solid var(--line-2);
+    white-space: nowrap;
+  }
+  .head-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+  .sched-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+    margin-right: 4px;
+  }
+  .sched-state strong { font-weight: 600; color: var(--text); }
+  .state-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    flex: none;
+  }
+  .sched-state.is-paused .state-dot { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+  .sched-state.is-paused strong { color: var(--warn); }
+
+  /* ------------------------------------------------------------------- buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 13px;
+    border-radius: 4px;
+    border: 1px solid var(--line-2);
+    background: var(--panel-2);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background 90ms ease, border-color 90ms ease, color 90ms ease, transform 60ms ease;
+  }
+  .btn svg { width: 14px; height: 14px; flex: none; }
+  .btn:hover { background: #1c242d; border-color: var(--line-3); }
+  .btn:active { transform: translateY(0.5px); background: #161d25; }
+  .btn:disabled { opacity: 0.45; }
+  .btn-sm { height: 30px; padding: 0 11px; font-size: 12px; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 700;
+  }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-primary:active { background: #20b9dc; border-color: #20b9dc; }
+  .btn-primary:focus-visible { outline-offset: 2px; }
+  .btn-ghost { background: transparent; border-color: var(--line-2); color: var(--text-2); font-weight: 550; }
+  .btn-ghost:hover { background: #1a222b; border-color: var(--line-3); color: var(--text); }
+  .btn-danger {
+    background: transparent;
+    border-color: transparent;
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .btn-danger:hover { background: var(--danger-soft); border-color: var(--danger-line); color: #ff9c9c; }
+  .btn-quiet { background: transparent; border-color: var(--line-2); color: var(--text-2); min-width: 92px; }
+  .btn-quiet:hover { background: #1a222b; color: var(--text); }
+
+  /* ----------------------------------------------------------------- list-wrap */
+  .list-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+    margin-right: -10px;
+  }
+  .list-wrap::-webkit-scrollbar, .dialog-body::-webkit-scrollbar { width: 10px; }
+  .list-wrap::-webkit-scrollbar-track, .dialog-body::-webkit-scrollbar-track { background: transparent; }
+  .list-wrap::-webkit-scrollbar-thumb, .dialog-body::-webkit-scrollbar-thumb {
+    background: #2a3540;
+    border: 3px solid var(--panel);
+    border-radius: 6px;
+  }
+  .list-wrap::-webkit-scrollbar-thumb { border-color: var(--bg); }
+  .list-wrap::-webkit-scrollbar-thumb:hover, .dialog-body::-webkit-scrollbar-thumb:hover { background: #405060; }
+  .list-wrap, .dialog-body { scrollbar-color: #36434f transparent; scrollbar-width: thin; }
+  .schedule-list { display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
+
+  .schedule-card {
+    position: relative;
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) 268px auto;
+    align-items: center;
+    column-gap: 14px;
+    min-height: 86px;
+    padding: 13px 14px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    transition: border-color 100ms ease, background 100ms ease;
+  }
+  .schedule-card:hover { border-color: #34414e; background: #141a21; }
+  .schedule-card.is-disabled { background: #101419; }
+  .mode-mark {
+    width: 36px; height: 36px;
+    display: grid; place-items: center;
+    border: 1px solid var(--line-2);
+    border-radius: 5px;
+    background: var(--input);
+    color: #9fb1c1;
+  }
+  .schedule-card:not(.is-disabled) .mode-mark { color: #b8cbdb; }
+  .mode-mark svg { width: 18px; height: 18px; }
+  .s-main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .s-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .s-name {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.3;
+    font-weight: 650;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .schedule-card.is-disabled .s-name { color: #b3c0cd; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid var(--line-2);
+    background: transparent;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    line-height: 1;
+    color: var(--text-2);
+    white-space: nowrap;
+    flex: none;
+  }
+  .badge-mode { color: #8fe6fa; border-color: rgba(47, 208, 245, 0.30); background: rgba(47, 208, 245, 0.07); }
+  .badge-off { color: #b1bdc9; border-color: #3a4653; background: #171d24; }
+  .s-summary {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .s-timing {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-left: 14px;
+    border-left: 1px solid var(--line);
+    min-width: 0;
+  }
+  .timing-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; white-space: nowrap; }
+  .t-label { font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+  .t-value { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+  .t-rel { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-2); }
+  .t-rel.is-next { color: var(--accent); }
+  .is-disabled .t-value, .is-disabled .t-rel { color: var(--dim); }
+  .is-disabled .t-rel.is-next { color: var(--muted); }
+  .s-actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+  .s-actions .btn-sm { height: 28px; padding: 0 9px; min-width: 42px; }
+  .s-actions .btn-danger { padding: 0 8px; }
+  .confirm-strip { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+  .confirm-strip span { font-size: 11.5px; color: #ffb3b3; margin-right: 2px; white-space: nowrap; }
+
+  .empty-state {
+    margin: 36px auto 0;
+    max-width: 430px;
+    padding: 28px 28px 26px;
+    display: flex;
+
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    border: 1px dashed var(--line-2);
+    border-radius: 6px;
+    background: rgba(18, 23, 29, 0.6);
+  }
+  .empty-state .empty-icon { width: 34px; height: 34px; color: var(--muted); margin-bottom: 4px; }
+  .empty-state h2 { margin: 0; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+  .empty-state p { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; max-width: 34ch; }
+
+  /* ---------------------------------------------------------- backend monitor */
+  .monitor {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 14px 0 16px;
+    background: #0b0f13;
+    border-top: 1px solid var(--line);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .mon-left { display: flex; align-items: center; gap: 7px; flex: none; }
+  .mon-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .mon-title { font-family: var(--font-display); font-size: 11.5px; font-weight: 600; letter-spacing: 0.045em; color: var(--text); text-transform: uppercase; }
+  .mon-sub { font-size: 11px; color: var(--dim); margin-left: 2px; }
+  .mon-metrics { display: flex; align-items: center; gap: 0; flex: 1; min-width: 0; overflow: hidden; justify-content: flex-end; }
+  .metric { display: inline-flex; align-items: baseline; gap: 5px; padding: 0 10px; border-left: 1px solid var(--line); font-family: var(--font-mono); font-size: 10.5px; line-height: 1; }
+  .metric:first-child { border-left: 0; }
+  .metric .k { color: var(--dim); font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+  .metric .v { color: var(--text-2); font-weight: 500; font-size: 10.5px; }
+  .metric .v em { font-style: normal; color: var(--dim); font-size: 10px; margin-left: 1px; }
+  .mon-state { display: inline-flex; align-items: center; gap: 6px; flex: none; padding-left: 12px; border-left: 1px solid var(--line); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; color: var(--text-2); text-transform: uppercase; }
+  .mon-state svg { width: 12px; height: 12px; color: var(--ok); }
+
+  /* -------------------------------------------------------------------- modal */
+  .backdrop {
+    position: absolute !important;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(4, 6, 9, 0.68);
+    animation: backdrop-in 160ms ease-out both;
+  }
+  @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+  .dialog:focus, .dialog:focus-visible { outline: none; }
+  .dialog {
+    width: 760px;
+    height: 616px;
+    max-width: calc(100% - 48px);
+    max-height: calc(100% - 48px);
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid #313c48;
+    border-radius: 8px;
+    box-shadow: 0 22px 56px rgba(0, 0, 0, 0.62), 0 3px 8px rgba(0, 0, 0, 0.42);
+    overflow: hidden;
+    user-select: text;
+    animation: dialog-in 190ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.992); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .dialog-head {
+    flex: none;
+    height: 58px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px 0 24px;
+    border-bottom: 1px solid var(--line);
+    background: #141a20;
+  }
+  .dialog-head h2 {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-display);
+    font-size: 22px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.012em;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .head-context {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    padding-left: 12px;
+    border-left: 1px solid var(--line-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 250px;
+  }
+  .icon-btn {
+    width: 30px; height: 30px;
+    flex: none;
+    display: grid; place-items: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    transition: background 90ms ease, color 90ms ease, border-color 90ms ease;
+  }
+  .icon-btn svg { width: 17px; height: 17px; }
+  .icon-btn:hover { background: #1e2730; border-color: var(--line-2); color: var(--text); }
+
+  .dialog-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 24px 14px 24px 24px;
+    scrollbar-gutter: stable;
+  }
+  .form-section { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line); }
+  .form-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+  .section-head { display: flex; align-items: center; gap: 10px; margin: 0 0 11px; }
+  .section-head h3 {
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.2;
+    font-weight: 650;
+    letter-spacing: 0.005em;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .section-head .rule { flex: 1; height: 1px; background: var(--line); }
+  .section-head .section-note { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+
+  .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .field-row.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .field-row + .field-row, .field-block + .field-block, .field-row + .field-block, .field-block + .field-row { margin-top: 11px; }
+  .field-block { min-width: 0; }
+  .field-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 5px;
+    font-size: 12px;
+    line-height: 1.25;
+    font-weight: 550;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .field-label .opt { font-weight: 400; color: var(--dim); font-size: 11px; margin-left: 3px; }
+  .field-label .aside { font-family: var(--font-mono); font-size: 10px; font-weight: 400; color: var(--dim); letter-spacing: 0.02em; }
+
+  .input, .textarea {
+    width: 100%;
+    display: block;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    background: var(--input);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+    transition: border-color 90ms ease, background 90ms ease, box-shadow 90ms ease;
+  }
+  .input::placeholder, .textarea::placeholder { color: var(--dim); opacity: 1; }
+  .input:hover, .textarea:hover { border-color: var(--line-3); background: var(--input-hover); }
+  .input:focus, .textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: #0d1318;
+    box-shadow: 0 0 0 2px var(--accent-ring);
+  }
+  .input:disabled { color: var(--dim); background: #0e1318; border-color: #202831; cursor: not-allowed; }
+  .input.mono { font-family: var(--font-mono); font-size: 12.5px; letter-spacing: 0.01em; }
+  .input.is-invalid, .textarea.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 2px rgba(255, 123, 123, 0.16); }
+  .textarea { height: 62px; padding: 8px 10px; resize: none; }
+  .textarea.neg { height: 36px; padding: 7px 10px; }
+  .input-short { width: 136px; }
+  .input-mid { width: 170px; }
+  .hint { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+  .hint strong { color: var(--text-2); font-weight: 600; }
+
+  /* segmented switch: Wallpaper Engine-like active underline, no pill soup */
+  .segmented {
+    display: flex;
+    align-items: stretch;
+    height: 36px;
+    padding: 2px;
+    gap: 2px;
+    background: var(--input);
+    border: 1px solid var(--line-2);
+    border-radius: 5px;
+  }
+  .segmented button {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: #9eacba;
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background 90ms ease, color 90ms ease;
+  }
+  .segmented button:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+  .segmented button[aria-checked="true"], .segmented button[aria-pressed="true"] {
+    background: #19242d;
+    color: #f4fbff;
+    font-weight: 650;
+  }
+  .segmented button[aria-checked="true"]::after, .segmented button[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    left: 8px; right: 8px; bottom: -2px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .segmented button:focus-visible { outline-offset: -2px; }
+
+  .mode-fields { margin-top: 11px; }
+  .inline-fields { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .inline-fields .field-block { min-width: 0; }
+  .chips { display: flex; gap: 5px; min-width: 0; }
+  .chip {
+    height: 31px;
+    min-width: 58px;
+    flex: 1 1 0;
+    padding: 0 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    background: var(--input);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
+  }
+  .chip:hover { background: var(--input-hover); border-color: var(--line-3); color: var(--text); }
+  .chip[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: #c9f5ff;
+    font-weight: 650;
+  }
+  .chip[aria-pressed="true"] svg { width: 12px; height: 12px; color: var(--accent); }
+  .chip-days { flex: 0 0 auto; min-width: 44px; padding: 0 10px; font-family: var(--font-mono); font-size: 11.5px; }
+  .fields-time { flex: 0 0 140px; }
+
+  /* choice rows (model, LoRA) */
+  .choice-list { display: flex; flex-direction: column; gap: 5px; }
+  .choice-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    background: var(--input);
+    text-align: left;
+    transition: background 90ms ease, border-color 90ms ease;
+  }
+  .choice-row:hover { background: var(--input-hover); border-color: var(--line-3); }
+  .choice-row[aria-checked="true"] { background: rgba(47, 208, 245, 0.07); border-color: var(--accent-line); }
+  .radio {
+    position: relative;
+    width: 15px; height: 15px;
+    flex: none;
+    border-radius: 50%;
+    border: 1.5px solid #536272;
+    background: #0b1015;
+  }
+  .choice-row[aria-checked="true"] .radio { border-color: var(--accent); }
+  .choice-row[aria-checked="true"] .radio::after {
+    content: "";
+    position: absolute; inset: 3px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .choice-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .choice-name { font-size: 12.5px; line-height: 1.3; font-weight: 550; color: var(--text); overflow-wrap: anywhere; }
+  .choice-row[aria-checked="true"] .choice-name { font-weight: 650; }
+  .choice-sub { font-size: 11px; color: var(--muted); line-height: 1.3; }
+  .choice-tag { flex: none; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+  .choice-row[aria-checked="true"] .choice-tag { color: #8fe6fa; }
+
+  /* checkboxes */
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    font-size: 12.5px;
+    line-height: 1.3;
+    color: var(--text-2);
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+  }
+  .check input { position: absolute; opacity: 0; width: 16px; height: 16px; margin: 0; }
+  .check .box {
+    width: 16px; height: 16px;
+    flex: none;
+    display: grid; place-items: center;
+    border: 1.5px solid #526172;
+    border-radius: 3px;
+    background: var(--input);
+    color: var(--accent-ink);
+    transition: background 90ms ease, border-color 90ms ease;
+  }
+  .check .box svg { width: 11px; height: 11px; opacity: 0; stroke-width: 2.6; }
+  .check:hover .box { border-color: #72859a; }
+  .check input:checked + .box { background: var(--accent); border-color: var(--accent); }
+  .check input:checked + .box svg { opacity: 1; }
+  .check input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .check input:disabled + .box { opacity: 0.45; }
+  .check.is-disabled { cursor: not-allowed; color: var(--dim); }
+  .check.is-strong { color: var(--text); font-weight: 550; }
+
+  .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px 14px; }
+  .check-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 7px; }
+  .lora-default { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+  .lora-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+  .lora-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 36px;
+    padding: 5px 8px 5px 10px;
+    border: 1px solid var(--line-2);
+    border-radius: 4px;
+    background: var(--input);
+  }
+  .lora-row.is-off { background: #0e1318; }
+  .lora-row .lora-name { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+  .lora-row.is-off .lora-name { color: var(--muted); }
+  .lora-weight { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .lora-weight label { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .lora-weight input { width: 66px; height: 26px; padding: 0 7px; text-align: right; font-family: var(--font-mono); font-size: 12px; }
+  .lora-row.is-off .lora-weight { opacity: 0.45; }
+  .lora-empty { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+
+  .condition-block { margin-top: 12px; }
+  .condition-block .inline-fields { margin-top: 9px; padding-left: 24px; }
+  .condition-block .field-block { flex: 0 0 228px; }
+  .hint-box {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 13px;
+    padding: 9px 11px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #0f141a;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .hint-box svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--accent); }
+  .hint-box p { margin: 0; }
+  .hint-box strong { color: var(--text-2); font-weight: 600; }
+
+  .dialog-foot {
+    flex: none;
+    border-top: 1px solid var(--line);
+    background: #10151a;
+  }
+  .form-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 12px 24px 0;
+    padding: 8px 10px;
+    border: 1px solid var(--danger-line);
+    border-radius: 4px;
+    background: #2a1518;
+    color: #ffb3b3;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .form-error svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--danger); }
+  .foot-actions {
+    height: 58px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 24px;
+  }
+  .foot-actions .btn { min-width: 92px; }
+  .foot-actions .btn-primary { min-width: 148px; }
+
+  /* toast */
+  .toast {
+    position: absolute !important;
+    left: 50%;
+    bottom: 46px;
+    transform: translateX(-50%) translateY(8px);
+    z-index: 35;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 620px;
+    padding: 8px 12px;
+    background: #1a222b;
+    border: 1px solid var(--line-3);
+    border-radius: 5px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    color: var(--text);
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease, transform 150ms ease;
+  }
+  .toast.is-visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- icon rail -->
+  <nav class="rail" aria-label="Primary navigation">
+    <div class="brand" aria-label="Wallpaper AI">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M3 15.5l5-4.5 4.5 4 3-2.5L21 17"/>
+        <circle cx="8" cy="9" r="1.25" fill="currentColor" stroke="none"/>
+      </svg>
+    </div>
+    <div class="rail-rule"></div>
+    <div class="rail-nav">
+      <button class="rail-item" type="button" data-tip="Generate" aria-label="Generate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16v3M17.5 17.5h3"/></svg>
+      </button>
+      <button class="rail-item is-active" type="button" data-tip="Schedules" aria-label="Schedules" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="M12 12.5v3l2 1.2"/></svg>
+      </button>
+      <button class="rail-item" type="button" data-tip="History" aria-label="History">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 15.5l5-4.5 4.5 4 3-2.5L21 17"/><circle cx="8" cy="9" r="1.2"/></svg>
+      </button>
+      <button class="rail-item" type="button" data-tip="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg>
+      </button>
+      <button class="rail-item" type="button" data-tip="Status &amp; Logs" aria-label="Status and logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12h4l2.2-5.5 4.2 11 2.4-5.5h6.2"/></svg>
+      </button>
+      <button class="rail-item" type="button" data-tip="Weather — preview stub" aria-label="Weather, preview stub">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.2a3.4 3.4 0 0 0 .5-6.76A5.6 5.6 0 0 0 7.1 10.7 4 4 0 0 0 7 18.5z"/></svg>
+        <span class="stub-dot" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-version">1.0</div>
+  </nav>
+
+  <!-- schedules page (sits behind the modal by default) -->
+  <div class="workspace">
+    <main class="page" aria-label="Schedules">
+      <header class="page-head">
+        <div class="head-title">
+          <h1>Schedules</h1>
+          <span class="title-count" id="scheduleCount">6 schedules</span>
+        </div>
+        <div class="head-actions">
+          <div class="sched-state" id="schedState" role="status" aria-live="polite">
+            <span class="state-dot" aria-hidden="true"></span>
+            <span id="schedStateText">Scheduler running · next run in <strong>2h 14m</strong></span>
+          </div>
+          <button class="btn btn-sm" id="pauseBtn" type="button">Pause</button>
+          <button class="btn btn-primary btn-sm" id="newBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            New schedule
+          </button>
+        </div>
+      </header>
+      <div class="list-wrap" id="listWrap" aria-label="Schedule list">
+        <div class="schedule-list" id="scheduleList"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- persistent backend monitor strip -->
+  <footer class="monitor" aria-label="Backend monitor">
+    <div class="mon-left">
+      <span class="mon-dot" aria-hidden="true"></span>
+      <span class="mon-title">Backend monitor</span>
+      <span class="mon-sub">service + worker</span>
+    </div>
+    <div class="mon-metrics" aria-label="Resource usage of Wallpaper AI backend processes">
+      <span class="metric"><span class="k">CPU</span><span class="v">0.4<em>%</em></span></span>
+      <span class="metric"><span class="k">RAM</span><span class="v">38.2<em>MB</em></span></span>
+      <span class="metric"><span class="k">Private bytes</span><span class="v">12.6<em>MB</em></span></span>
+      <span class="metric"><span class="k">Disk</span><span class="v">0<em>KB/s</em></span></span>
+      <span class="metric"><span class="k">GPU</span><span class="v">0<em>%</em></span></span>
+      <span class="metric"><span class="k">Install</span><span class="v">128<em>MB</em></span></span>
+    </div>
+    <div class="mon-state">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg>
+      Connected
+    </div>
+  </footer>
+
+  <!-- toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg>
+    <span id="toastText"></span>
+  </div>
+
+  <!-- schedule modal: open on load (Edit), also used for New -->
+  <div class="backdrop" id="backdrop">
+    <section class="dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" tabindex="-1">
+      <header class="dialog-head">
+        <h2 id="dialogTitle">Edit schedule</h2>
+        <span class="head-context" id="dialogContext">First light over the ridge</span>
+        <button class="icon-btn" id="closeBtn" type="button" aria-label="Close dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="dialog-body" id="dialogBody">
+        <form id="scheduleForm" novalidate autocomplete="off">
+
+          <!-- Time & mode -->
+          <section class="form-section" aria-labelledby="secTime">
+            <div class="section-head"><h3 id="secTime">Time &amp; mode</h3><span class="rule"></span></div>
+            <div class="field-block">
+              <label class="field-label" for="fName">Name</label>
+              <input class="input" id="fName" name="name" type="text" maxlength="80" placeholder="Morning landscape" spellcheck="false">
+            </div>
+            <div class="field-block">
+              <div class="field-label" id="modeLabel">Mode</div>
+              <div class="segmented" id="modeSwitch" role="radiogroup" aria-labelledby="modeLabel"></div>
+            </div>
+            <div class="mode-fields" id="modeFields"></div>
+          </section>
+
+          <!-- Prompt -->
+          <section class="form-section" aria-labelledby="secPrompt">
+            <div class="section-head"><h3 id="secPrompt">Prompt</h3><span class="rule"></span><span class="section-note" id="promptNote"></span></div>
+            <div class="field-block">
+              <label class="field-label" for="fPrompt">Prompt</label>
+              <textarea class="textarea" id="fPrompt" name="prompt" spellcheck="false" placeholder="Describe the wallpaper"></textarea>
+              <p class="hint" id="promptHint" hidden></p>
+            </div>
+            <div class="field-block">
+              <label class="field-label" for="fNegative"><span>Negative prompt <span class="opt">optional</span></span></label>
+              <textarea class="textarea neg" id="fNegative" name="negative" spellcheck="false" placeholder="Leave empty to use the default negative prompt."></textarea>
+            </div>
+          </section>
+
+          <!-- Image parameters -->
+          <section class="form-section" aria-labelledby="secImage">
+            <div class="section-head"><h3 id="secImage">Image parameters</h3><span class="rule"></span></div>
+            <div class="field-row cols-3">
+              <div class="field-block">
+                <label class="field-label" for="fWidth">Width <span class="aside">px</span></label>
+                <input class="input mono" id="fWidth" name="width" type="text" inputmode="numeric" placeholder="Settings value">
+              </div>
+              <div class="field-block">
+                <label class="field-label" for="fHeight">Height <span class="aside">px</span></label>
+                <input class="input mono" id="fHeight" name="height" type="text" inputmode="numeric" placeholder="Settings value">
+              </div>
+              <div class="field-block">
+                <label class="field-label" for="fSteps">Steps</label>
+                <input class="input mono" id="fSteps" name="steps" type="text" inputmode="numeric" placeholder="Settings value">
+              </div>
+            </div>
+            <p class="hint">Leave a field empty to use the value from <strong>Settings</strong>.</p>
+          </section>
+
+          <!-- Model & backend -->
+          <section class="form-section" aria-labelledby="secModel">
+            <div class="section-head"><h3 id="secModel">Model &amp; backend</h3><span class="rule"></span></div>
+            <div class="field-block">
+              <div class="field-label" id="backendLabel">Backend</div>
+              <div class="segmented" id="backendSwitch" role="radiogroup" aria-labelledby="backendLabel"></div>
+              <p class="hint" id="backendHint"></p>
+            </div>
+            <div class="field-block">
+              <div class="field-label" id="modelLabel">Model</div>
+              <div class="choice-list" id="modelList" role="radiogroup" aria-labelledby="modelLabel"></div>
+            </div>
+            <div class="lora-default">
+              <label class="check is-strong" for="fLoraDefault">
+                <input type="checkbox" id="fLoraDefault">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Use the default LoRA selection from Settings</span>
+              </label>
+              <p class="hint" id="loraHint"></p>
+              <div class="lora-list" id="loraList"></div>
+            </div>
+          </section>
+
+          <!-- Launch conditions -->
+          <section class="form-section" aria-labelledby="secLaunch">
+            <div class="section-head"><h3 id="secLaunch">Launch conditions</h3><span class="rule"></span></div>
+            <div class="check-grid">
+              <label class="check is-strong" for="cEnabled">
+                <input type="checkbox" id="cEnabled">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Enabled</span>
+              </label>
+              <label class="check" for="cQuiet">
+                <input type="checkbox" id="cQuiet">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Quiet mode</span>
+              </label>
+              <label class="check" for="cApply">
+                <input type="checkbox" id="cApply">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Apply as wallpaper</span>
+              </label>
+            </div>
+            <div class="check-grid two">
+              <label class="check" for="cLocked">
+                <input type="checkbox" id="cLocked">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Require desktop locked</span>
+              </label>
+              <label class="check" for="cIdle">
+                <input type="checkbox" id="cIdle">
+                <span class="box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+                <span>Require idle</span>
+              </label>
+            </div>
+            <div class="condition-block" id="idleBlock" hidden>
+              <div class="field-block">
+                <label class="field-label" for="fIdle">Idle minutes <span class="aside">blank = Settings default</span></label>
+                <input class="input mono input-short" id="fIdle" name="idleMinutes" type="text" inputmode="numeric" placeholder="Default">
+              </div>
+            </div>
+            <div class="field-row condition-block">
+              <div class="field-block">
+                <label class="field-label" for="fMaxCpu">Max CPU % <span class="aside">0 = off</span></label>
+                <input class="input mono" id="fMaxCpu" name="maxCpu" type="text" inputmode="numeric" placeholder="0">
+              </div>
+              <div class="field-block">
+                <label class="field-label" for="fMinRam">Min free RAM <span class="aside">MB · 0 = off</span></label>
+                <input class="input mono" id="fMinRam" name="minRam" type="text" inputmode="numeric" placeholder="0">
+              </div>
+            </div>
+            <div class="hint-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.2"/></svg>
+              <p><strong>The service checks these conditions before every run.</strong> If one isn’t met, the run is deferred and the reason is logged. Regular schedules retry for up to 15 minutes; schedules that require the desktop to be locked wait for the next lock event.</p>
+            </div>
+          </section>
+        </form>
+      </div>
+
+      <footer class="dialog-foot">
+        <div class="form-error" id="formError" role="alert" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.2"/></svg>
+          <span id="formErrorText"></span>
+        </div>
+        <div class="foot-actions">
+          <button class="btn btn-quiet" id="cancelBtn" type="button">Cancel</button>
+          <button class="btn btn-primary" id="saveBtn" type="button">Save schedule</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------------------------------------------------------------- icons */
+  const ICON = {
+    once: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><circle cx="12" cy="14.8" r="1.7"/></svg>',
+    daily: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></svg>',
+    weekly: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="M8 13.5h2M14 13.5h2M8 17h2M14 17h2"/></svg>',
+    seasonal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="M9.5 4.5L12 6.8l2.5-2.3M9.5 19.5L12 17.2l2.5 2.3"/></svg>',
+    interval: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 8.5A8.2 8.2 0 0 1 19.5 9M19.5 5v4h-4"/><path d="M19.5 15.5A8.2 8.2 0 0 1 4.5 15M4.5 19v-4h4"/><path d="M12 9.5V12l2 1.2"/></svg>',
+    random: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1" fill="currentColor" stroke="none"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.3v.2"/></svg>'
+  };
+
+  const MODES = [
+    { key: "once", label: "Once" },
+    { key: "daily", label: "Daily" },
+    { key: "weekly", label: "Weekly" },
+    { key: "seasonal", label: "Seasonal" },
+    { key: "interval", label: "Interval" },
+    { key: "random", label: "Random" }
+  ];
+  const MODE_LABEL = Object.fromEntries(MODES.map(m => [m.key, m.label]));
+  const SEASONS = ["auto", "spring", "summer", "autumn", "winter"];
+  const SEASON_LABEL = { auto: "Auto", spring: "Spring", summer: "Summer", autumn: "Autumn", winter: "Winter" };
+  const DAYS = [
+    { k: "mon", l: "Mo", n: "Mon" }, { k: "tue", l: "Tu", n: "Tue" }, { k: "wed", l: "We", n: "Wed" },
+    { k: "thu", l: "Th", n: "Thu" }, { k: "fri", l: "Fr", n: "Fri" }, { k: "sat", l: "Sa", n: "Sat" },
+    { k: "sun", l: "Su", n: "Sun" }
+  ];
+  const BACKENDS = [
+    { key: "", label: "Global", hint: "Uses the backend selected in Settings." },
+    { key: "auto", label: "Auto", hint: "Picks the best available engine: CUDA, then Vulkan, then CPU. CUDA is skipped when no CUDA device is found." },
+    { key: "cpu", label: "CPU", hint: "Runs on the processor. Slower, but works without a supported GPU." },
+    { key: "vulkan", label: "Vulkan", hint: "Runs on a Vulkan-capable GPU." },
+    { key: "cuda", label: "CUDA", hint: "Runs on an NVIDIA CUDA GPU." }
+  ];
+  const MODELS = [
+    { id: "", name: "Default", sub: "Uses the global model from Settings", tag: "Global" },
+    { id: "frostpeak_v2.safetensors", name: "frostpeak_v2.safetensors", sub: "Installed model", tag: "Local" }
+  ];
+
+  /* ---------------------------------------------------------------- data */
+  function baseForm() {
+    return {
+      name: "", mode: "daily", prompt: "", negative: "",
+      time: "07:00", date: "2026-12-25", interval: "180", season: "auto",
+      days: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: true },
+      width: "", height: "", steps: "", backend: "", model: "",
+      useDefaultLora: true,
+      loras: [
+        { id: "snowlight", name: "snowlight_sdxl.safetensors", active: true, weight: "0.75" },
+        { id: "bluehour", name: "bluehour_grade.safetensors", active: true, weight: "0.55" }
+      ],
+      enabled: true, quiet: true, apply: true, locked: false, idle: false,
+      idleMin: "", maxCpu: "0", minRam: "0"
+    };
+  }
+
+  function seedState() {
+    return {
+      paused: false,
+      dialogOpen: true,
+      editingId: "s1",
+      form: null,
+      confirmDeleteId: null,
+      schedules: [
+        {
+          id: "s1", name: "First light over the ridge", mode: "seasonal",
+          summary: "Next season start · 06:00 · 1920×1080",
+          next: "1 Dec 2027 · 06:00", nextRel: "in 345d", last: "1 Dec 2026 · 06:00", lastRel: "applied",
+          form: Object.assign(baseForm(), {
+            name: "First light over the ridge", mode: "seasonal", season: "auto", time: "06:00",
+            prompt: "First light over the ridge, snow-covered evergreens, low mist in the valley, cold blue hour, soft amber horizon, ultra-detailed landscape photography",
+            negative: "", width: "1920", height: "1080", steps: "", backend: "", model: "",
+            useDefaultLora: false, enabled: true, quiet: true, apply: true, locked: false, idle: true,
+            idleMin: "10", maxCpu: "35", minRam: "2048"
+          })
+        },
+        {
+          id: "s2", name: "City after rain", mode: "daily",
+          summary: "Every day at 07:00 · 1920×1080 · CUDA",
+          next: "Today · 07:00", nextRel: "in 2h 14m", last: "Yesterday · 07:00", lastRel: "applied",
+          form: Object.assign(baseForm(), {
+            name: "City after rain", mode: "daily", time: "07:00",
+            prompt: "Rain-slicked city street at night, neon reflections on wet asphalt, a lone umbrella, cinematic 35mm photograph",
+            negative: "blurry, text, watermark, oversaturated", width: "1920", height: "1080", steps: "24",
+            backend: "cuda", model: "frostpeak_v2.safetensors", useDefaultLora: true, enabled: true, quiet: true,
+            apply: true, locked: false, idle: false, maxCpu: "25", minRam: "2048"
+          })
+        },
+        {
+          id: "s5", name: "Daily discovery", mode: "random",
+          summary: "Random prompt · every 24h · 2560×1440",
+          next: "Today · 16:40", nextRel: "in 11h 54m", last: "Yesterday · 16:40", lastRel: "applied",
+          form: Object.assign(baseForm(), {
+            name: "Daily discovery", mode: "random", interval: "1440", prompt: "",
+            negative: "", width: "2560", height: "1440", steps: "", backend: "auto", model: "",
+            useDefaultLora: true, enabled: true, quiet: true, apply: true, locked: false, idle: false,
+            idleMin: "", maxCpu: "30", minRam: "2048"
+          })
+        },
+        {
+          id: "s6", name: "Christmas Eve village", mode: "once",
+          summary: "Once on 24 Dec 2026 at 18:00 · 1920×1080",
+          next: "Thu 24 Dec · 18:00", nextRel: "in 3d 13h", last: "Never run", lastRel: "new",
+          form: Object.assign(baseForm(), {
+            name: "Christmas Eve village", mode: "once", date: "2026-12-24", time: "18:00",
+            prompt: "Snowy village square on Christmas Eve, warm windows and string lights, falling snow, gentle blue dusk",
+            negative: "blurry, text, watermark", width: "1920", height: "1080", steps: "24", backend: "", model: "",
+            useDefaultLora: true, enabled: true, quiet: false, apply: true, locked: false, idle: false,
+            idleMin: "", maxCpu: "0", minRam: "0"
+          })
+        },
+        {
+          id: "s3", name: "Deep space drift", mode: "interval",
+          summary: "Every 180 minutes · 2560×1440",
+          next: "—", nextRel: "no upcoming run", last: "Yesterday · 22:46", lastRel: "6h ago",
+          form: Object.assign(baseForm(), {
+            name: "Deep space drift", mode: "interval", interval: "180",
+            prompt: "Drifting nebula and distant ringed planet, deep indigo space, pin-sharp stars, astrophotography",
+            negative: "", width: "2560", height: "1440", steps: "28", backend: "vulkan", model: "",
+            useDefaultLora: true, enabled: false, quiet: true, apply: true, locked: false, idle: true,
+            idleMin: "10", maxCpu: "40", minRam: "4096"
+          })
+        },
+        {
+          id: "s4", name: "Weekend neon", mode: "weekly",
+          summary: "Sat, Sun at 09:00 · 2560×1440 · Vulkan",
+          next: "Sat 26 Dec · 09:00", nextRel: "in 5d 4h", last: "Sun 20 Dec · 09:00", lastRel: "yesterday",
+          form: Object.assign(baseForm(), {
+            name: "Weekend neon", mode: "weekly", time: "09:00",
+            days: { mon: false, tue: false, wed: false, thu: false, fri: false, sat: true, sun: true },
+            prompt: "Rainy back alley in a neon megacity, magenta and cyan signage, reflective puddles, moody cinematic composition",
+            negative: "", width: "2560", height: "1440", steps: "", backend: "vulkan", model: "",
+            useDefaultLora: false, enabled: true, quiet: true, apply: true, locked: true, idle: false,
+            idleMin: "", maxCpu: "50", minRam: "2048"
+          })
+        }
+      ]
+    };
+  }
+
+  const state = seedState();
+  let toastTimer = null;
+
+  /* ---------------------------------------------------------------- refs */
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    count: $("scheduleCount"), list: $("scheduleList"), listWrap: $("listWrap"),
+    schedState: $("schedState"), schedStateText: $("schedStateText"), pauseBtn: $("pauseBtn"), newBtn: $("newBtn"),
+    backdrop: $("backdrop"), dialog: $("dialog"), dialogTitle: $("dialogTitle"), dialogContext: $("dialogContext"),
+    closeBtn: $("closeBtn"), cancelBtn: $("cancelBtn"), saveBtn: $("saveBtn"), dialogBody: $("dialogBody"),
+    form: $("scheduleForm"), formError: $("formError"), formErrorText: $("formErrorText"),
+    toast: $("toast"), toastText: $("toastText"),
+    fName: $("fName"), modeSwitch: $("modeSwitch"), modeFields: $("modeFields"),
+    fPrompt: $("fPrompt"), promptNote: $("promptNote"), promptHint: $("promptHint"), fNegative: $("fNegative"),
+    fWidth: $("fWidth"), fHeight: $("fHeight"), fSteps: $("fSteps"),
+    backendSwitch: $("backendSwitch"), backendHint: $("backendHint"), modelList: $("modelList"),
+    fLoraDefault: $("fLoraDefault"), loraHint: $("loraHint"), loraList: $("loraList"),
+    cEnabled: $("cEnabled"), cQuiet: $("cQuiet"), cApply: $("cApply"), cLocked: $("cLocked"), cIdle: $("cIdle"),
+    idleBlock: $("idleBlock"), fIdle: $("fIdle"), fMaxCpu: $("fMaxCpu"), fMinRam: $("fMinRam")
+  };
+
+  /* ---------------------------------------------------------------- helpers */
+  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function previewSchedule(f) {
+    const name = (f.name || "").trim() || "Untitled schedule";
+    const mode = f.mode;
+    const time = (f.time || "").trim() || "09:00";
+    let summary = "", next = "—", nextRel = "no upcoming run", last = "—", lastRel = "—";
+
+    if (mode === "once") {
+      const date = (f.date || "").trim();
+      summary = "Once on " + (date || "chosen date") + " at " + time + " · " + (f.width || "auto") + "×" + (f.height || "auto");
+      next = date ? shortDate(date) + " · " + time : "Choose a date · " + time;
+      nextRel = "scheduled";
+      last = "Never run"; lastRel = "new";
+    } else if (mode === "daily") {
+      summary = "Every day at " + time + " · " + (f.width || "auto") + "×" + (f.height || "auto") + " · " + (f.backend || "global") + " backend";
+      next = "Today · " + time; nextRel = "next run";
+      last = "Never run"; lastRel = "new";
+    } else if (mode === "weekly") {
+      const on = DAYS.filter(d => f.days[d.k]);
+      const days = on.length === 7 ? "Every day" : (on.length ? on.map(d => d.n).join(", ") : "No days selected");
+      summary = days + " at " + time + " · " + (f.width || "auto") + "×" + (f.height || "auto") + " · " + (f.backend || "global") + " backend";
+      next = days + " · " + time; nextRel = on.length ? "next run" : "choose days";
+      last = "Never run"; lastRel = "new";
+    } else if (mode === "seasonal") {
+      const season = SEASON_LABEL[f.season] || "Auto";
+      summary = (f.season === "auto" ? "Season start (auto)" : season + " season start") + " · " + time + " · " + (f.width || "auto") + "×" + (f.height || "auto");
+      next = (f.season === "auto" ? "Next season start" : season + " start") + " · " + time; nextRel = "scheduled";
+      last = "Never run"; lastRel = "new";
+    } else {
+      const mins = parseInt(f.interval, 10);
+      const nice = Number.isFinite(mins) && mins > 0 ? everyLabel(mins) : "every N minutes";
+      summary = (mode === "random" ? "Random prompt · " : "Interval · ") + nice + " · " + (f.width || "auto") + "×" + (f.height || "auto");
+      next = "After previous run"; nextRel = nice;
+      last = "Never run"; lastRel = "new";
+    }
+    if (!f.enabled) { next = "—"; nextRel = "no upcoming run"; }
+    return { summary, next, nextRel, last, lastRel };
+  }
+  function everyLabel(mins) {
+    if (mins % 1440 === 0) return "every " + (mins / 1440) + "d";
+    if (mins % 60 === 0) return "every " + (mins / 60) + "h";
+    return "every " + mins + "m";
+  }
+  function shortDate(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    if (!m) return iso;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (isNaN(d.getTime())) return iso;
+    return d.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()] + " " + d.getFullYear();
+  }
+  function showToast(msg) {
+    el.toastText.textContent = msg;
+    el.toast.classList.add("is-visible");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove("is-visible"), 3200);
+  }
+
+  /* ---------------------------------------------------------------- list */
+  function renderList() {
+    el.count.textContent = state.schedules.length + (state.schedules.length === 1 ? " schedule" : " schedules");
+    if (!state.schedules.length) {
+      el.list.innerHTML =
+        '<div class="empty-state">' +
+          '<svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/><path d="M12 12.5v3l2 1.2"/></svg>' +
+          '<h2>No schedules yet</h2>' +
+          '<p>Create a schedule to generate wallpapers automatically at the right time.</p>' +
+          '<button class="btn btn-primary" type="button" data-action="new">New schedule</button>' +
+        '</div>';
+      return;
+    }
+    el.list.innerHTML = state.schedules.map(s => {
+      const confirming = state.confirmDeleteId === s.id;
+      const actions = confirming
+        ? '<div class="confirm-strip"><span>Delete this schedule?</span>' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-action="cancel-delete" data-id="' + s.id + '">Keep</button>' +
+            '<button class="btn btn-sm" type="button" data-action="confirm-delete" data-id="' + s.id + '" style="border-color:var(--danger-line);background:rgba(255,123,123,.14);color:#ffadad">Delete</button></div>'
+        : '<button class="btn btn-ghost btn-sm" type="button" data-action="edit" data-id="' + s.id + '" aria-label="Edit ' + esc(s.name) + '">Edit</button>' +
+          '<button class="btn btn-ghost btn-sm" type="button" data-action="run" data-id="' + s.id + '" aria-label="Run ' + esc(s.name) + ' now">Run</button>' +
+          '<button class="btn btn-danger btn-sm" type="button" data-action="delete" data-id="' + s.id + '" aria-label="Delete ' + esc(s.name) + '">Delete</button>';
+      return '<article class="schedule-card' + (s.enabled ? "" : " is-disabled") + '" data-id="' + s.id + '">' +
+        '<div class="mode-mark" aria-hidden="true">' + ICON[s.mode] + '</div>' +
+        '<div class="s-main">' +
+          '<div class="s-title-row"><h3 class="s-name">' + esc(s.name) + '</h3>' +
+            '<span class="badge badge-mode">' + esc(MODE_LABEL[s.mode] || s.mode) + '</span>' +
+            (!s.enabled ? '<span class="badge badge-off">Disabled</span>' : '') +
+          '</div>' +
+          '<p class="s-summary">' + esc(s.summary) + '</p>' +
+        '</div>' +
+        '<div class="s-timing">' +
+          '<div class="timing-row"><span class="t-label">Next</span><span class="t-value">' + esc(s.next) + '</span><span class="t-rel is-next">' + esc(s.nextRel) + '</span></div>' +
+          '<div class="timing-row"><span class="t-label">Last</span><span class="t-value">' + esc(s.last) + '</span><span class="t-rel">' + esc(s.lastRel) + '</span></div>' +
+        '</div>' +
+        '<div class="s-actions">' + actions + '</div>' +
+      '</article>';
+    }).join("");
+  }
+
+  function renderSchedulerState() {
+    el.schedState.classList.toggle("is-paused", state.paused);
+    if (state.paused) {
+      el.schedStateText.innerHTML = 'Scheduler paused · <strong>no runs will start</strong>';
+      el.pauseBtn.textContent = "Resume";
+    } else {
+      el.schedStateText.innerHTML = 'Scheduler running · next run in <strong>2h 14m</strong>';
+      el.pauseBtn.textContent = "Pause";
+    }
+  }
+
+  /* ---------------------------------------------------------------- dialog */
+  function openDialog(id) {
+    const src = id ? state.schedules.find(s => s.id === id) : null;
+    state.editingId = src ? src.id : "";
+    state.form = src ? clone(src.form) : baseForm();
+    if (!src) { state.form.name = ""; state.form.mode = "daily"; }
+    el.dialogTitle.textContent = src ? "Edit schedule" : "New schedule";
+    el.dialogContext.textContent = src ? src.name : "Not saved yet";
+    el.dialogContext.hidden = false;
+    el.saveBtn.textContent = src ? "Save schedule" : "Create schedule";
+    el.formError.hidden = true;
+    state.formError = "";
+    clearInvalid();
+    fillForm();
+    el.backdrop.hidden = false;
+    state.dialogOpen = true;
+    el.dialogBody.scrollTop = 0;
+    el.fName.focus({ preventScroll: true });
+    const end = el.fName.value.length;
+    if (el.fName.setSelectionRange) el.fName.setSelectionRange(end, end);
+  }
+  function closeDialog() {
+    el.backdrop.hidden = true;
+    state.dialogOpen = false;
+    state.formError = "";
+    el.formError.hidden = true;
+    clearInvalid();
+    el.newBtn.focus({ preventScroll: true });
+  }
+  function clearInvalid() {
+    el.form.querySelectorAll(".is-invalid").forEach(n => n.classList.remove("is-invalid"));
+  }
+  function setFormError(msg) {
+    state.formError = msg || "";
+    el.formError.hidden = !msg;
+    el.formErrorText.textContent = msg || "";
+  }
+
+  function fillForm() {
+    const f = state.form;
+    el.fName.value = f.name; el.fPrompt.value = f.prompt; el.fNegative.value = f.negative;
+    el.fWidth.value = f.width; el.fHeight.value = f.height; el.fSteps.value = f.steps;
+    el.fLoraDefault.checked = !!f.useDefaultLora;
+    el.cEnabled.checked = !!f.enabled; el.cQuiet.checked = !!f.quiet; el.cApply.checked = !!f.apply;
+    el.cLocked.checked = !!f.locked; el.cIdle.checked = !!f.idle;
+    el.fIdle.value = f.idleMin; el.fMaxCpu.value = f.maxCpu; el.fMinRam.value = f.minRam;
+    el.idleBlock.hidden = !f.idle;
+    renderModeSwitch(); renderModeFields(); renderPromptMeta();
+    renderBackend(); renderModels(); renderLoras();
+  }
+
+  function renderModeSwitch() {
+    el.modeSwitch.innerHTML = MODES.map(m =>
+      '<button type="button" role="radio" aria-checked="' + (state.form.mode === m.key) + '" data-mode="' + m.key + '" tabindex="' + (state.form.mode === m.key ? "0" : "-1") + '">' + m.label + '</button>'
+    ).join("");
+  }
+  function renderBackend() {
+    el.backendSwitch.innerHTML = BACKENDS.map(b =>
+      '<button type="button" role="radio" aria-checked="' + (state.form.backend === b.key) + '" data-backend="' + b.key + '" tabindex="' + (state.form.backend === b.key ? "0" : "-1") + '">' + b.label + '</button>'
+    ).join("");
+    const cur = BACKENDS.find(b => b.key === state.form.backend) || BACKENDS[0];
+    el.backendHint.textContent = cur.hint;
+  }
+  function renderModels() {
+    el.modelList.innerHTML = MODELS.map(m =>
+      '<button type="button" class="choice-row" role="radio" aria-checked="' + (state.form.model === m.id) + '" data-model="' + esc(m.id) + '" tabindex="' + (state.form.model === m.id ? "0" : "-1") + '">' +
+        '<span class="radio" aria-hidden="true"></span>' +
+        '<span class="choice-main"><span class="choice-name">' + esc(m.name) + '</span><span class="choice-sub">' + esc(m.sub) + '</span></span>' +
+        '<span class="choice-tag">' + m.tag + '</span>' +
+      '</button>'
+    ).join("");
+  }
+  function renderLoras() {
+    const f = state.form;
+    const isDefault = !!f.useDefaultLora;
+    el.loraHint.textContent = isDefault
+      ? "The LoRA set attached in Settings is applied to every run."
+      : "Unchecked: choose adapters only for this schedule.";
+    el.loraList.hidden = isDefault;
+    if (isDefault) return;
+    el.loraList.innerHTML = f.loras.map(l =>
+      '<div class="lora-row' + (l.active ? "" : " is-off") + '" data-lora="' + esc(l.id) + '">' +
+        '<label class="check">' +
+          '<input type="checkbox" data-lora-active="' + esc(l.id) + '"' + (l.active ? " checked" : "") + '>' +
+          '<span class="box" aria-hidden="true">' + ICON.check + '</span>' +
+          '<span class="lora-name">' + esc(l.name) + '</span>' +
+        '</label>' +
+        '<span class="lora-weight"><label for="lw-' + esc(l.id) + '">Weight</label>' +
+          '<input class="input mono" id="lw-' + esc(l.id) + '" data-lora-weight="' + esc(l.id) + '" type="text" inputmode="decimal" value="' + esc(l.weight) + '"' + (l.active ? "" : " disabled") + ' aria-label="Weight for ' + esc(l.name) + '">' +
+        '</span>' +
+      '</div>'
+    ).join("");
+  }
+
+  function renderPromptMeta() {
+    const mode = state.form.mode;
+    el.promptNote.textContent = mode === "random" ? "optional for Random" : (mode === "seasonal" ? "optional for Seasonal" : "");
+    if (mode === "random") {
+      el.promptHint.hidden = false;
+      el.promptHint.innerHTML = 'If empty, a random prompt from the selected categories is used.';
+    } else if (mode === "seasonal") {
+      el.promptHint.hidden = false;
+      el.promptHint.innerHTML = 'If empty, the built-in prompt for the selected season is used.';
+    } else {
+      el.promptHint.hidden = true;
+      el.promptHint.textContent = "";
+    }
+  }
+
+  function renderModeFields() {
+    const f = state.form, mode = f.mode;
+    let html = "";
+    if (mode === "once") {
+      html = '<div class="inline-fields">' +
+        '<div class="field-block" style="flex:0 0 170px"><label class="field-label" for="fDate">Date <span class="aside">YYYY-MM-DD</span></label><input class="input mono" id="fDate" data-f="date" type="text" inputmode="numeric" placeholder="2026-12-25" value="' + esc(f.date) + '"></div>' +
+        '<div class="field-block fields-time"><label class="field-label" for="fTime">Time <span class="aside">HH:MM</span></label><input class="input mono" id="fTime" data-f="time" type="text" inputmode="numeric" placeholder="09:00" value="' + esc(f.time) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    } else if (mode === "daily") {
+      html = '<div class="inline-fields">' +
+        '<div class="field-block fields-time"><label class="field-label" for="fTime">Time <span class="aside">HH:MM</span></label><input class="input mono" id="fTime" data-f="time" type="text" inputmode="numeric" placeholder="09:00" value="' + esc(f.time) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    } else if (mode === "weekly") {
+      html = '<div class="field-block"><div class="field-label" id="daysLabel">Weekdays</div><div class="chips" role="group" aria-labelledby="daysLabel" style="max-width:430px">' +
+        DAYS.map(d => '<button type="button" class="chip chip-days" data-day="' + d.k + '" aria-pressed="' + (!!f.days[d.k]) + '" aria-label="' + d.n + '">' + d.l + '</button>').join("") +
+        '</div></div>' +
+        '<div class="inline-fields" style="margin-top:10px">' +
+        '<div class="field-block fields-time"><label class="field-label" for="fTime">Time <span class="aside">HH:MM</span></label><input class="input mono" id="fTime" data-f="time" type="text" inputmode="numeric" placeholder="09:00" value="' + esc(f.time) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    } else if (mode === "seasonal") {
+      html = '<div class="inline-fields">' +
+        '<div class="field-block" style="flex:1 1 360px"><div class="field-label" id="seasonLabel">Season <span class="aside">auto follows the calendar + hemisphere</span></div>' +
+          '<div class="chips" role="group" aria-labelledby="seasonLabel">' + SEASONS.map(s => '<button type="button" class="chip" data-season="' + s + '" aria-pressed="' + (f.season === s) + '">' + SEASON_LABEL[s] + '</button>').join("") + '</div></div>' +
+        '<div class="field-block fields-time"><label class="field-label" for="fTime">Start time <span class="aside">HH:MM</span></label><input class="input mono" id="fTime" data-f="time" type="text" inputmode="numeric" placeholder="09:00" value="' + esc(f.time) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    } else if (mode === "interval") {
+      html = '<div class="inline-fields">' +
+        '<div class="field-block" style="flex:0 0 190px"><label class="field-label" for="fInterval">Every N minutes</label><input class="input mono" id="fInterval" data-f="interval" type="text" inputmode="numeric" placeholder="1440" value="' + esc(f.interval) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    } else {
+      html = '<div class="inline-fields">' +
+        '<div class="field-block" style="flex:0 0 190px"><label class="field-label" for="fInterval">Every N minutes</label><input class="input mono" id="fInterval" data-f="interval" type="text" inputmode="numeric" placeholder="1440" value="' + esc(f.interval) + '"></div>' +
+        '</div><p class="hint" id="modeHint"></p>';
+    }
+    el.modeFields.innerHTML = html;
+    updateModeHint();
+  }
+
+  function updateModeHint() {
+    const f = state.form, mode = f.mode, hint = $("modeHint");
+    if (!hint) return;
+    let text = "";
+    if (mode === "once") {
+      text = "Runs once on <strong>" + esc(shortDate(f.date || "the chosen date")) + " at " + esc(f.time || "09:00") + "</strong>.";
+    } else if (mode === "daily") {
+      text = "Repeats every day at <strong>" + esc(f.time || "09:00") + "</strong>.";
+    } else if (mode === "weekly") {
+      const on = DAYS.filter(d => f.days[d.k]);
+      const days = on.length === 7 ? "every day" : (on.length ? on.map(d => d.n).join(", ") : "no days yet");
+      text = "Repeats on <strong>" + esc(days) + "</strong> at <strong>" + esc(f.time || "09:00") + "</strong>.";
+    } else if (mode === "seasonal") {
+      text = f.season === "auto"
+        ? "Fires at the start of the current season. <strong>Auto</strong> follows the hemisphere set in Settings."
+        : "Fires at the start of <strong>" + esc(SEASON_LABEL[f.season]) + "</strong> at <strong>" + esc(f.time || "09:00") + "</strong>.";
+    } else {
+      const mins = parseInt(f.interval, 10);
+      const every = Number.isFinite(mins) && mins > 0 ? everyLabel(mins) : "every N minutes";
+      text = mode === "random"
+        ? "Runs <strong>" + esc(every) + "</strong>. If the prompt is empty, a prompt is picked from the enabled categories."
+        : "Runs <strong>" + esc(every) + "</strong>, counted from the previous run.";
+    }
+    hint.innerHTML = text;
+  }
+
+  /* ---------------------------------------------------------------- form events */
+  el.fName.addEventListener("input", () => { state.form.name = el.fName.value; if (!state.editingId) el.dialogContext.textContent = el.fName.value.trim() || "Not saved yet"; });
+  el.fPrompt.addEventListener("input", () => { state.form.prompt = el.fPrompt.value; });
+  el.fNegative.addEventListener("input", () => { state.form.negative = el.fNegative.value; });
+  el.fWidth.addEventListener("input", () => { state.form.width = el.fWidth.value; });
+  el.fHeight.addEventListener("input", () => { state.form.height = el.fHeight.value; });
+  el.fSteps.addEventListener("input", () => { state.form.steps = el.fSteps.value; });
+  el.fIdle.addEventListener("input", () => { state.form.idleMin = el.fIdle.value; });
+  el.fMaxCpu.addEventListener("input", () => { state.form.maxCpu = el.fMaxCpu.value; });
+  el.fMinRam.addEventListener("input", () => { state.form.minRam = el.fMinRam.value; });
+
+  el.cEnabled.addEventListener("change", () => { state.form.enabled = el.cEnabled.checked; });
+  el.cQuiet.addEventListener("change", () => { state.form.quiet = el.cQuiet.checked; });
+  el.cApply.addEventListener("change", () => { state.form.apply = el.cApply.checked; });
+  el.cLocked.addEventListener("change", () => { state.form.locked = el.cLocked.checked; });
+  el.cIdle.addEventListener("change", () => {
+    state.form.idle = el.cIdle.checked;
+    el.idleBlock.hidden = !el.cIdle.checked;
+    if (el.cIdle.checked) el.fIdle.focus({ preventScroll: true });
+  });
+  el.fLoraDefault.addEventListener("change", () => { state.form.useDefaultLora = el.fLoraDefault.checked; renderLoras(); });
+
+  el.modeSwitch.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    state.form.mode = btn.dataset.mode;
+    renderModeSwitch(); renderModeFields(); renderPromptMeta();
+    const active = el.modeSwitch.querySelector('[aria-checked="true"]');
+    if (active) active.focus({ preventScroll: true });
+    updateModeHint();
+  });
+  el.backendSwitch.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-backend]");
+    if (!btn) return;
+    state.form.backend = btn.dataset.backend;
+    renderBackend();
+    const active = el.backendSwitch.querySelector('[aria-checked="true"]');
+    if (active) active.focus({ preventScroll: true });
+  });
+  el.modelList.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-model]");
+    if (!btn) return;
+    state.form.model = btn.dataset.model;
+    renderModels();
+    const active = el.modelList.querySelector('[aria-checked="true"]');
+    if (active) active.focus({ preventScroll: true });
+  });
+
+  el.modeFields.addEventListener("input", (e) => {
+    const t = e.target.closest("[data-f]");
+    if (!t) return;
+    state.form[t.dataset.f] = t.value;
+    updateModeHint();
+  });
+  el.modeFields.addEventListener("click", (e) => {
+    const day = e.target.closest("[data-day]");
+    if (day) {
+      state.form.days[day.dataset.day] = !state.form.days[day.dataset.day];
+      day.setAttribute("aria-pressed", String(state.form.days[day.dataset.day]));
+      updateModeHint();
+      return;
+    }
+    const season = e.target.closest("[data-season]");
+    if (season) {
+      state.form.season = season.dataset.season;
+      el.modeFields.querySelectorAll("[data-season]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.season === state.form.season)));
+      updateModeHint();
+    }
+  });
+  el.loraList.addEventListener("change", (e) => {
+    const cb = e.target.closest("[data-lora-active]");
+    if (!cb) return;
+    const l = state.form.loras.find(x => x.id === cb.dataset.loraActive);
+    if (l) l.active = cb.checked;
+    renderLoras();
+    const again = el.loraList.querySelector('[data-lora-active="' + cb.dataset.loraActive + '"]');
+    if (again) again.focus({ preventScroll: true });
+  });
+  el.loraList.addEventListener("input", (e) => {
+    const w = e.target.closest("[data-lora-weight]");
+    if (!w) return;
+    const l = state.form.loras.find(x => x.id === w.dataset.loraWeight);
+    if (l) l.weight = w.value;
+  });
+
+  /* arrow-key support on segmented radio groups */
+  function wireRadioKeys(container) {
+    container.addEventListener("keydown", (e) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      const buttons = Array.from(container.querySelectorAll("button"));
+      const i = buttons.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const next = buttons[(i + (e.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length];
+      next.focus();
+      next.click();
+    });
+  }
+  wireRadioKeys(el.modeSwitch);
+  wireRadioKeys(el.backendSwitch);
+
+  /* ---------------------------------------------------------------- save */
+  function timeValid(v) { return /^([01]?\d|2[0-3]):[0-5]\d$/.test((v || "").trim()); }
+  function dateValid(v) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((v || "").trim());
+    if (!m) return false;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+  }
+  function numOk(v, min, max) {
+    if (v === "" || v == null) return true;
+    if (!/^\d+$/.test(String(v).trim())) return false;
+    const n = Number(v);
+    return n >= min && n <= max;
+  }
+  function validate(f) {
+    clearInvalid();
+    function fail(elToMark, msg) {
+      if (elToMark) elToMark.classList.add("is-invalid");
+      setFormError(msg);
+      if (elToMark) { elToMark.focus({ preventScroll: false }); }
+      return false;
+    }
+    if (!f.name.trim()) return fail(el.fName, "Give this schedule a name before saving.");
+    if (!timeValid(f.time) && ["once", "daily", "weekly", "seasonal"].includes(f.mode)) return fail($("fTime"), "Enter the time as HH:MM, for example 07:00.");
+    if (f.mode === "once" && !dateValid(f.date)) return fail($("fDate"), "Enter the date as YYYY-MM-DD, for example 2026-12-25.");
+    if ((f.mode === "interval" || f.mode === "random") && (!numOk(f.interval, 1, 525600) || String(f.interval).trim() === "")) return fail($("fInterval"), "Enter how often to run, in whole minutes (1 or more).");
+    if (f.mode === "weekly" && !DAYS.some(d => f.days[d.k])) return fail(el.modeFields.querySelector("[data-day]"), "Choose at least one weekday.");
+    if (!numOk(f.width, 64, 16384)) return fail(el.fWidth, "Width must be a whole number between 64 and 16384, or empty to use Settings.");
+    if (!numOk(f.height, 64, 16384)) return fail(el.fHeight, "Height must be a whole number between 64 and 16384, or empty to use Settings.");
+    if (!numOk(f.steps, 1, 200)) return fail(el.fSteps, "Steps must be a whole number between 1 and 200, or empty to use Settings.");
+    if (f.idle && !numOk(f.idleMin, 1, 1440)) return fail(el.fIdle, "Idle minutes must be a whole number between 1 and 1440, or empty to use the default.");
+    if (!numOk(f.maxCpu, 0, 100)) return fail(el.fMaxCpu, "Max CPU must be a whole number from 0 to 100 (0 turns the limit off).");
+    if (!numOk(f.minRam, 0, 1048576)) return fail(el.fMinRam, "Min free RAM must be a whole number of MB (0 turns the limit off).");
+    if (!f.useDefaultLora) {
+      for (const l of f.loras) {
+        if (!l.active) continue;
+        const n = Number(l.weight);
+        if (String(l.weight).trim() === "" || !Number.isFinite(n) || n < -4 || n > 4) {
+          const input = el.loraList.querySelector('[data-lora-weight="' + l.id + '"]');
+          return fail(input, "LoRA weights must be between -4.0 and 4.0.");
+        }
+      }
+    }
+    setFormError("");
+    return true;
+  }
+
+  function save() {
+    const f = state.form;
+    if (!validate(f)) return;
+    f.name = f.name.trim(); f.time = f.time.trim(); f.interval = f.interval.trim();
+    f.width = f.width.trim(); f.height = f.height.trim(); f.steps = f.steps.trim();
+    f.idleMin = f.idleMin.trim(); f.maxCpu = f.maxCpu.trim(); f.minRam = f.minRam.trim();
+    f.model = f.model || "";
+    const p = previewSchedule(f);
+    if (state.editingId) {
+      const s = state.schedules.find(x => x.id === state.editingId);
+      if (s) {
+        const prevLast = s.last, prevLastRel = s.lastRel;
+        Object.assign(s, { name: f.name, mode: f.mode, form: clone(f) }, p);
+        if (prevLast && prevLast !== "Never run" && p.last === "Never run") { s.last = prevLast; s.lastRel = prevLastRel; }
+      }
+      renderList();
+      closeDialog();
+      showToast("Schedule saved · “" + f.name + "”");
+    } else {
+      const id = "s" + Date.now();
+      state.schedules.push(Object.assign({ id, name: f.name, mode: f.mode, form: clone(f) }, p));
+      renderList();
+      closeDialog();
+      showToast("Schedule created · “" + f.name + "”");
+    }
+  }
+
+  /* ---------------------------------------------------------------- global wiring */
+  el.saveBtn.addEventListener("click", save);
+  el.cancelBtn.addEventListener("click", closeDialog);
+  el.closeBtn.addEventListener("click", closeDialog);
+  el.pauseBtn.addEventListener("click", () => {
+    state.paused = !state.paused;
+    renderSchedulerState();
+    showToast(state.paused ? "Scheduler paused. Existing wallpapers are unchanged." : "Scheduler resumed.");
+  });
+  el.newBtn.addEventListener("click", () => openDialog(null));
+
+  el.list.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    const action = btn.dataset.action, id = btn.dataset.id;
+    if (action === "new") { openDialog(null); return; }
+    const s = state.schedules.find(x => x.id === id);
+    if (!s) return;
+    if (action === "edit") openDialog(id);
+    else if (action === "run") showToast("Queued “" + s.name + "” for an immediate run.");
+    else if (action === "delete") { state.confirmDeleteId = id; renderList(); const keep = el.list.querySelector('[data-action="cancel-delete"]'); if (keep) keep.focus({ preventScroll: true }); }
+    else if (action === "cancel-delete") { state.confirmDeleteId = null; renderList(); const edit = el.list.querySelector('[data-action="edit"][data-id="' + id + '"]'); if (edit) edit.focus({ preventScroll: true }); }
+    else if (action === "confirm-delete") {
+      state.schedules = state.schedules.filter(x => x.id !== id);
+      state.confirmDeleteId = null;
+      renderList();
+      showToast("Schedule deleted · “" + s.name + "”");
+    }
+  });
+
+  el.backdrop.addEventListener("mousedown", (e) => { if (e.target === el.backdrop) closeDialog(); });
+
+  document.addEventListener("keydown", (e) => {
+    if (!state.dialogOpen) return;
+    if (e.key === "Escape") { e.preventDefault(); closeDialog(); return; }
+    if (e.key === "Tab") {
+      const all = Array.from(el.dialog.querySelectorAll("button, input, textarea, select, [tabindex]"))
+        .filter(n => !n.disabled && n.tabIndex >= 0 && n.offsetParent !== null && !n.hidden);
+      if (!all.length) return;
+      const first = all[0], last = all[all.length - 1];
+      const active = document.activeElement;
+      const inside = active !== el.dialog && el.dialog.contains(active);
+      if (!inside) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+
+  /* ---------------------------------------------------------------- boot */
+  renderSchedulerState();
+  renderList();
+  openDialog("s1");
+})();
+</script>
+</body>
+</html>

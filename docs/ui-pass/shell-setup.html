@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1120, initial-scale=1">
+<title>Wallpaper AI — Setup</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --backdrop: #08090b;
+    --chrome: #0b0e12;
+    --bg: #0e1115;
+    --inset: #0a0e13;
+    --raise: #141a21;
+    --raise-2: #19212a;
+    --line: #1a2028;
+    --line-soft: #161c23;
+    --line-strong: #29323d;
+    --line-drop: #4d6076;
+    --text: #eef2f7;
+    --text-2: #b9c4d1;
+    --muted: #8d9aac;
+    --accent: #38c6f4;
+    --accent-hi: #74dbfb;
+    --accent-ink: #03161f;
+    --accent-soft: rgba(56, 198, 244, 0.10);
+    --accent-line: rgba(56, 198, 244, 0.46);
+    --ok: #58d3a6;
+    --danger: #f38a7d;
+    --danger-soft: rgba(243, 138, 125, 0.11);
+    --danger-line: rgba(243, 138, 125, 0.48);
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { width: 100%; height: 100%; overflow: hidden; background: var(--backdrop); }
+  body {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 1120px;
+    height: 664px;
+    margin: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.35;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  svg { display: block; flex: none; }
+  .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  ::selection { background: rgba(56, 198, 244, 0.28); color: #fff; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ───────────── Title bar ───────────── */
+  .titlebar {
+    flex: 0 0 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    position: relative;
+    z-index: 6;
+  }
+  .title-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-left: 12px;
+    height: 100%;
+    white-space: nowrap;
+  }
+  .brand-mark { width: 16px; height: 16px; }
+  .title-app { color: var(--text); font-size: 11.5px; font-weight: 600; letter-spacing: 0.012em; }
+  .title-sep { width: 1px; height: 12px; background: var(--line-strong); margin: 0 2px; }
+  .title-page { color: var(--muted); font-size: 11.5px; }
+  .title-drag { flex: 1; height: 100%; }
+  .win-controls { display: flex; height: 100%; }
+  .win-btn {
+    width: 46px;
+    height: 31px;
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    display: grid;
+    place-items: center;
+    transition: background 110ms ease, color 110ms ease;
+  }
+  .win-btn svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.15; }
+  .win-btn:hover { background: #171c23; color: var(--text); }
+  .win-btn.close:hover { background: #c42b1c; color: #fff; }
+  .win-btn:active { background: #1f262f; }
+  .win-btn.close:active { background: #a52417; }
+  .win-btn:focus-visible { outline-offset: -2px; }
+
+  /* ───────────── Workspace ───────────── */
+  .workspace { flex: 0 0 600px; height: 600px; display: flex; min-height: 0; }
+
+  /* Icon rail */
+  .rail {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 100%;
+    background: var(--chrome);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 9px 0 8px;
+    position: relative;
+    z-index: 5;
+  }
+  .rail-btn {
+    position: relative;
+    margin: 0 6px 2px;
+    height: 56px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 0 2px;
+    transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+  }
+  .rail-btn .i { width: 20px; height: 20px; stroke-width: 1.55; }
+  .rail-btn .rl {
+    font-size: 9.5px;
+    font-weight: 500;
+    line-height: 1.12;
+    letter-spacing: 0.012em;
+    text-align: center;
+  }
+  .rail-btn .dot {
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0;
+  }
+  .rail-btn:hover { background: #12171e; color: var(--text-2); }
+  .rail-btn:active { background: #161c24; }
+  .rail-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent-hi);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  }
+  .rail-btn.active .i { color: var(--accent); }
+  .rail-btn.active .rl { color: #d9f5ff; font-weight: 600; }
+  .rail-btn.active .dot { opacity: 1; box-shadow: 0 0 6px rgba(56, 198, 244, 0.8); }
+  .rail-spacer { flex: 1; }
+  .rail-rule { height: 1px; background: var(--line); margin: 0 14px 6px; }
+  .rail-btn.quit { height: 50px; margin-bottom: 0; }
+  .rail-ver {
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    margin-top: 7px;
+  }
+
+  /* Main column */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+
+  /* Context strip */
+  .ctx {
+    flex: 0 0 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 12px 0 18px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+  .ctx-page {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+  .ctx-div { width: 1px; height: 12px; background: var(--line-strong); }
+  .ctx-note { font-size: 11.5px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ctx-alert { display: none; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 11.5px; color: #ffd9d3; }
+  .ctx-alert .i { width: 15px; height: 15px; color: var(--danger); }
+  .ctx-alert b { color: #fff; font-weight: 600; }
+  .ctx-alert span { overflow: hidden; text-overflow: ellipsis; }
+
+  .svc {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 24px;
+    padding: 0 10px 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: #0f1319;
+    font-size: 11.5px;
+    color: var(--text-2);
+    flex: none;
+    transition: border-color 110ms ease, background 110ms ease;
+  }
+  .svc:hover { border-color: var(--line-strong); background: #131920; }
+  .svc .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 7px rgba(88, 211, 166, 0.55); flex: none; }
+  .svc .s-key { color: var(--muted); }
+  .svc .s-val { color: var(--text); font-weight: 600; }
+  .svc .s-sep { color: #566373; }
+  .svc .s-hw { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-2); letter-spacing: 0.01em; }
+  .svc .s-hw b { font-weight: 500; color: var(--text); }
+
+  /* Failure banner state */
+  .app.is-down .ctx {
+    background: linear-gradient(180deg, rgba(243, 138, 125, 0.14), rgba(243, 138, 125, 0.09));
+    border-bottom-color: var(--danger-line);
+  }
+  .app.is-down .ctx-page, .app.is-down .ctx-div, .app.is-down .ctx-note { display: none; }
+  .app.is-down .ctx-alert { display: flex; }
+  .app.is-down .svc { border-color: var(--danger-line); background: rgba(20, 12, 12, 0.55); color: #ffe3de; }
+  .app.is-down .svc:hover { background: rgba(243, 138, 125, 0.16); }
+  .app.is-down .svc .live-dot { background: var(--danger); box-shadow: 0 0 7px rgba(243, 138, 125, 0.6); }
+
+  /* ───────────── Setup content ───────────── */
+  .content {
+    flex: 1;
+    min-height: 0;
+    padding: 26px 32px 20px;
+    position: relative;
+    overflow: hidden;
+  }
+  /* faint wallpaper-ready texture: one soft top glow + hairline grid, deliberate and static */
+  .content::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+    background-size: 32px 32px;
+    -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0) 58%);
+    mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0) 58%);
+    pointer-events: none;
+  }
+  .setup {
+    position: relative;
+    height: 100%;
+    display: grid;
+    grid-template-columns: 584px 1fr;
+    column-gap: 40px;
+  }
+
+  .setup-main { display: flex; flex-direction: column; min-width: 0; }
+
+  h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 31px;
+    font-weight: 600;
+    line-height: 1.14;
+    letter-spacing: 0.004em;
+    color: var(--text);
+    max-width: 540px;
+    text-wrap: balance;
+  }
+  .lede {
+    margin: 11px 0 0;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--text-2);
+    max-width: 545px;
+  }
+  .lede strong { color: var(--text); font-weight: 600; }
+
+  /* Drop zone */
+  .dropzone {
+    margin-top: 20px;
+    flex: 1 1 196px;
+    min-height: 196px;
+    max-height: 252px;
+    border: 1px dashed var(--line-drop);
+    border-radius: 6px;
+    background:
+      radial-gradient(120% 140% at 50% 0%, rgba(56, 198, 244, 0.055), rgba(56, 198, 244, 0) 62%),
+      var(--inset);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 14px 20px 12px;
+    position: relative;
+    transition: border-color 130ms ease, background-color 130ms ease, box-shadow 130ms ease;
+  }
+  .dropzone:hover { border-color: #6a8199; }
+  .dropzone.is-over {
+    border-style: solid;
+    border-color: var(--accent);
+    background-color: rgba(56, 198, 244, 0.06);
+    box-shadow: 0 0 0 3px rgba(56, 198, 244, 0.12), inset 0 0 40px rgba(56, 198, 244, 0.06);
+  }
+  .dz-icon { color: var(--accent); margin-bottom: 8px; }
+  .dz-icon .i { width: 26px; height: 26px; stroke-width: 1.5; }
+  .dz-title { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: 0.005em; }
+  .dz-sub { margin-top: 3px; font-size: 12px; color: var(--muted); }
+  .dz-actions { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 16px 0 13px;
+    border-radius: 5px;
+    border: 1px solid #6fdcfb;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.005em;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 6px 18px -8px rgba(56, 198, 244, 0.65);
+    transition: background 110ms ease, transform 110ms ease, box-shadow 110ms ease;
+  }
+  .btn-primary .i { width: 16px; height: 16px; stroke-width: 1.9; }
+  .btn-primary:hover { background: #55d0f6; }
+  .btn-primary:active { background: #2bb6e4; transform: translateY(1px); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset; }
+  .btn-primary:focus-visible { outline-offset: 3px; }
+  .btn-primary[disabled] { background: #1b2530; border-color: #2a3642; color: #7c8a9b; box-shadow: none; cursor: default; transform: none; }
+
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 3px;
+    border: 1px solid #2b3542;
+    border-bottom-color: #3a4655;
+    background: #131920;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+  }
+  .dz-formats { margin-top: 13px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .fmt {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    background: #131920;
+    border: 1px solid #232c37;
+    border-radius: 3px;
+    padding: 1px 6px 2px;
+    letter-spacing: 0.01em;
+  }
+
+  /* Recommended hint */
+  .recommend {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 30px;
+    padding: 0 2px;
+  }
+  .rec-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 19px;
+    padding: 0 7px 0 6px;
+    border-radius: 3px;
+    border: 1px solid rgba(56, 198, 244, 0.34);
+    background: rgba(56, 198, 244, 0.09);
+    color: #a9e8fb;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    flex: none;
+  }
+  .rec-tag .i { width: 11px; height: 11px; stroke-width: 1.8; }
+  .rec-file { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); letter-spacing: 0.005em; white-space: nowrap; }
+  .rec-size { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); margin-left: -5px; }
+
+  .where {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .where .i { width: 14px; height: 14px; color: var(--muted); }
+  .where code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    background: #12171d;
+    border: 1px solid #1f2731;
+    border-radius: 3px;
+    padding: 1px 5px 2px;
+    margin-left: 2px;
+  }
+
+  /* Right rail of the page: How it works */
+  .setup-aside {
+    border-left: 1px solid var(--line);
+    padding-left: 32px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .aside-h {
+    margin: 2px 0 0;
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.045em;
+    color: var(--text);
+  }
+  .steps { list-style: none; margin: 12px 0 0; padding: 0; }
+  .step {
+    display: grid;
+    grid-template-columns: 24px 1fr;
+    column-gap: 11px;
+    padding: 13px 0 14px;
+    border-top: 1px solid var(--line);
+  }
+  .step:first-child { border-top: 0; padding-top: 4px; }
+  .step:last-child { padding-bottom: 0; }
+  .step-n {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    background: #10151b;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-top: 1px;
+  }
+  .step:first-child .step-n { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-hi); }
+  .step-t { font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: 0.003em; line-height: 1.3; }
+  .step-d { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+  .step-d code { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); }
+
+  .facts {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .fact { display: grid; grid-template-columns: 24px 1fr; column-gap: 11px; align-items: start; }
+  .fact .i { width: 14px; height: 14px; color: var(--muted); margin: 2px 5px 0; stroke-width: 1.7; }
+  .fact p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+  .fact b { color: var(--text-2); font-weight: 600; }
+
+  .app.is-down .dropzone { border-color: #3a4757; }
+  .app.is-down .dz-icon { color: #6d7d90; }
+
+  /* ───────────── Backend monitor strip ───────────── */
+  .monitor {
+    flex: 0 0 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 0 12px 0 14px;
+    background: var(--chrome);
+    border-top: 1px solid var(--line);
+    position: relative;
+    z-index: 6;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .mon-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.075em;
+    text-transform: uppercase;
+    color: var(--text);
+    flex: none;
+  }
+  .mon-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 7px rgba(88, 211, 166, 0.5); flex: none; }
+  .mon-sep { width: 1px; height: 13px; background: var(--line-strong); flex: none; }
+  .mon-metrics {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    overflow: hidden;
+  }
+  .metric { display: inline-flex; align-items: baseline; gap: 4px; flex: none; }
+  .metric .k { color: var(--muted); font-size: 9.5px; letter-spacing: 0.055em; text-transform: uppercase; }
+  .metric .v { color: var(--text); font-weight: 500; }
+  .metric .v.dim { color: var(--text-2); font-weight: 400; }
+  .metric .v.unit { color: var(--muted); font-weight: 400; }
+  .mon-offline { display: none; align-items: center; gap: 7px; flex: 1; font-size: 11.5px; color: #ffc9c1; }
+  .mon-offline .i { width: 13px; height: 13px; color: var(--danger); }
+  .mon-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  .mon-right .i { width: 11px; height: 11px; stroke-width: 1.7; }
+  .mon-live { display: inline-flex; align-items: center; gap: 4px; }
+  .mon-pid { color: var(--text-2); }
+  .mon-pid span { color: var(--muted); }
+
+  .app.is-down .monitor { background: #120d0e; border-top-color: #3a2220; }
+  .app.is-down .mon-dot { background: var(--danger); box-shadow: 0 0 7px rgba(243, 138, 125, 0.5); }
+  .app.is-down .mon-sep,
+  .app.is-down .mon-metrics,
+  .app.is-down .mon-right { display: none; }
+  .app.is-down .mon-offline { display: flex; }
+
+  /* Toast (drag-and-drop rejection, import feedback) */
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 44px;
+    transform: translate(-50%, 6px);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px 0 10px;
+    border-radius: 5px;
+    border: 1px solid var(--line-strong);
+    background: #151c24;
+    box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.7);
+    font-size: 12px;
+    color: var(--text);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+    z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast .i { width: 14px; height: 14px; }
+  .toast.err { border-color: var(--danger-line); background: #241517; color: #ffe0da; }
+  .toast.err .i { color: var(--danger); }
+  .toast.ok .i { color: var(--ok); }
+  .toast.info .i { color: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ───────────── SVG sprite: 1.6px stroke, authored for this shell ───────────── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-generate" viewBox="0 0 24 24">
+    <path d="M10 3.2c.5 3.6 2.2 5.3 5.8 5.8-3.6.5-5.3 2.2-5.8 5.8-.5-3.6-2.2-5.3-5.8-5.8 3.6-.5 5.3-2.2 5.8-5.8z"/>
+    <path d="M17.6 13.6c.3 2 1.3 3 3.3 3.3-2 .3-3 1.3-3.3 3.3-.3-2-1.3-3-3.3-3.3 2-.3 3-1.3 3.3-3.3z"/>
+  </symbol>
+  <symbol id="i-schedules" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="8.2"/>
+    <path d="M12 7.4V12l3.1 1.9"/>
+  </symbol>
+  <symbol id="i-history" viewBox="0 0 24 24">
+    <rect x="3.2" y="4.6" width="17.6" height="14.8" rx="2"/>
+    <path d="M3.6 16.4l4.6-5 3.6 3.9 2.6-2.8 5.9 6.3"/>
+    <circle cx="8.2" cy="9" r="1.3"/>
+  </symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24">
+    <path d="M4 7h8.2M16.4 7H20M4 12h2.4M10.6 12H20M4 17h9.6M17.8 17H20"/>
+    <circle cx="14.3" cy="7" r="2.1"/><circle cx="8.5" cy="12" r="2.1"/><circle cx="15.7" cy="17" r="2.1"/>
+  </symbol>
+  <symbol id="i-status" viewBox="0 0 24 24">
+    <path d="M2.6 12.2h3.9l2.5-6 4.4 11.6 2.6-5.6h5.4"/>
+  </symbol>
+  <symbol id="i-weather" viewBox="0 0 24 24">
+    <path d="M7.2 18.2h9.9a3.7 3.7 0 0 0 .5-7.36A5.7 5.7 0 0 0 6.3 9.9a4.2 4.2 0 0 0 .9 8.3z"/>
+  </symbol>
+  <symbol id="i-power" viewBox="0 0 24 24">
+    <path d="M12 3.4v8.2M7.1 6.6a7.4 7.4 0 1 0 9.8 0"/>
+  </symbol>
+  <symbol id="i-import" viewBox="0 0 24 24">
+    <path d="M12 3.6v10.6M8 10.4l4 4 4-4M4.2 15.6v2.6a2 2 0 0 0 2 2h11.6a2 2 0 0 0 2-2v-2.6"/>
+  </symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24">
+    <path d="M3.2 7.4a1.8 1.8 0 0 1 1.8-1.8h4.2l2 2.2H19a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5a1.8 1.8 0 0 1-1.8-1.8z"/>
+  </symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24">
+    <path d="M12 3.6l9.2 16H2.8z"/>
+    <path d="M12 9.6v4.6"/><circle cx="12" cy="16.9" r=".7" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.4 6.4l11.2 11.2M17.6 6.4L6.4 17.6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.8 12.6l4.6 4.6L19.2 7.4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.2"/><circle cx="12" cy="7.9" r=".8" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24">
+    <path d="M12 3.4c.6 4.4 2.8 6.6 7.2 7.2-4.4.6-6.6 2.8-7.2 7.2-.6-4.4-2.8-6.6-7.2-7.2 4.4-.6 6.6-2.8 7.2-7.2z"/>
+  </symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24">
+    <rect x="5.2" y="10.6" width="13.6" height="9.8" rx="2"/>
+    <path d="M8.4 10.6V8a3.6 3.6 0 0 1 7.2 0v2.6"/>
+  </symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24">
+    <rect x="6.4" y="6.4" width="11.2" height="11.2" rx="2"/>
+    <path d="M9.8 3.4v3M14.2 3.4v3M9.8 17.6v3M14.2 17.6v3M3.4 9.8h3M3.4 14.2h3M17.6 9.8h3M17.6 14.2h3"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24">
+    <path d="M19.6 9.4A8.2 8.2 0 1 0 19.3 15"/><path d="M19.9 4.4v5h-5"/>
+  </symbol>
+</svg>
+
+<div class="app" id="app" style="display:contents">
+
+  <!-- ═════════════ Title bar ═════════════ -->
+  <header class="titlebar">
+    <div class="title-brand">
+      <!-- Original app mark: indigo tile, peaks, sun and sparks -->
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="1" y="1" width="22" height="22" rx="6" fill="#4b5ae0"/>
+        <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="none" stroke="rgba(255,255,255,0.20)"/>
+        <g style="clip-path: inset(0 round 6px)">
+          <rect x="1" y="1" width="22" height="22" fill="none"/>
+          <circle cx="14.1" cy="8.5" r="1.75" fill="#ffd05a"/>
+          <path d="M1 20.4L8.3 11.3l4.4 5.2 2.5-2.9 7.8 6.8v3H1z" fill="#9aa8ff"/>
+          <path d="M1 22.4l6.1-5.6 3.6 3 3.9-5.3 8.4 7.9z" fill="#5f70ee"/>
+          <path d="M15 14.5l2.1 2-1.3 1.3-1.3-1.1z" fill="#cdd5ff"/>
+        </g>
+        <path d="M17.9 2.3c.25 1.9 1.15 2.8 3.05 3.05-1.9.25-2.8 1.15-3.05 3.05-.25-1.9-1.15-2.8-3.05-3.05 1.9-.25 2.8-1.15 3.05-3.05z" fill="#fff"/>
+        <path d="M6.3 3.5c.17 1.28.77 1.88 2.05 2.05-1.28.17-1.88.77-2.05 2.05-.17-1.28-.77-1.88-2.05-2.05 1.28-.17 1.88-.77 2.05-2.05z" fill="#fff" opacity=".92"/>
+      </svg>
+      <span class="title-app">Wallpaper AI</span>
+      <span class="title-sep" aria-hidden="true"></span>
+      <span class="title-page">Setup</span>
+    </div>
+    <div class="title-drag"></div>
+    <div class="win-controls" role="group" aria-label="Window controls">
+      <button class="win-btn" type="button" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 5.5h9"/></svg>
+      </button>
+      <button class="win-btn" type="button" aria-label="Maximize" title="Maximize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0.8" y="0.8" width="8.4" height="8.4" rx="0.7"/></svg>
+      </button>
+      <button class="win-btn close" type="button" aria-label="Close" title="Close">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1 1 9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+
+    <!-- ═════════════ Icon rail ═════════════ -->
+    <nav class="rail" aria-label="Main navigation">
+      <button class="rail-btn active" type="button" data-page="Generate" aria-current="page" title="Generate">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-generate"/></svg>
+        <span class="rl">Generate</span>
+      </button>
+      <button class="rail-btn" type="button" data-page="Schedules" title="Schedules">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-schedules"/></svg>
+        <span class="rl">Schedules</span>
+      </button>
+      <button class="rail-btn" type="button" data-page="History" title="History">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-history"/></svg>
+        <span class="rl">History</span>
+      </button>
+      <button class="rail-btn" type="button" data-page="Settings" title="Settings">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>
+        <span class="rl">Settings</span>
+      </button>
+      <button class="rail-btn" type="button" data-page="Status &amp; Logs" title="Status &amp; Logs">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-status"/></svg>
+        <span class="rl">Status &amp;<br>Logs</span>
+      </button>
+      <button class="rail-btn" type="button" data-page="Weather" title="Weather (placeholder in 1.0)">
+        <span class="dot" aria-hidden="true"></span>
+        <svg class="i" aria-hidden="true"><use href="#i-weather"/></svg>
+        <span class="rl">Weather</span>
+      </button>
+
+      <div class="rail-spacer"></div>
+      <div class="rail-rule" aria-hidden="true"></div>
+      <button class="rail-btn quit" type="button" title="Quit Wallpaper AI (the background service keeps running)">
+        <svg class="i" aria-hidden="true"><use href="#i-power"/></svg>
+        <span class="rl">Quit</span>
+      </button>
+      <span class="rail-ver">v1.0.0</span>
+    </nav>
+
+    <!-- ═════════════ Main column ═════════════ -->
+    <div class="main">
+
+      <!-- Context strip -->
+      <div class="ctx" id="ctx" role="status" aria-live="polite">
+        <span class="ctx-page">Setup</span>
+        <span class="ctx-div" aria-hidden="true"></span>
+        <span class="ctx-note">First run · no model imported yet</span>
+
+        <span class="ctx-alert">
+          <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+          <span><b>Service unavailable</b> — can’t reach WallpaperAIService. Retrying automatically.</span>
+        </span>
+
+        <button class="svc" id="svcToggle" type="button" title="Preview the service-unavailable banner">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span class="s-key">Service:</span>
+          <span class="s-val" id="svcVal">Running</span>
+          <span class="s-sep" aria-hidden="true">·</span>
+          <span class="s-hw"><b>CUDA</b> · RTX 4060</span>
+        </button>
+      </div>
+
+      <!-- Setup page -->
+      <main class="content">
+        <div class="setup">
+
+          <!-- Left: the one job -->
+          <section class="setup-main" aria-labelledby="setupTitle">
+            <h1 id="setupTitle">Import a model to start generating</h1>
+            <p class="lede">Wallpaper AI paints desktop wallpapers with Stable Diffusion, right here on your PC. <strong>Everything runs on this PC — no cloud, no accounts, no Python.</strong></p>
+
+            <div class="dropzone" id="dropzone" aria-describedby="dzFormats">
+              <div class="dz-icon" aria-hidden="true"><svg class="i"><use href="#i-import"/></svg></div>
+              <div class="dz-title" id="dzTitle">Drop a model file here</div>
+              <div class="dz-sub" id="dzSub">One file is all it takes — then Generate is unlocked</div>
+
+              <div class="dz-actions">
+                <button class="btn-primary" id="importBtn" type="button">
+                  <svg class="i" aria-hidden="true"><use href="#i-import"/></svg>
+                  Import model…
+                </button>
+                <kbd title="Keyboard shortcut">Ctrl O</kbd>
+                <input type="file" id="fileInput" class="sr" tabindex="-1" aria-hidden="true" accept=".gguf,.safetensors,.ckpt">
+              </div>
+
+              <div class="dz-formats" id="dzFormats">
+                <span>Supported</span>
+                <span class="fmt">.gguf</span>
+                <span class="fmt">.safetensors</span>
+                <span class="fmt">.ckpt</span>
+              </div>
+            </div>
+
+            <div class="recommend">
+              <span class="rec-tag"><svg class="i" aria-hidden="true"><use href="#i-spark"/></svg>Recommended</span>
+              <span class="rec-file">stable-diffusion-v1-5 Q4_0 GGUF</span>
+              <span class="rec-size">· ~1.5 GB</span>
+            </div>
+
+            <div class="where">
+              <svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>
+              <span>Imported models are copied to</span>
+              <code>%LocalAppData%\WallpaperAI\models</code>
+            </div>
+          </section>
+
+          <!-- Right: how it works + facts -->
+          <aside class="setup-aside" aria-labelledby="howTitle">
+            <h2 class="aside-h" id="howTitle">How it works</h2>
+            <ol class="steps">
+              <li class="step">
+                <span class="step-n" aria-hidden="true">1</span>
+                <div>
+                  <div class="step-t">Import a model</div>
+                  <p class="step-d">Pick a <code>.gguf</code>, <code>.safetensors</code> or <code>.ckpt</code> file. It is copied into your models folder and validated by loading it once.</p>
+                </div>
+              </li>
+              <li class="step">
+                <span class="step-n" aria-hidden="true">2</span>
+                <div>
+                  <div class="step-t">Describe the wallpaper</div>
+                  <p class="step-d">Write a prompt, choose a size, and press Generate. The picture is rendered by your own GPU or CPU.</p>
+                </div>
+              </li>
+              <li class="step">
+                <span class="step-n" aria-hidden="true">3</span>
+                <div>
+                  <div class="step-t">Apply to your desktop</div>
+                  <p class="step-d">Set the result as your wallpaper in one click, or let a schedule rotate fresh ones for you.</p>
+                </div>
+              </li>
+            </ol>
+
+            <div class="facts">
+              <div class="fact">
+                <svg class="i" aria-hidden="true"><use href="#i-chip"/></svg>
+                <p><b>Backend is picked for you.</b> CUDA first, then Vulkan, then CPU. You can change it later in Settings.</p>
+              </div>
+              <div class="fact">
+                <svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>
+                <p><b>Nothing is uploaded.</b> Prompts, models and finished wallpapers stay on this PC.</p>
+              </div>
+            </div>
+          </aside>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ═════════════ Backend monitor strip ═════════════ -->
+  <footer class="monitor" aria-label="Backend monitor">
+    <span class="mon-title"><span class="mon-dot" id="monDot" aria-hidden="true"></span>Backend monitor</span>
+    <span class="mon-sep" aria-hidden="true"></span>
+
+    <div class="mon-metrics" id="monMetrics" aria-label="Service and worker resource use">
+      <span class="metric"><span class="k">CPU</span><span class="v" id="mCpu">0.4%</span></span>
+      <span class="metric"><span class="k">RAM</span><span class="v" id="mRam">38 MB</span></span>
+      <span class="metric"><span class="k">Private</span><span class="v" id="mPriv">24 MB</span></span>
+      <span class="metric"><span class="k">Disk R/W</span><span class="v" id="mDisk">0.0 / 0.0</span><span class="v unit">KB/s</span></span>
+      <span class="metric"><span class="k">GPU</span><span class="v" id="mGpu">0.0%</span></span>
+      <span class="metric"><span class="k">Install + data</span><span class="v" id="mInstall">2.84 GB</span></span>
+    </div>
+
+    <div class="mon-offline" id="monOffline">
+      <svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>
+      <span>Backend offline — CPU, RAM, disk and GPU metrics are unavailable.</span>
+    </div>
+
+    <div class="mon-right">
+      <span class="mon-pid" title="WallpaperAIService process; the inference worker starts when a job runs">PID <span id="mPid">4812</span> <span>· worker idle</span></span>
+      <span class="mon-live" title="Refreshed from the service every second">
+        <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>1 s
+      </span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <svg class="i" aria-hidden="true"><use href="#i-info"/></svg>
+    <span id="toastText"></span>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var app = $("app");
+  var IMPORT_GLOB = /\.(gguf|safetensors|ckpt)$/i;
+
+  /* ── Toast ── */
+  var toast = $("toast"), toastText = $("toastText"), toastIcon = toast.querySelector("use"), toastTimer = null;
+  function showToast(msg, kind) {
+    toastText.textContent = msg;
+    toast.className = "toast show " + (kind || "info");
+    toastIcon.setAttribute("href", kind === "err" ? "#i-alert" : kind === "ok" ? "#i-check" : "#i-info");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 3400);
+  }
+
+  /* ── Service state (Running ⇄ unavailable), previewable from the context strip ── */
+  var svcToggle = $("svcToggle"), svcVal = $("svcVal");
+  function setService(down) {
+    app.classList.toggle("is-down", down);
+    svcToggle.setAttribute("aria-pressed", String(down));
+    svcToggle.title = down ? "Retry the connection (preview)" : "Preview the service-unavailable banner";
+    document.querySelector(".svc .s-key").style.display = down ? "none" : "";
+    svcVal.textContent = down ? "Unavailable · Retry now" : "Running";
+    document.querySelector(".svc .s-sep").style.display = down ? "none" : "";
+    document.querySelector(".svc .s-hw").style.display = down ? "none" : "";
+  }
+  svcToggle.addEventListener("click", function () {
+    setService(!app.classList.contains("is-down"));
+  });
+
+  /* ── Import handling (mock): validate extension, then explain what happens next ── */
+  var fileInput = $("fileInput"), importBtn = $("importBtn"), dropzone = $("dropzone");
+  var dzTitle = $("dzTitle"), dzSub = $("dzSub");
+
+  function handleFile(file) {
+    if (!file) return;
+    if (!IMPORT_GLOB.test(file.name)) {
+      showToast("“" + file.name + "” is not a model. Choose a .gguf, .safetensors or .ckpt file.", "err");
+      return;
+    }
+    var gb = file.size ? " · " + (file.size / 1073741824).toFixed(2) + " GB" : "";
+    importBtn.disabled = true;
+    importBtn.lastChild.textContent = " Validating…";
+    dzTitle.textContent = "Validating " + file.name;
+    dzSub.textContent = "This preview stops here. The app copies the file, loads it once through the engine, then opens Generate.";
+    setTimeout(function () {
+      showToast("Mock only: the app would copy and validate " + file.name + gb + ".", "ok");
+      importBtn.disabled = false;
+      importBtn.lastChild.textContent = " Import model…";
+      dzTitle.textContent = "Drop a model file here";
+      dzSub.textContent = "One file is all it takes — then Generate is unlocked";
+    }, 1300);
+  }
+
+  importBtn.addEventListener("click", function () { fileInput.click(); });
+  fileInput.addEventListener("change", function () { handleFile(fileInput.files[0]); fileInput.value = ""; });
+
+  /* Click anywhere on the zone (except the button itself) opens the picker, like a desktop drop target */
+  dropzone.addEventListener("click", function (e) {
+    if (e.target === fileInput || (e.target.closest && e.target.closest("#importBtn"))) return;
+    if (!importBtn.disabled) fileInput.click();
+  });
+  dropzone.addEventListener("dragover", function (e) { e.preventDefault(); dropzone.classList.add("is-over"); });
+  dropzone.addEventListener("dragleave", function (e) { if (!dropzone.contains(e.relatedTarget)) dropzone.classList.remove("is-over"); });
+  dropzone.addEventListener("drop", function (e) {
+    e.preventDefault();
+    dropzone.classList.remove("is-over");
+    handleFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); fileInput.click(); }
+    if (e.key === "Escape") { setService(false); }
+  });
+
+  /* ── Rail: hover feedback only; Setup stays the page until a model exists ── */
+  var railButtons = document.querySelectorAll(".rail-btn[data-page]");
+  railButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (btn.dataset.page === "Generate") {
+        showToast("Generate stays on Setup until a model is imported.", "info");
+      } else if (btn.dataset.page === "Settings") {
+        showToast("Mock only: Settings is where you can also import a model.", "info");
+      } else {
+        showToast(btn.dataset.page + " opens once a model is imported.", "info");
+      }
+    });
+  });
+  document.querySelector(".rail-btn.quit").addEventListener("click", function () {
+    showToast("Mock only: Quit closes the window; the Windows service keeps running.", "info");
+  });
+
+  /* ── Live-feeling monitor values: plausible idle noise, clearly a mock ── */
+  var base = { cpu: 0.4, ram: 38, priv: 24, read: 0, write: 0, gpu: 0.0 };
+  function jitter(v, amt, min, max, digits) {
+    var n = Math.min(max, Math.max(min, v + (Math.random() - 0.5) * amt));
+    return Number(n.toFixed(digits));
+  }
+  var tick = 0;
+  setInterval(function () {
+    if (app.classList.contains("is-down")) return;
+    tick++;
+    base.cpu = jitter(base.cpu, 0.9, 0.1, 3.2, 1);
+    base.ram = jitter(base.ram, 2, 36, 44, 0);
+    base.priv = jitter(base.priv, 2, 22, 30, 0);
+    base.read = tick % 6 === 0 ? jitter(base.read, 14, 0, 22, 0) : 0;
+    base.write = tick % 9 === 0 ? jitter(base.write, 6, 0, 10, 0) : 0;
+    $("mCpu").textContent = base.cpu.toFixed(1) + "%";
+    $("mRam").textContent = base.ram + " MB";
+    $("mPriv").textContent = base.priv + " MB";
+    $("mDisk").textContent = base.read.toFixed(1) + " / " + base.write.toFixed(1);
+    $("mGpu").textContent = "0.0%";
+  }, 1000);
+
+  setService(false);
+})();
+</script>
+</body>
+</html>

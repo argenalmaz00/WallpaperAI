@@ -1,0 +1,1054 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1120, initial-scale=1">
+<title>Wallpaper AI — System · Nightshift Control</title>
+<style>
+  /* ============================================================
+     Wallpaper AI · Nightshift Control · token plate 01
+     Self-contained: inline CSS + JS + inline SVG, no external assets.
+     ============================================================ */
+  :root {
+    color-scheme: dark;
+    --backdrop: #08090b;
+
+    /* surfaces */
+    --window: #0b0e12;
+    --rail: #0c0f13;
+    --panel: #11161c;
+    --raised: #161c24;
+    --input: #0c1117;
+    --hover: #1a222c;
+
+    /* hairlines */
+    --hairline: #1e252e;
+    --hairline-strong: #2c3641;
+
+    /* text */
+    --text-1: #eef2f6;
+    --text-2: #b9c4d0;
+    --text-3: #93a0af;
+    --disabled: #6c7884;
+
+    /* accent */
+    --accent: #3fd2f5;
+    --accent-hover: #6fdcff;
+    --accent-pressed: #27b4d8;
+    --accent-ink: #03151c;
+    --accent-soft: rgba(63, 210, 245, .12);
+    --accent-line: rgba(63, 210, 245, .45);
+    --focus-ring: rgba(63, 210, 245, .22);
+    --selection: #1e4b59;
+
+    /* semantic */
+    --success: #56d3a3;
+    --warning: #f0b24a;
+    --danger: #ff8080;
+    --info: #7fb6ff;
+    --danger-solid: #c94848;
+
+    /* families */
+    --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --display: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+
+    /* geometry */
+    --r-sm: 4px;
+    --r-md: 6px;
+    --r-lg: 8px;
+    --r-full: 999px;
+
+    /* elevation */
+    --sh-1: 0 1px 2px rgba(0, 0, 0, .45), 0 4px 10px rgba(0, 0, 0, .28);
+    --sh-2: 0 2px 4px rgba(0, 0, 0, .40), 0 12px 28px rgba(0, 0, 0, .42);
+    --sh-3: 0 4px 10px rgba(0, 0, 0, .45), 0 28px 70px rgba(0, 0, 0, .62);
+
+    /* motion */
+    --ease: cubic-bezier(.16, 1, .3, 1);
+    --t-fast: 120ms;
+    --t-mid: 180ms;
+    --t-slow: 260ms;
+  }
+
+  * { box-sizing: border-box; }
+  html { height: 100%; background: var(--backdrop); }
+  body {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    width: 1120px; height: 664px;
+    margin: 0;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    background: var(--window);
+    color: var(--text-1);
+    font: 400 12px/1.45 var(--ui);
+    font-variant-numeric: tabular-nums;
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .05), 0 30px 84px rgba(0, 0, 0, .62);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    user-select: none;
+  }
+  h1, h2, h3, p { margin: 0; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:disabled { cursor: not-allowed; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: var(--selection); color: #fff; }
+  .i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .i-sm { width: 14px; height: 14px; }
+  .i-lg { width: 18px; height: 18px; }
+  .defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+
+  /* ============================================================ title bar */
+  .titlebar {
+    flex: 0 0 40px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 16px;
+    background: var(--rail);
+    border-bottom: 1px solid var(--hairline);
+    position: relative; z-index: 4;
+  }
+  .brand {
+    width: 22px; height: 22px; flex: none;
+    display: grid; place-items: center;
+    border-radius: 5px;
+    background: var(--accent); color: var(--accent-ink);
+  }
+  .brand .i { width: 14px; height: 14px; stroke-width: 2; }
+  .t-name { font-size: 12.5px; font-weight: 600; letter-spacing: .01em; color: var(--text-1); white-space: nowrap; }
+  .t-sep { width: 1px; height: 14px; background: var(--hairline-strong); flex: none; }
+  .t-page { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+  .t-plate {
+    font: 500 9.5px/1 var(--mono); letter-spacing: .03em; color: var(--text-3);
+    padding: 4px 6px; border: 1px solid var(--hairline-strong); border-radius: var(--r-sm);
+    white-space: nowrap;
+  }
+  .t-meta { margin-left: auto; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .t-meta code { font: 400 9.5px/1 var(--mono); letter-spacing: .02em; color: var(--text-3); }
+  .t-meta span { font-size: 10.5px; color: var(--text-2); }
+  .t-meta .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--hairline-strong); }
+
+  /* ============================================================ sheet */
+  .sheet {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: 410px 250px 1fr;
+    background: linear-gradient(180deg, #0d1115 0, var(--window) 190px);
+  }
+  .col {
+    min-width: 0; min-height: 0;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 10px 16px 10px;
+    scrollbar-width: thin; scrollbar-color: #2b3540 transparent;
+    overscroll-behavior: contain;
+  }
+  .col + .col { border-left: 1px solid var(--hairline); }
+  .col::-webkit-scrollbar { width: 8px; }
+  .col::-webkit-scrollbar-track { background: transparent; }
+  .col::-webkit-scrollbar-thumb { background: #2b3540; border-radius: 4px; border: 2px solid var(--window); background-clip: padding-box; }
+  .col::-webkit-scrollbar-thumb:hover { background: #3b4856; border: 2px solid var(--window); background-clip: padding-box; }
+
+  /* section headers */
+  .sec + .sec { margin-top: 8px; }
+  .hd {
+    display: flex; align-items: center; gap: 8px;
+    height: 16px; margin: 0 0 5px;
+  }
+  .hd h2 {
+    font: 600 10.5px/16px var(--ui);
+    letter-spacing: .085em; text-transform: uppercase;
+    color: var(--text-2); white-space: nowrap;
+  }
+  .hd .rule { flex: 1; height: 1px; background: var(--hairline); min-width: 8px; }
+  .hd .note { font: 500 9.5px/12px var(--ui); color: var(--text-3); white-space: nowrap; letter-spacing: .005em; }
+
+  /* ============================================================ palette */
+  .sw-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 6px; }
+  .sw-grid + .sw-grid { margin-top: 8px; }
+  .sw-grid.cols5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .sw-grid.cols5 .sw b { font-size: 9px; letter-spacing: 0; }
+  .sw-grid.cols4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sw { min-width: 0; display: flex; flex-direction: column; }
+  .sw b { margin-top: 4px; font: 600 9.5px/12px var(--ui); color: var(--text-2); letter-spacing: .005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sw code { font: 400 9.5px/11px var(--mono); color: var(--text-3); letter-spacing: .01em; white-space: nowrap; }
+  .chip {
+    position: relative; display: block;
+    height: 24px; border-radius: var(--r-sm);
+    outline: 1px solid rgba(255, 255, 255, .09); outline-offset: -1px;
+  }
+  .chip.rule { background: var(--input); overflow: hidden; }
+  .chip.rule::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 1px; background: currentColor; }
+  .chip.txt { background: var(--panel); display: grid; place-items: center; font: 600 13px/1 var(--ui); }
+  .chip.ring { background: var(--input); }
+  .chip.ring::after {
+    content: ""; position: absolute; inset: 6px 9px;
+    border-radius: 3px; background: var(--raised);
+    box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 4px var(--focus-ring);
+  }
+  .chip.tone {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    background: var(--tint); outline: 1px solid var(--tline); outline-offset: -1px;
+    font: 600 10.5px/1 var(--ui); color: var(--c);
+  }
+  .chip.tone i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; }
+  .sw .tone-code { margin-top: 4px; font: 400 9.5px/11px var(--mono); color: var(--text-3); white-space: nowrap; }
+  .sw .tone-code em { font-style: normal; color: var(--text-2); }
+
+  /* contrast callouts */
+  .ct-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
+  .ct { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .ct-tile {
+    flex: none; width: 36px; height: 26px; border-radius: var(--r-sm);
+    display: grid; place-items: center;
+    font: 600 12px/1 var(--ui);
+    outline: 1px solid rgba(255, 255, 255, .09); outline-offset: -1px;
+  }
+  .ct b { display: block; font: 500 9.5px/12px var(--ui); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ct em { display: block; font: 600 8.5px/11px var(--mono); font-style: normal; letter-spacing: .04em; color: var(--text-3); white-space: nowrap; }
+  .ct em.ok { color: var(--success); }
+
+  /* ============================================================ typography */
+  .ty-row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 2px 0;
+    border-bottom: 1px solid rgba(30, 37, 46, .7);
+    min-height: 25px;
+  }
+  .ty-row:last-of-type { border-bottom: 0; }
+  .ty-spec { flex: 0 0 130px; min-width: 0; }
+  .ty-spec b { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font: 600 10.5px/13px var(--ui); color: var(--text-1); letter-spacing: .01em; white-space: nowrap; }
+  .ty-spec b em { font: 400 8px/13px var(--ui); font-style: normal; color: var(--text-3); letter-spacing: .02em; }
+  .ty-spec code { display: block; font: 400 8.5px/11px var(--mono); color: var(--text-3); letter-spacing: 0; white-space: nowrap; }
+  .ty-s { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-1); }
+  .ty-display { font: 600 23px/25px var(--display); letter-spacing: .01em; }
+  .ty-title { font: 600 19px/22px var(--display); letter-spacing: .01em; }
+  .ty-section { font: 600 15px/18px var(--display); letter-spacing: .02em; }
+  .ty-body { font: 400 12.5px/17px var(--ui); color: var(--text-1); }
+  .ty-label { font: 600 11px/14px var(--ui); letter-spacing: .01em; }
+  .ty-caption { font: 400 10px/13px var(--ui); letter-spacing: .012em; color: var(--text-2); }
+  .ty-mono { font: 400 11px/15px var(--mono); color: var(--text-2); }
+  .ty-note {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 6px; padding: 5px 7px;
+    background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-sm);
+    font: 400 9.5px/13px var(--ui); color: var(--text-3);
+  }
+  .ty-note code { font: 500 9.5px/1 var(--mono); color: var(--text-2); white-space: nowrap; }
+  .ty-note .digits { font: 500 10.5px/1 var(--mono); color: var(--accent); letter-spacing: .06em; white-space: nowrap; }
+
+  /* ============================================================ scale blocks */
+  .kv { margin-bottom: 7px; }
+  .kv:last-child { margin-bottom: 0; }
+  .kv-label { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; font: 600 9.5px/12px var(--ui); color: var(--text-2); letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
+  .kv-label em { font: 400 9.5px/12px var(--ui); font-style: normal; color: var(--text-3); letter-spacing: .01em; text-transform: none; }
+  .kv-label em.ml { margin-left: auto; }
+  .kv-row { display: flex; align-items: center; gap: 8px; }
+  .kv-row .kv-label { flex: none; width: 46px; margin-bottom: 0; }
+
+  .sp-bars { display: flex; align-items: flex-end; gap: 8px; height: 23px; }
+  .sp-bars span { display: flex; flex-direction: column; align-items: center; gap: 0; }
+  .sp-bars i { display: block; height: 11px; border-radius: 2px; background: var(--accent-soft); outline: 1px solid var(--accent-line); outline-offset: -1px; }
+  .sp-bars b { font: 500 9px/11px var(--mono); color: var(--text-3); }
+
+  .radii { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; flex: 1; }
+  .radii span {
+    height: 24px; display: grid; place-items: center;
+    background: var(--raised); border: 1px solid var(--hairline-strong);
+    font: 500 8.5px/1 var(--mono); color: var(--text-2); letter-spacing: 0;
+  }
+  .radii span:nth-child(1) { border-radius: var(--r-sm); }
+  .radii span:nth-child(2) { border-radius: var(--r-md); }
+  .radii span:nth-child(3) { border-radius: var(--r-lg); }
+  .radii span:nth-child(4) { border-radius: var(--r-full); background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+
+  .borders { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; flex: 1; }
+  .borders span {
+    height: 24px; display: flex; align-items: center; justify-content: center; gap: 5px;
+    background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-sm);
+    font: 500 8.5px/1 var(--mono); color: var(--text-3); white-space: nowrap;
+  }
+  .borders span::before { content: ""; width: 12px; height: 12px; border-radius: 2px; flex: none; }
+  .borders .b1 { border-color: var(--hairline-strong); color: var(--text-2); }
+  .borders .b1::before { outline: 1px solid var(--hairline-strong); outline-offset: -1px; }
+  .borders .b2::before { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .borders .b3::before { background: var(--accent); }
+
+  .elev { display: flex; flex-direction: column; gap: 4px; }
+  .elev-row { display: flex; align-items: center; gap: 9px; height: 22px; }
+  .elev-tile { flex: none; width: 42px; height: 20px; border-radius: var(--r-md); background: var(--raised); border: 1px solid var(--hairline-strong); }
+  .elev-tile.e1 { box-shadow: var(--sh-1); }
+  .elev-tile.e2 { box-shadow: var(--sh-2); }
+  .elev-tile.e3 { box-shadow: var(--sh-3); border-color: #35414e; }
+  .elev-row > div { display: block; min-width: 0; }
+  .elev-row b { display: block; font: 600 9.5px/11px var(--ui); color: var(--text-2); white-space: nowrap; }
+  .elev-row code { display: block; font: 400 8.5px/11px var(--mono); color: var(--text-3); white-space: nowrap; }
+
+  /* motion */
+  .dur { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 5px; }
+  .dur span {
+    height: 21px; display: flex; align-items: center; justify-content: space-between; padding: 0 7px;
+    background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-sm);
+    font: 500 9px/1 var(--mono); color: var(--text-3); white-space: nowrap;
+  }
+  .dur b { font-weight: 600; color: var(--text-1); }
+  .ease { display: flex; align-items: center; gap: 9px; }
+  .ease svg { flex: none; width: 30px; height: 22px; overflow: visible; }
+  .ease .ease-txt { min-width: 0; }
+  .ease .ease-txt b { display: block; font: 500 9.5px/12px var(--ui); color: var(--text-2); white-space: nowrap; }
+  .ease .ease-txt code { display: block; font: 400 8.5px/11px var(--mono); color: var(--accent); white-space: nowrap; }
+
+  /* icons */
+  .icons { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 4px; }
+  .icons span { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+  .icons i {
+    width: 24px; height: 24px; display: grid; place-items: center;
+    background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-sm); color: var(--text-2);
+  }
+  .icons .i { width: 16px; height: 16px; }
+  .icons b { font: 500 8px/10px var(--mono); color: var(--text-3); white-space: nowrap; }
+
+  /* slint mapping */
+  .map { background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 5px 8px 5px; }
+  .map-head { display: flex; align-items: center; gap: 6px; }
+  .map-head b { font: 600 9.5px/12px var(--ui); color: var(--text-2); white-space: nowrap; }
+  .map-head em { font: 600 8.5px/1 var(--mono); font-style: normal; color: var(--accent); background: var(--accent-soft); border-radius: 3px; padding: 2px 4px; }
+  .map-head span { font: 400 8.5px/1 var(--mono); color: var(--text-3); margin-left: auto; white-space: nowrap; }
+  .map-list { display: flex; flex-wrap: wrap; gap: 1px 9px; margin-top: 5px; }
+  .map-list span { white-space: nowrap; font: 400 8px/11px var(--mono); color: var(--text-3); }
+  .map-list span i { font-style: normal; color: var(--accent); margin: 0 2px; }
+  .map-list span b { font-weight: 500; color: var(--text-2); }
+  .map-foot { display: block; margin-top: 4px; padding-top: 3px; border-top: 1px solid var(--hairline); font: 400 8.5px/11.5px var(--ui); color: var(--text-3); white-space: normal; }
+  .map-foot b { font-weight: 600; color: var(--text-2); }
+
+  /* ============================================================ components column */
+  .cgroup + .cgroup { margin-top: 9px; }
+  .c-label { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; font: 600 9.5px/12px var(--ui); color: var(--text-3); letter-spacing: .05em; text-transform: uppercase; }
+  .c-label code { font: 400 9px/12px var(--mono); color: var(--text-3); letter-spacing: 0; text-transform: none; margin-left: auto; white-space: nowrap; }
+
+  /* buttons */
+  .btn {
+    height: 28px; flex: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 0 10px;
+    border-radius: var(--r-md);
+    border: 1px solid transparent;
+    background: transparent; color: var(--text-1);
+    font: 600 12px/1 var(--ui); letter-spacing: .005em; white-space: nowrap;
+    transition: background var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+  }
+  .btn .i { width: 14px; height: 14px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-primary:active { background: var(--accent-pressed); border-color: var(--accent-pressed); }
+  .btn-secondary { background: var(--raised); border-color: var(--hairline-strong); color: var(--text-1); }
+  .btn-secondary:hover { background: #1d2530; border-color: #3a4654; }
+  .btn-secondary:active { background: #12181f; }
+  .btn-ghost { color: var(--text-2); }
+  .btn-ghost:hover { background: var(--hover); color: var(--text-1); }
+  .btn-ghost:active { background: #212b37; }
+  .btn-danger { background: rgba(255, 128, 128, .10); border-color: rgba(255, 128, 128, .42); color: #ff9c9c; }
+  .btn-danger:hover { background: rgba(255, 128, 128, .16); border-color: rgba(255, 128, 128, .62); }
+  .btn-danger:active { background: rgba(255, 128, 128, .22); }
+  .btn:disabled, .btn-disabled { background: #131920; border-color: var(--hairline); color: var(--disabled); box-shadow: none; }
+  .btn.is-focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn-icon { width: 28px; padding: 0; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .btn-row + .btn-row { margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--hairline); }
+  .state-tag { font: 500 8.5px/1 var(--mono); color: var(--text-3); letter-spacing: .03em; margin-left: 2px; }
+
+  /* fields */
+  .f-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; align-items: start; }
+  .field { min-width: 0; }
+  .field.wide { grid-column: 1 / -1; }
+  .f-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 3px; font: 600 10.5px/12px var(--ui); color: var(--text-2); letter-spacing: .01em; }
+  .f-label code { font: 400 9px/12px var(--mono); color: var(--text-3); }
+  .ctl {
+    display: flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 8px;
+    background: var(--input); border: 1px solid var(--hairline-strong); border-radius: var(--r-md);
+    transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease, background var(--t-fast) ease;
+  }
+  .ctl input {
+    flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent;
+    font: 400 12px/1 var(--ui); color: var(--text-1);
+  }
+  .ctl input::placeholder { color: #8492a1; opacity: 1; }
+  .ctl:hover { border-color: #3a4654; }
+  .ctl.is-focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); background: #0b1016; }
+  .ctl.is-error { border-color: rgba(255, 128, 128, .62); }
+  .ctl.is-error:focus-within { box-shadow: 0 0 0 3px rgba(255, 128, 128, .18); }
+  .caret { width: 1px; height: 14px; background: var(--accent); flex: none; margin-right: -4px; animation: blink 1.06s steps(2, start) infinite; }
+  @keyframes blink { to { visibility: hidden; } }
+  .f-msg { display: flex; align-items: center; gap: 4px; margin-top: 3px; font: 500 10px/12px var(--ui); color: #ff9c9c; }
+  .f-msg .i { width: 11px; height: 11px; stroke-width: 2; }
+  .ctl.sel { position: relative; padding-right: 7px; }
+  .ctl.sel span { flex: 1; font: 400 12px/1 var(--ui); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctl.sel .i { width: 13px; height: 13px; color: var(--text-3); }
+  .ctl.sel:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+  .ctl.area { height: 46px; align-items: flex-start; padding: 6px 8px; }
+  .ctl.area textarea { flex: 1; height: 100%; resize: none; border: 0; outline: 0; background: transparent; font: 400 12px/16px var(--ui); color: var(--text-1); padding: 0; }
+  .ctl.area:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); background: #0b1016; }
+  .ctl.area textarea::placeholder { color: #8492a1; opacity: 1; }
+
+  /* toggles row */
+  .tog-row { display: flex; align-items: center; gap: 16px; height: 24px; }
+  .check, .switch { display: inline-flex; align-items: center; gap: 7px; font: 400 11.5px/1 var(--ui); color: var(--text-1); white-space: nowrap; cursor: pointer; }
+  .check input, .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .box {
+    width: 16px; height: 16px; flex: none; display: grid; place-items: center;
+    background: var(--input); border: 1px solid #3a4654; border-radius: var(--r-sm);
+    color: var(--accent-ink);
+    transition: background var(--t-fast) ease, border-color var(--t-fast) ease;
+  }
+  .box .i { width: 11px; height: 11px; stroke-width: 2.6; opacity: 0; }
+  .check input:checked + .box { background: var(--accent); border-color: var(--accent); }
+  .check input:checked + .box .i { opacity: 1; }
+  .check input:focus-visible + .box, .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .track {
+    position: relative; width: 30px; height: 16px; flex: none; border-radius: var(--r-full);
+    background: #222b35; border: 1px solid #3a4654;
+    transition: background var(--t-mid) var(--ease), border-color var(--t-mid) var(--ease);
+  }
+  .track::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%;
+    background: #93a0af;
+    transition: transform var(--t-mid) var(--ease), background var(--t-mid) var(--ease);
+  }
+  .switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(14px); background: var(--accent-ink); }
+
+  /* slider */
+  .slider-row { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+  .slider-row label { font: 500 11px/1 var(--ui); color: var(--text-2); white-space: nowrap; }
+  .slider-row output {
+    flex: none; min-width: 34px; text-align: center; padding: 3px 5px;
+    background: var(--input); border: 1px solid var(--hairline-strong); border-radius: var(--r-sm);
+    font: 500 10.5px/11px var(--mono); color: var(--accent);
+  }
+  input[type="range"].range {
+    -webkit-appearance: none; appearance: none; flex: 1; min-width: 40px; height: 16px; margin: 0;
+    background: transparent; cursor: pointer;
+    --p: 72%;
+  }
+  input[type="range"].range::-webkit-slider-runnable-track {
+    height: 4px; border-radius: var(--r-full);
+    background: linear-gradient(90deg, var(--accent) var(--p), #27313c var(--p));
+  }
+  input[type="range"].range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 13px; height: 13px; margin-top: -4.5px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #0b0e12;
+    box-shadow: 0 0 0 1px var(--accent), 0 2px 5px rgba(0, 0, 0, .5);
+  }
+  input[type="range"].range::-moz-range-track { height: 4px; border-radius: var(--r-full); background: #27313c; }
+  input[type="range"].range::-moz-range-progress { height: 4px; border-radius: var(--r-full); background: var(--accent); }
+  input[type="range"].range::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid #0b0e12; box-shadow: 0 0 0 1px var(--accent); }
+  input[type="range"].range:focus-visible { outline: none; }
+  input[type="range"].range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--accent), 0 0 0 5px var(--focus-ring); }
+
+  /* segmented */
+  .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--input); border: 1px solid var(--hairline); border-radius: var(--r-md); }
+  .seg button {
+    height: 22px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--r-sm);
+    background: transparent; color: var(--text-3);
+    font: 600 11px/1 var(--ui); letter-spacing: .01em; white-space: nowrap;
+    transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
+  }
+  .seg button:hover { color: var(--text-1); background: #141a21; }
+  .seg button[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+
+  /* nav rail demo */
+  .rail-demo { display: inline-flex; gap: 4px; padding: 6px; background: var(--rail); border: 1px solid var(--hairline); border-radius: var(--r-lg); }
+  .rn {
+    position: relative; width: 58px; height: 48px; flex: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    border: 1px solid transparent; border-radius: var(--r-md);
+    background: transparent; color: #8d9baa;
+    font: 500 9px/1 var(--ui); letter-spacing: .02em;
+    transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
+  }
+  .rn .i { width: 18px; height: 18px; }
+  .rn:hover, .rn.is-hover { background: var(--hover); color: var(--text-1); }
+  .rn[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent-line); color: #d9f4fe; }
+  .rn[aria-current="page"] .i { color: var(--accent); }
+  /* badges */
+  .badges { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px; height: 19px; padding: 0 6px;
+    border-radius: var(--r-sm); border: 1px solid transparent;
+    font: 600 10px/1 var(--ui); letter-spacing: .015em; white-space: nowrap;
+  }
+  .badge i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
+  .badge.neutral { background: var(--raised); border-color: var(--hairline-strong); color: var(--text-2); }
+  .badge.accent { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+  .badge.success { background: rgba(86, 211, 163, .12); border-color: rgba(86, 211, 163, .34); color: var(--success); }
+  .badge.warning { background: rgba(240, 178, 74, .12); border-color: rgba(240, 178, 74, .36); color: var(--warning); }
+  .badge.danger { background: rgba(255, 128, 128, .12); border-color: rgba(255, 128, 128, .38); color: var(--danger); }
+  .badge.outline { background: transparent; border-color: var(--hairline-strong); color: var(--text-3); }
+  .badge .i { width: 10px; height: 10px; stroke-width: 2.2; background: none; border-radius: 0; }
+
+  /* surface card */
+  .surface-card {
+    width: 100%; max-width: 396px;
+    background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-lg);
+    overflow: hidden;
+    transition: border-color var(--t-mid) ease, box-shadow var(--t-mid) ease, transform var(--t-mid) var(--ease);
+  }
+  .surface-card:hover { border-color: #3a4654; box-shadow: var(--sh-2); transform: translateY(-1px); }
+  .sc-media { position: relative; aspect-ratio: 16 / 6.5; background: #07090d; overflow: hidden; border-bottom: 1px solid var(--hairline); }
+  .sc-media svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .sc-tags { position: absolute; left: 7px; top: 7px; display: flex; gap: 4px; }
+  .sc-tag { height: 18px; display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; border-radius: 3px; background: rgba(5, 9, 13, .84); border: 1px solid rgba(63, 210, 245, .38); color: #9fe9fc; font: 600 9px/1 var(--ui); letter-spacing: .02em; }
+  .sc-tag i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+  .sc-tag.dim { border-color: var(--hairline-strong); color: var(--text-2); }
+  .sc-body { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+  .sc-body b { display: block; font: 600 12px/15px var(--ui); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sc-body code { display: block; font: 400 9.5px/13px var(--mono); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sc-text { flex: 1; min-width: 0; }
+  .sc-body .btn { height: 24px; padding: 0 8px; font-size: 11px; }
+
+  /* modal + toast */
+  .overlay {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    min-height: 132px; padding: 14px;
+    background:
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, .018) 0 1px, transparent 1px 9px),
+      #070a0d;
+    border: 1px solid var(--hairline); border-radius: var(--r-lg);
+  }
+  .modal {
+    width: 100%; max-width: 300px;
+    background: var(--raised); border: 1px solid #303b47; border-radius: var(--r-lg);
+    box-shadow: var(--sh-3); overflow: hidden;
+  }
+  .modal-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; }
+  .modal-head .mi { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 5px; background: rgba(255, 128, 128, .12); color: var(--danger); }
+  .modal-head .mi .i { width: 13px; height: 13px; }
+  .modal-head h3 { font: 600 13.5px/17px var(--ui); color: var(--text-1); letter-spacing: .005em; }
+  .modal-head button { margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-3); }
+  .modal-head button:hover { background: var(--hover); color: var(--text-1); }
+  .modal-head button .i { width: 13px; height: 13px; }
+  .modal-body { padding: 6px 12px 11px 40px; font: 400 11.5px/16px var(--ui); color: var(--text-2); }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 9px 12px; background: #131920; border-top: 1px solid var(--hairline); }
+  .modal-foot .btn { height: 26px; font-size: 11.5px; }
+
+  .toast {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 9px 8px 10px;
+    background: var(--raised); border: 1px solid #303b47; border-radius: var(--r-lg);
+    box-shadow: var(--sh-2);
+  }
+  .toast > .ti { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: rgba(86, 211, 163, .13); color: var(--success); }
+  .toast > .ti .i { width: 13px; height: 13px; stroke-width: 2.1; }
+  .toast .tt { flex: 1; min-width: 0; }
+  .toast .tt b { display: block; font: 600 11.5px/15px var(--ui); color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toast .tt span { display: block; font: 400 10px/13px var(--ui); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toast .act { border: 0; background: transparent; padding: 4px 5px; border-radius: var(--r-sm); font: 600 11px/1 var(--ui); color: var(--accent); white-space: nowrap; }
+  .toast .act:hover { background: var(--accent-soft); }
+  .toast .x { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-3); }
+  .toast .x:hover { background: var(--hover); color: var(--text-1); }
+  .toast .x .i { width: 12px; height: 12px; }
+
+  /* scrollbar + selection */
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+  .scroll-demo {
+    height: 78px; overflow-y: auto;
+    background: var(--input); border: 1px solid var(--hairline); border-radius: var(--r-md);
+    padding: 5px 0;
+    scrollbar-width: thin; scrollbar-color: #34414e transparent;
+  }
+  .scroll-demo::-webkit-scrollbar { width: 6px; }
+  .scroll-demo::-webkit-scrollbar-track { background: transparent; }
+  .scroll-demo::-webkit-scrollbar-thumb { background: #34414e; border-radius: 3px; }
+  .scroll-demo::-webkit-scrollbar-thumb:hover { background: #4a5a6b; }
+  .scroll-demo p { padding: 3px 9px; font: 400 10.5px/14px var(--ui); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scroll-demo p b { float: right; font: 400 9.5px/14px var(--mono); color: var(--text-3); margin-left: 8px; }
+  .sel-demo { background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--r-md); padding: 8px 9px; }
+  .sel-demo p { font: 400 11.5px/17px var(--ui); color: var(--text-2); }
+  .sel-demo p + p { margin-top: 6px; font: 400 9px/12px var(--mono); color: var(--text-3); }
+  .sel-demo mark { background: var(--selection); color: #f4fbfe; border-radius: 2px; padding: 1px 0; }
+  .sel-demo .caretdemo { display: inline-block; width: 1px; height: 12px; background: var(--accent); vertical-align: -2px; margin-left: 1px; }
+
+  /* misc helpers */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ icon sprite (24 grid, 1.7 stroke) -->
+<svg class="defs" aria-hidden="true" focusable="false">
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M3.5 12L12 16.5l8.5-4.5"/><path d="M3.5 16L12 20.5l8.5-4.5"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-weather" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.2v2.4M12 18.4v2.4M3.2 12h2.4M18.4 12h2.4M5.8 5.8l1.7 1.7M16.5 16.5l1.7 1.7M18.2 5.8l-1.7 1.7M7.5 16.5l-1.7 1.7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M15.8 15.8L20.5 20.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l5 5L19 7"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4M4.5 5v3.6h3.6"/><path d="M12 8v4.2l2.8 1.8"/></symbol>
+  <!-- utility glyphs (not part of the 12-icon display set): select chevron, inline alert mark -->
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.4v.2"/></symbol>
+</svg>
+
+<!-- ============================================================ title bar -->
+<header class="titlebar">
+  <span class="brand" aria-hidden="true"><svg class="i"><use href="#i-spark"/></svg></span>
+  <h1 class="t-name">Wallpaper AI</h1>
+  <i class="t-sep" aria-hidden="true"></i>
+  <span class="t-page">Design system</span>
+  <span class="t-plate">Plate 01 · Nightshift Control</span>
+  <div class="t-meta">
+    <code>window 1120 × 664</code>
+    <i class="dot"></i>
+    <code>min 1000 × 600</code>
+    <i class="dot"></i>
+    <span>Rust + Slint · on-device</span>
+  </div>
+</header>
+
+<!-- ============================================================ sheet -->
+<main class="sheet">
+
+  <!-- ==================== COLUMN A · palette + type ==================== -->
+  <section class="col col-a" aria-label="Palette and typography">
+
+    <!-- Palette -->
+    <section class="sec">
+      <div class="hd"><h2>Palette</h2><i class="rule"></i><span class="note">dark world · hex</span></div>
+
+      <div class="sw-grid" aria-label="Surfaces">
+        <div class="sw"><span class="chip" style="background:#0b0e12" title="surface-window"></span><b>window</b><code>#0b0e12</code></div>
+        <div class="sw"><span class="chip" style="background:#0c0f13" title="surface-rail"></span><b>rail</b><code>#0c0f13</code></div>
+        <div class="sw"><span class="chip" style="background:#11161c" title="surface-panel"></span><b>panel</b><code>#11161c</code></div>
+        <div class="sw"><span class="chip" style="background:#161c24" title="surface-raised"></span><b>raised</b><code>#161c24</code></div>
+        <div class="sw"><span class="chip" style="background:#0c1117" title="surface-input"></span><b>input</b><code>#0c1117</code></div>
+        <div class="sw"><span class="chip" style="background:#1a222c" title="surface-hover"></span><b>hover</b><code>#1a222c</code></div>
+      </div>
+
+      <div class="sw-grid" aria-label="Hairlines and text">
+        <div class="sw"><span class="chip rule" style="color:#1e252e" title="hairline · 1px"></span><b>hairline</b><code>#1e252e</code></div>
+        <div class="sw"><span class="chip rule" style="color:#2c3641" title="hairline-strong · 1px"></span><b>line-strong</b><code>#2c3641</code></div>
+        <div class="sw"><span class="chip txt" style="color:#eef2f6" title="text-1">Aa</span><b>text-1</b><code>#eef2f6</code></div>
+        <div class="sw"><span class="chip txt" style="color:#b9c4d0" title="text-2">Aa</span><b>text-2</b><code>#b9c4d0</code></div>
+        <div class="sw"><span class="chip txt" style="color:#93a0af" title="text-3">Aa</span><b>text-3</b><code>#93a0af</code></div>
+        <div class="sw"><span class="chip txt" style="color:#6c7884" title="text-disabled">Aa</span><b>disabled</b><code>#6c7884</code></div>
+      </div>
+
+      <div class="sw-grid cols5" aria-label="Accent">
+        <div class="sw"><span class="chip" style="background:#3fd2f5" title="accent"></span><b>accent</b><code>#3fd2f5</code></div>
+        <div class="sw"><span class="chip" style="background:#6fdcff" title="accent-hover"></span><b>accent-hover</b><code>#6fdcff</code></div>
+        <div class="sw"><span class="chip" style="background:#27b4d8" title="accent-pressed"></span><b>accent-pressed</b><code>#27b4d8</code></div>
+        <div class="sw"><span class="chip" style="background:#172d36" title="accent-soft · rgba(63,210,245,.12) over panel"></span><b>accent-soft</b><code>#172d36</code></div>
+        <div class="sw"><span class="chip ring" title="focus ring · 2px accent, 2px offset, halo rgba(63,210,245,.22)"></span><b>focus ring</b><code>#3fd2f5</code></div>
+      </div>
+
+      <div class="sw-grid cols4" aria-label="Semantic">
+        <div class="sw"><span class="chip tone" style="--c:#56d3a3;--tint:rgba(86,211,163,.12);--tline:rgba(86,211,163,.32)" title="success #56d3a3 · soft rgba(86,211,163,.12)"><i></i>success</span><span class="tone-code"><em>#56d3a3</em> 12%</span></div>
+        <div class="sw"><span class="chip tone" style="--c:#f0b24a;--tint:rgba(240,178,74,.12);--tline:rgba(240,178,74,.34)" title="warning #f0b24a · soft rgba(240,178,74,.12)"><i></i>warning</span><span class="tone-code"><em>#f0b24a</em> 12%</span></div>
+        <div class="sw"><span class="chip tone" style="--c:#ff8080;--tint:rgba(255,128,128,.12);--tline:rgba(255,128,128,.36)" title="danger #ff8080 · soft rgba(255,128,128,.12)"><i></i>danger</span><span class="tone-code"><em>#ff8080</em> 12%</span></div>
+        <div class="sw"><span class="chip tone" style="--c:#7fb6ff;--tint:rgba(127,182,255,.12);--tline:rgba(127,182,255,.34)" title="info #7fb6ff · soft rgba(127,182,255,.12)"><i></i>info</span><span class="tone-code"><em>#7fb6ff</em> 12%</span></div>
+      </div>
+    </section>
+
+    <!-- Contrast -->
+    <section class="sec">
+      <div class="hd"><h2>Contrast</h2><i class="rule"></i><span class="note">WCAG 2.1 · AA ≥ 4.5 · AAA ≥ 7</span></div>
+      <div class="ct-grid">
+        <div class="ct"><span class="ct-tile" style="background:#11161c;color:#eef2f6">Aa</span><div><b>text-1 / panel</b><em>16.2:1 · AAA</em></div></div>
+        <div class="ct"><span class="ct-tile" style="background:#11161c;color:#b9c4d0">Aa</span><div><b>text-2 / panel</b><em>10.3:1 · AAA</em></div></div>
+        <div class="ct"><span class="ct-tile" style="background:#11161c;color:#93a0af">Aa</span><div><b>text-3 / panel</b><em>6.8:1 · AA</em></div></div>
+        <div class="ct"><span class="ct-tile" style="background:#11161c;color:#3fd2f5">Aa</span><div><b>accent / panel</b><em>10.2:1 · AAA</em></div></div>
+        <div class="ct"><span class="ct-tile" style="background:#3fd2f5;color:#03151c">Aa</span><div><b>ink / accent</b><em>10.4:1 · AAA</em></div></div>
+        <div class="ct"><span class="ct-tile" style="background:#0c1117;color:#8492a1">Aa</span><div><b title="placeholder text on surface-input">hint / input</b><em>6.0:1 · AA</em></div></div>
+      </div>
+    </section>
+
+    <!-- Typography -->
+    <section class="sec">
+      <div class="hd"><h2>Typography</h2><i class="rule"></i><span class="note">Bahnschrift · Segoe UI · Cascadia Mono</span></div>
+      <div class="ty">
+        <div class="ty-row"><div class="ty-spec"><b>Display <em>Bahnschrift</em></b><code>23/25 · 600 · +0.01em</code></div><span class="ty-s ty-display">Nightshift</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Title <em>Bahnschrift</em></b><code>19/22 · 600 · +0.01em</code></div><span class="ty-s ty-title">Schedules</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Section <em>Bahnschrift</em></b><code>15/18 · 600 · +0.02em</code></div><span class="ty-s ty-section">Background service</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Body <em>Segoe UI</em></b><code>12.5/17 · 400 · 0</code></div><span class="ty-s ty-body">Four wallpapers at 02:00, every day.</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Label <em>Segoe UI</em></b><code>11/14 · 600 · +0.01em</code></div><span class="ty-s ty-label">Seed · Steps · CFG scale</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Caption <em>Segoe UI</em></b><code>10/13 · 400 · +0.012em</code></div><span class="ty-s ty-caption">Last run 12.4 s ago · 3 of 4 done</span></div>
+        <div class="ty-row"><div class="ty-spec"><b>Mono <em>Cascadia Mono</em></b><code>11/15 · 400 · 0</code></div><span class="ty-s ty-mono">seed 48213 · 24 steps · 12.4 s</span></div>
+      </div>
+      <p class="ty-note"><span class="digits">0123456789</span><span><code>tabular-nums</code> keeps seeds, steps and timers from shifting.</span></p>
+    </section>
+  </section>
+
+  <!-- ==================== COLUMN B · scale, depth, motion, icons, Slint ==================== -->
+  <section class="col col-b" aria-label="Scale, depth, motion, icons and Slint mapping">
+
+    <section class="sec">
+      <div class="hd"><h2>Scale &amp; depth</h2><i class="rule"></i><span class="note">4 px base</span></div>
+
+      <div class="kv">
+        <div class="kv-label">Spacing <em class="ml">px · padding, gap, stack</em></div>
+        <div class="sp-bars" aria-label="Spacing scale: 4, 8, 12, 16, 24, 32, 48 px">
+          <span><i style="width:4px"></i><b>4</b></span>
+          <span><i style="width:8px"></i><b>8</b></span>
+          <span><i style="width:12px"></i><b>12</b></span>
+          <span><i style="width:16px"></i><b>16</b></span>
+          <span><i style="width:24px"></i><b>24</b></span>
+          <span><i style="width:32px"></i><b>32</b></span>
+          <span><i style="width:48px"></i><b>48</b></span>
+        </div>
+      </div>
+
+      <div class="kv kv-row">
+        <span class="kv-label">Radius</span>
+        <div class="radii" aria-label="Radius: sm 4px, md 6px, lg 8px, full" title="sm 4 (chips, swatches) · md 6 (buttons, inputs, nav items) · lg 8 (cards, modal, toast) · full (toggles, dots)">
+          <span>sm 4</span><span>md 6</span><span>lg 8</span><span>full</span>
+        </div>
+      </div>
+
+      <div class="kv kv-row">
+        <span class="kv-label">Border</span>
+        <div class="borders" aria-label="Border samples: 1 px hairline, 2 px focus ring">
+          <span class="b1" title="1 px hairline #1e252e · inputs, panels, cards">1 px hairline</span>
+          <span class="b2" title="2 px accent #3fd2f5 · focus-visible ring, 2 px offset">2 px focus</span>
+        </div>
+      </div>
+
+      <div class="kv">
+        <div class="kv-label">Elevation <em class="ml">x y blur · black alpha</em></div>
+        <div class="elev">
+          <div class="elev-row"><span class="elev-tile e1"></span><div><b>raised</b><code>0 1 2 · 0 4 10 · .45/.28</code></div></div>
+          <div class="elev-row"><span class="elev-tile e2"></span><div><b>popover / toast</b><code>0 2 4 · 0 12 28 · .40/.42</code></div></div>
+          <div class="elev-row"><span class="elev-tile e3"></span><div><b>modal</b><code>0 4 10 · 0 28 70 · .45/.62</code></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="hd"><h2>Motion</h2><i class="rule"></i><span class="note">120 · 180 · 260 ms</span></div>
+      <div class="dur" aria-label="Durations">
+        <span><b>120</b>ms</span><span><b>180</b>ms</span><span><b>260</b>ms</span>
+      </div>
+      <div class="ease">
+        <svg viewBox="0 0 30 22" aria-hidden="true"><path d="M1.5 20.5V1.5M1.5 20.5H28.5" stroke="#2c3641" stroke-width="1" fill="none"/><path d="M1.5 20.5C6 3.5 12.5 1.5 28.5 1.5" stroke="#3fd2f5" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>
+        <div class="ease-txt">
+          <b>hover → toggle → modal</b>
+          <code>cubic-bezier(.16, 1, .3, 1)</code>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="hd"><h2>Icons</h2><i class="rule"></i><span class="note">24 grid · 1.7 stroke</span></div>
+      <div class="icons">
+        <span><i><svg class="i"><use href="#i-spark"/></svg></i><b>spark</b></span>
+        <span><i><svg class="i"><use href="#i-sliders"/></svg></i><b>sliders</b></span>
+        <span><i><svg class="i"><use href="#i-clock"/></svg></i><b>clock</b></span>
+        <span><i><svg class="i"><use href="#i-history"/></svg></i><b>history</b></span>
+        <span><i><svg class="i"><use href="#i-layers"/></svg></i><b>layers</b></span>
+        <span><i><svg class="i"><use href="#i-activity"/></svg></i><b>activity</b></span>
+        <span><i><svg class="i"><use href="#i-weather"/></svg></i><b>weather</b></span>
+        <span><i><svg class="i"><use href="#i-settings"/></svg></i><b>settings</b></span>
+        <span><i><svg class="i"><use href="#i-search"/></svg></i><b>search</b></span>
+        <span><i><svg class="i"><use href="#i-plus"/></svg></i><b>plus</b></span>
+        <span><i><svg class="i"><use href="#i-trash"/></svg></i><b>trash</b></span>
+        <span><i><svg class="i"><use href="#i-close"/></svg></i><b>close</b></span>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="hd"><h2>Slint mapping</h2><i class="rule"></i><span class="note">appwindow.slint</span></div>
+      <div class="map">
+        <div class="map-head"><em>AppColors</em><b>→</b><em>Palette</em><span>one dark theme</span></div>
+        <div class="map-list">
+          <span>bg<i>→</i><b>window</b></span>
+          <span>sidebar<i>→</i><b>rail</b></span>
+          <span>panel2<i>→</i><b>raised</b></span>
+          <span>border<i>→</i><b>hairline</b></span>
+          <span>border-strong<i>→</i><b>line-strong</b></span>
+          <span>text<i>→</i><b>text-1</b></span>
+          <span>muted<i>→</i><b>text-2</b></span>
+          <span>faint<i>→</i><b>text-3</b></span>
+          <span>disabled-text<i>→</i><b>disabled</b></span>
+          <span>accent-dark<i>→</i><b>accent-pressed</b></span>
+          <span>on-accent<i>→</i><b>accent-ink</b></span>
+          <span>ok<i>→</i><b>success</b></span>
+          <span>warn<i>→</i><b>warning</b></span>
+          <span>danger-soft<i>→</i><b>danger tint</b></span>
+        </div>
+        <span class="map-foot"><b>Keep</b> PButton, PInput, PTextArea, PCheck, Pill, ChoiceRow, NavItem. <b>Add</b> Palette.info, accent-hover, focus-ring; panel, input, hover, accent, danger, accent-soft keep their names.</span>
+      </div>
+    </section>
+  </section>
+
+  <!-- ==================== COLUMN C · components ==================== -->
+  <section class="col col-c" aria-label="Core components">
+
+    <div class="hd"><h2>Components</h2><i class="rule"></i><span class="note">live · scroll for modal, toast, scrollbar, selection</span></div>
+
+    <!-- Buttons -->
+    <div class="cgroup">
+      <div class="c-label">Buttons <code>h 28 · r 6 · 600 12</code></div>
+      <div class="btn-row" role="group" aria-label="Button variants">
+        <button class="btn btn-primary" type="button"><svg class="i"><use href="#i-spark"/></svg>Generate</button>
+        <button class="btn btn-secondary" type="button"><svg class="i"><use href="#i-clock"/></svg>Schedule</button>
+        <button class="btn btn-ghost" type="button">Cancel</button>
+        <button class="btn btn-primary" type="button" disabled><svg class="i"><use href="#i-plus"/></svg>Queue</button>
+      </div>
+      <div class="btn-row" role="group" aria-label="Danger, focus and icon buttons">
+        <button class="btn btn-danger" type="button"><svg class="i"><use href="#i-trash"/></svg>Remove</button>
+        <button class="btn btn-primary is-focus" type="button"><svg class="i"><use href="#i-spark"/></svg>Generate</button>
+        <span class="state-tag">focus-visible: 2 px accent, 2 px offset</span>
+        <button class="btn btn-secondary btn-icon" type="button" aria-label="Adjust settings"><svg class="i"><use href="#i-sliders"/></svg></button>
+      </div>
+    </div>
+
+    <!-- Inputs -->
+    <div class="cgroup">
+      <div class="c-label">Inputs <code>h 28 · r 6 · input #0c1117</code></div>
+      <div class="f-grid">
+        <div class="field">
+          <label class="f-label" for="f-prompt">Prompt</label>
+          <div class="ctl"><input id="f-prompt" type="text" placeholder="Misty ridge at dawn, 35 mm"></div>
+        </div>
+        <div class="field">
+          <label class="f-label" for="f-focus">Prompt <code>focus</code></label>
+          <div class="ctl is-focus"><input id="f-focus" type="text" value="Misty ridge at dawn, 35 mm"><i class="caret" aria-hidden="true"></i></div>
+        </div>
+        <div class="field">
+          <label class="f-label" for="f-error">Steps</label>
+          <div class="ctl is-error"><input id="f-error" type="text" value="80" aria-invalid="true" aria-describedby="f-error-msg"></div>
+          <p class="f-msg" id="f-error-msg"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg>Steps must be 1–60 for SDXL Turbo.</p>
+        </div>
+        <div class="field">
+          <span class="f-label" id="l-sampler">Sampler</span>
+          <button class="ctl sel" type="button" aria-labelledby="l-sampler" aria-haspopup="listbox">
+            <span>DPM++ 2M Karras</span><svg class="i"><use href="#i-chevron"/></svg>
+          </button>
+        </div>
+        <div class="field wide">
+          <label class="f-label" for="f-neg">Negative prompt <code id="neg-count">29 / 400</code></label>
+          <div class="ctl area"><textarea id="f-neg" maxlength="400" rows="2" placeholder="Blurry, watermark, text…">blurry, low detail, watermark</textarea></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Selection & toggles -->
+    <div class="cgroup">
+      <div class="c-label">Selection controls <code>check · switch · range</code></div>
+      <div class="tog-row">
+        <label class="check"><input type="checkbox" checked><span class="box"><svg class="i"><use href="#i-check"/></svg></span>All monitors</label>
+        <label class="check"><input type="checkbox"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>Save PNG copy</label>
+        <label class="switch"><input type="checkbox" id="sw-auto" checked><span class="track"></span><span id="sw-auto-l">Auto-apply</span></label>
+        <label class="switch"><input type="checkbox" id="sw-seed"><span class="track"></span><span id="sw-seed-l">Lock seed</span></label>
+      </div>
+      <div class="tog-row" style="margin-top:8px">
+        <div class="slider-row">
+          <label for="f-strength">LoRA strength</label>
+          <input class="range" id="f-strength" type="range" min="0" max="1" step="0.01" value="0.72" style="--p:72%">
+          <output id="o-strength" for="f-strength">0.72</output>
+        </div>
+      </div>
+    </div>
+
+    <!-- Segmented -->
+    <div class="cgroup">
+      <div class="c-label">Segmented control <code>Aspect ratio</code></div>
+      <div class="seg" role="tablist" aria-label="Aspect ratio" id="seg-aspect">
+        <button type="button" role="tab" aria-selected="true">16:9</button>
+        <button type="button" role="tab" aria-selected="false">21:9</button>
+        <button type="button" role="tab" aria-selected="false">9:16</button>
+        <button type="button" role="tab" aria-selected="false">1:1</button>
+      </div>
+    </div>
+
+    <!-- Nav rail -->
+    <div class="cgroup">
+      <div class="c-label">Nav rail item <code>w 58 · h 48 · r 6</code></div>
+      <div class="rail-demo" role="navigation" aria-label="Nav rail states">
+        <button class="rn" type="button" title="default"><svg class="i"><use href="#i-sliders"/></svg>Generate</button>
+        <button class="rn is-hover" type="button" title="hover"><svg class="i"><use href="#i-history"/></svg>History</button>
+        <button class="rn" type="button" aria-current="page" title="active"><svg class="i"><use href="#i-clock"/></svg>Schedules</button>
+        <button class="rn" type="button" title="default · Weather is a stub page"><svg class="i"><use href="#i-weather"/></svg>Weather</button>
+      </div>
+    </div>
+
+    <!-- Badges -->
+    <div class="cgroup">
+      <div class="c-label">Badges <code>h 19 · r 4 · 600 10</code></div>
+      <div class="badges">
+        <span class="badge neutral"><i></i>Draft</span>
+        <span class="badge accent"><i></i>Active</span>
+        <span class="badge success"><svg class="i"><use href="#i-check"/></svg>Completed</span>
+        <span class="badge warning"><i></i>Queued</span>
+        <span class="badge danger"><i></i>Failed</span>
+        <span class="badge outline">Stub</span>
+      </div>
+    </div>
+
+    <!-- Surface card -->
+    <div class="cgroup">
+      <div class="c-label">Surface card <code>panel · hairline · r 8 · media-first</code></div>
+      <article class="surface-card">
+        <div class="sc-media">
+          <svg viewBox="0 0 400 130" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Preview of the generated wallpaper: an alpine ridge under a low ember sun">
+            <defs>
+              <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#0a1626"/>
+                <stop offset=".48" stop-color="#17324a"/>
+                <stop offset=".78" stop-color="#7a4a3a"/>
+                <stop offset="1" stop-color="#d98a4e"/>
+              </linearGradient>
+              <linearGradient id="haze" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#e6a05a" stop-opacity=".55"/>
+                <stop offset="1" stop-color="#e6a05a" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#16324a"/>
+                <stop offset="1" stop-color="#08131f"/>
+              </linearGradient>
+            </defs>
+            <rect width="400" height="130" fill="url(#sky)"/>
+            <circle cx="252" cy="74" r="30" fill="#ffc27a" opacity=".92"/>
+            <circle cx="252" cy="74" r="44" fill="#ffb060" opacity=".16"/>
+            <rect y="58" width="400" height="46" fill="url(#haze)" opacity=".5"/>
+            <path d="M0 96 L46 72 L78 84 L120 56 L158 82 L196 64 L238 88 L270 70 L312 86 L352 62 L400 84 V130 H0 Z" fill="#0f2133"/>
+            <path d="M0 106 L38 92 L86 100 L134 84 L178 98 L222 88 L268 102 L318 90 L360 100 L400 92 V130 H0 Z" fill="#0a1624"/>
+            <rect y="102" width="400" height="28" fill="url(#lake)" opacity=".9"/>
+            <path d="M232 104 H272 M240 109 H268 M246 114 H262" stroke="#ffb060" stroke-width="1.4" stroke-linecap="round" opacity=".5"/>
+            <path d="M34 110 H96 M58 116 H128 M18 121 H72" stroke="#5f88a8" stroke-width="1" stroke-linecap="round" opacity=".35"/>
+            <path d="M0 0 H400 V130 H0 Z" fill="none"/>
+          </svg>
+          <div class="sc-tags">
+            <span class="sc-tag"><i></i>Applied</span>
+            <span class="sc-tag dim">2560 × 1440</span>
+          </div>
+        </div>
+        <div class="sc-body">
+          <div class="sc-text">
+            <b>Alpine ember — Nightshift Ridge</b>
+            <code>seed 48213 · 24 steps · CFG 6.5 · 12.4 s · SDXL Base 1.0</code>
+          </div>
+          <button class="btn btn-secondary" type="button">Open folder</button>
+        </div>
+      </article>
+    </div>
+
+    <!-- Modal frame -->
+    <div class="cgroup">
+      <div class="c-label">Modal frame <code>raised · r 8 · shadow-3 · scrim #070a0d</code></div>
+      <div class="overlay">
+        <div class="modal" role="dialog" aria-labelledby="m-title">
+          <div class="modal-head">
+            <span class="mi" aria-hidden="true"><svg class="i"><use href="#i-trash"/></svg></span>
+            <h3 id="m-title">Remove this schedule?</h3>
+            <button type="button" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+          <p class="modal-body">Nightshift Ridge will stop generating at 02:00. Wallpapers it already made stay in History.</p>
+          <div class="modal-foot">
+            <button class="btn btn-secondary" type="button">Keep schedule</button>
+            <button class="btn btn-danger" type="button"><svg class="i"><use href="#i-trash"/></svg>Remove</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div class="cgroup">
+      <div class="c-label">Toast <code>raised · r 8 · shadow-2 · auto-dismiss 4 s</code></div>
+      <div class="toast" role="status">
+        <span class="ti" aria-hidden="true"><svg class="i"><use href="#i-check"/></svg></span>
+        <div class="tt">
+          <b>Wallpaper applied to DISPLAY 1</b>
+          <span>Alpine ember · 2560 × 1440 · saved to History</span>
+        </div>
+        <button class="act" type="button">Undo</button>
+        <button class="x" type="button" aria-label="Dismiss"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+
+    <!-- Scrollbar + selection -->
+    <div class="cgroup">
+      <div class="c-label">Scrollbar &amp; selection <code>thumb 6 px · r 3 · #34414e</code></div>
+      <div class="duo">
+        <div class="scroll-demo" tabindex="0" aria-label="Scrollbar example, scrollable list">
+          <p><b>12.4 s</b>Alpine ember · 2560 × 1440</p>
+          <p><b>11.8 s</b>Harbour fog · 2560 × 1440</p>
+          <p><b>13.2 s</b>Dune lines · 1920 × 1080</p>
+          <p><b>12.9 s</b>Pine ridge · 2560 × 1440</p>
+          <p><b>10.6 s</b>Cold lake · 2560 × 1440</p>
+          <p><b>12.1 s</b>Nightshift ridge · 2560 × 1440</p>
+        </div>
+        <div class="sel-demo">
+          <p>Runs every day at <mark>02:00</mark>, even when the <mark>app window is closed</mark><span class="caretdemo" aria-hidden="true"></span></p>
+          <p>selection #1e4b59 · accent 28% over panel · caret #3fd2f5 · text #f4fbfe</p>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* segmented control */
+  var seg = document.getElementById("seg-aspect");
+  if (seg) {
+    seg.addEventListener("click", function (e) {
+      var btn = e.target.closest("button[role='tab']");
+      if (!btn) return;
+      Array.prototype.forEach.call(seg.querySelectorAll("button"), function (b) {
+        b.setAttribute("aria-selected", b === btn ? "true" : "false");
+      });
+    });
+  }
+
+  /* slider value + fill */
+  var range = document.getElementById("f-strength");
+  var out = document.getElementById("o-strength");
+  if (range && out) {
+    var sync = function () {
+      var v = parseFloat(range.value);
+      out.textContent = v.toFixed(2);
+      range.style.setProperty("--p", (v * 100).toFixed(0) + "%");
+    };
+    range.addEventListener("input", sync);
+    sync();
+  }
+
+  /* textarea character counter */
+  var neg = document.getElementById("f-neg");
+  var negCount = document.getElementById("neg-count");
+  if (neg && negCount) {
+    var count = function () { negCount.textContent = neg.value.length + " / 400"; };
+    neg.addEventListener("input", count);
+    count();
+  }
+
+  /* sampler select: cycles through real samplers */
+  var samplers = ["DPM++ 2M Karras", "Euler a", "UniPC", "DDIM"];
+  var sel = document.querySelector(".ctl.sel");
+  if (sel) {
+    var idx = 0, label = sel.querySelector("span");
+    sel.addEventListener("click", function () {
+      idx = (idx + 1) % samplers.length;
+      label.textContent = samplers[idx];
+    });
+  }
+})();
+</script>
+</body>
+</html>
