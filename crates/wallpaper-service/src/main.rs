@@ -30,6 +30,10 @@ fn main() {
         println!("WallpaperAIService {}", wallpaper_core::VERSION);
         return;
     }
+    // Move any legacy %LocalAppData%\WallpaperAI data into the shared
+    // %ProgramData%\WallpaperAI folder before logging, settings or the DB are
+    // opened. Safe to call repeatedly.
+    paths::migrate_legacy_data();
     if args.iter().any(|a| a == "--console") {
         let code = run_console();
         std::process::exit(code);
@@ -98,6 +102,7 @@ pub fn init_logging(path: PathBuf) {
 
 /// Shared async core used by both the SCM service and `--console`.
 pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
+    paths::migrate_legacy_data();
     let app_home = paths::app_home();
     let user_data = paths::user_data_dir();
     tracing::info!(

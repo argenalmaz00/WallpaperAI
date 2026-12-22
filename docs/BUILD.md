@@ -253,8 +253,9 @@ The Inno Setup script is `installer\WallpaperAI.iss`. It:
   when present in `dist\WallpaperAI`, and the engine directories
   (`engines\cpu`, and `engines\cuda` / `engines\vulkan` only when present in
   `dist\WallpaperAI`),
-- creates `%ProgramData%\WallpaperAI\logs` and per-user
-  `%LocalAppData%\WallpaperAI\{models,images,logs,tmp}`,
+- creates `%ProgramData%\WallpaperAI\{models,loras,logs,tmp}` (shared data,
+  settings, database, logs) and the per-user `Pictures\Wallpaper AI` folder for
+  generated images,
 - verifies the Microsoft Edge WebView2 Runtime (client GUID
   `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`) before registering the service.
   If it is missing and `redist\MicrosoftEdgeWebView2Setup.exe` was staged from

@@ -63,14 +63,12 @@ Source: "..\dist\WallpaperAI\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\dist\WallpaperAI\redist\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Dirs]
-; Machine-wide service data (logs).
+; Shared application data (settings, history DB, schedules, models, LoRAs, logs, temp).
 Name: "{commonappdata}\WallpaperAI"; Flags: uninsneveruninstall
+Name: "{commonappdata}\WallpaperAI\models"; Flags: uninsneveruninstall
+Name: "{commonappdata}\WallpaperAI\loras"; Flags: uninsneveruninstall
 Name: "{commonappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
-; Per-user data directories for the installing user. Never removed on uninstall.
-Name: "{localappdata}\WallpaperAI"; Flags: uninsneveruninstall
-Name: "{localappdata}\WallpaperAI\models"; Flags: uninsneveruninstall
-Name: "{localappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
-Name: "{localappdata}\WallpaperAI\tmp"; Flags: uninsneveruninstall
+Name: "{commonappdata}\WallpaperAI\tmp"; Flags: uninsneveruninstall
 ; Default generated-image folder (C:\Users\<user>\Pictures\Wallpaper AI).
 Name: "{%USERPROFILE}\Pictures\Wallpaper AI"; Flags: uninsneveruninstall
 
@@ -194,12 +192,11 @@ end;
 
 procedure SetPermissions;
 begin
-  // Machine-wide log directory: members of the local Users group may modify it
-  // so the service (LocalSystem) and per-user tools can both write/read logs.
-  // SID *S-1-5-32-545 is BUILTIN\Users (locale independent).
-  // Per-user data in {localappdata} is created in the installing user's profile
-  // and inherits that profile's ACL (owner has full control); it is not opened
-  // to other local users.
+  // Shared application data directory: members of the local Users group may
+  // modify it so the service (LocalSystem) and per-user tools can both read
+  // and write settings, models, LoRAs, schedules and logs.
+  // SID *S-1-5-32-545 is BUILTIN\Users (locale independent). Generated images
+  // stay in each user's own Pictures folder and keep that profile's ACL.
   RunQuiet(ExpandConstant('{sys}\icacls.exe'),
            '"' + ExpandConstant('{commonappdata}\WallpaperAI') + '" /grant *S-1-5-32-545:(OI)(CI)M /T /C');
 end;

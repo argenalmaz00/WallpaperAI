@@ -4,8 +4,7 @@
 //! delivered to three sinks:
 //!
 //! * the rotating log file (`%ProgramData%\WallpaperAI\logs\service.log` for
-//!   the SCM service, `%LocalAppData%\WallpaperAI\logs\service.log` for
-//!   `--console`),
+//!   both the SCM service and `--console`),
 //! * standard output (visible when running `WallpaperAIService.exe --console`
 //!   from a terminal), and
 //! * the Windows Application event log under the source `WallpaperAIService`

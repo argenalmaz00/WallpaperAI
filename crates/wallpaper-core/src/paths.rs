@@ -1,14 +1,19 @@
 //! Well-known filesystem locations.
 //!
-//! * Machine-wide service data: `%ProgramData%\WallpaperAI\` (logs, service state).
-//! * Per-user data: `%LocalAppData%\WallpaperAI\` (settings, history DB, images, models).
+//! * Shared application data: `%ProgramData%\WallpaperAI\` (settings, history
+//!   DB, schedules, models, LoRAs, logs, temp and service state). All users of
+//!   the machine share this folder; the installer grants local Users modify
+//!   access so both the LocalSystem service and desktop apps can write it.
+//! * Generated images: `C:\Users\<user>\Pictures\Wallpaper AI\` (per-user
+//!   output folder, resolved through the interactive user's profile in
+//!   session 0).
 //!
-//! The background service runs as LocalSystem in session 0, where `%LocalAppData%`
-//! points to the system profile. To keep using the interactive user's data the
-//! service resolves the active interactive user session's profile via WTS APIs
-//! (session enumeration prefers an active RDP user session when the physical
-//! console sits at the logon screen). `WALLPAPER_AI_DATA_DIR` overrides the
-//! per-user directory (used by tests).
+//! `WALLPAPER_AI_DATA_DIR` overrides the shared data root and keeps generated
+//! images under `<override>\images` (used by tests and isolated runs).
+//!
+//! Older builds stored settings, the DB, models and LoRAs in
+//! `%LocalAppData%\WallpaperAI`. The service migrates that folder once on
+//! startup (`migrate_legacy_data`).
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -116,43 +121,222 @@ unsafe fn console_user_profile() -> Option<PathBuf> {
     None
 }
 
-/// Best-effort ACL grant so the logged-in user can access data directories
-/// created by the LocalSystem service. Uses `icacls` (no extra crate needed);
-/// failure is non-fatal because inherited profile ACLs usually already allow it.
-fn grant_user_control(dir: &Path) {
-    let _ = std::fs::create_dir_all(dir);
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    // In session 0 USERNAME is the service account, so derive the user from the
-    // console session token's profile path instead: grant to the profile owner
-    // via the well-known "Authenticated Users" group would be too broad, so we
-    // only inherit. Explicit grant is handled by the installer/acl script.
-    let _ = (dir, user);
-}
-
-/// Per-user data directory (`%LocalAppData%\WallpaperAI`).
+/// Shared application data directory (`%ProgramData%\WallpaperAI`).
+///
+/// `WALLPAPER_AI_DATA_DIR` overrides it (tests and isolated runs).
 pub fn user_data_dir() -> PathBuf {
     if let Ok(p) = std::env::var("WALLPAPER_AI_DATA_DIR") {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
         }
     }
-    if is_session_zero() {
-        if let Some(profile) = unsafe { console_user_profile() } {
-            let dir = profile.join("AppData").join("Local").join("WallpaperAI");
-            // The service creates these directories as LocalSystem inside the
-            // user's profile; explicitly make sure the interactive user keeps
-            // full control so the GUI can read images and logs.
-            grant_user_control(&dir);
-            return dir;
-        }
-        return program_data_dir().join("userdata");
-    }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.trim().is_empty() {
-            return PathBuf::from(local).join("WallpaperAI");
+    program_data_dir()
+}
+
+/// Legacy per-user data directory used by builds before all data moved to
+/// `%ProgramData%\WallpaperAI`. Returns `None` when an explicit
+/// `WALLPAPER_AI_DATA_DIR` override is active (tests never migrate) or when
+/// the legacy path equals the current root.
+pub fn legacy_user_data_dir() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("WALLPAPER_AI_DATA_DIR") {
+        if !p.trim().is_empty() {
+            return None;
         }
     }
-    program_data_dir().join("userdata")
+    let dir = if is_session_zero() {
+        let profile = unsafe { console_user_profile() }?;
+        profile.join("AppData").join("Local").join("WallpaperAI")
+    } else {
+        let local = std::env::var("LOCALAPPDATA").ok().filter(|s| !s.trim().is_empty())?;
+        PathBuf::from(local).join("WallpaperAI")
+    };
+    if dir == user_data_dir() {
+        return None;
+    }
+    Some(dir)
+}
+
+/// Replace a leading `from` path component in `path` with `to`, preserving
+/// the rest of the path. Comparison is case-insensitive for Windows drive
+/// letters and directory names, and only matches on a path boundary.
+fn replace_path_prefix(path: &str, from: &str, to: &str) -> Option<String> {
+    let p = path.trim_end_matches(['\\', '/']);
+    let f = from.trim_end_matches(['\\', '/']);
+    if f.is_empty() || p.len() < f.len() {
+        return None;
+    }
+    let head = p.get(..f.len())?;
+    if !head.eq_ignore_ascii_case(f) {
+        return None;
+    }
+    let rest = &p[f.len()..];
+    if !rest.is_empty() && !rest.starts_with('\\') && !rest.starts_with('/') {
+        return None;
+    }
+    let mut out = to.trim_end_matches(['\\', '/']).to_string();
+    out.push_str(rest);
+    Some(out)
+}
+
+/// Rewrite an absolute path stored in the DB/settings after the data root
+/// moved from `old_root` to `new_root`. Files that lived in the legacy
+/// `images` subfolder map to the new pictures folder `new_images`.
+pub fn rewrite_legacy_path(
+    path: &str,
+    old_root: &Path,
+    new_root: &Path,
+    new_images: &Path,
+) -> Option<String> {
+    if path.trim().is_empty() {
+        return None;
+    }
+    let old_root = old_root.to_string_lossy();
+    let new_root = new_root.to_string_lossy();
+    let old_images = format!("{}\\images", old_root.trim_end_matches(['\\', '/']));
+    let new_images = new_images.to_string_lossy();
+    replace_path_prefix(path, &old_images, &new_images)
+        .or_else(|| replace_path_prefix(path, &old_root, &new_root))
+}
+
+fn count_files(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|e| {
+            let p = e.path();
+            if p.is_dir() { count_files(&p) } else { 1 }
+        })
+        .sum()
+}
+
+/// Move `src` file to `dst`, creating parents. When `dst` already exists the
+/// newer file wins; the older duplicate is discarded. Returns true when the
+/// source no longer exists (moved, copied or resolved as duplicate).
+fn move_file(src: &Path, dst: &Path) -> bool {
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if dst.exists() {
+        let src_time = std::fs::metadata(src).and_then(|m| m.modified()).ok();
+        let dst_time = std::fs::metadata(dst).and_then(|m| m.modified()).ok();
+        let src_newer = matches!((src_time, dst_time), (Some(s), Some(d)) if s > d);
+        if src_newer {
+            let _ = std::fs::remove_file(dst);
+        } else {
+            let _ = std::fs::remove_file(src);
+            return true;
+        }
+    }
+    if std::fs::rename(src, dst).is_ok() {
+        return true;
+    }
+    // Cross-volume fallback: copy then remove the source.
+    if std::fs::copy(src, dst).is_ok() {
+        let _ = std::fs::remove_file(src);
+        return true;
+    }
+    false
+}
+
+/// Merge `src` directory into `dst`. Returns `(moved, failed)` file counts.
+fn merge_move_dir(src: &Path, dst: &Path) -> (usize, usize) {
+    if !dst.exists() {
+        if let Some(parent) = dst.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::rename(src, dst).is_ok() {
+            return (count_files(dst), 0);
+        }
+    }
+    if std::fs::create_dir_all(dst).is_err() {
+        return (0, count_files(src));
+    }
+    let Ok(rd) = std::fs::read_dir(src) else { return (0, 0) };
+    let mut moved = 0usize;
+    let mut failed = 0usize;
+    for entry in rd.flatten() {
+        let s = entry.path();
+        let d = dst.join(entry.file_name());
+        if s.is_dir() {
+            let (m, f) = merge_move_dir(&s, &d);
+            moved += m;
+            failed += f;
+        } else if move_file(&s, &d) {
+            moved += 1;
+        } else {
+            failed += 1;
+        }
+    }
+    if failed == 0 {
+        let _ = std::fs::remove_dir(src);
+    }
+    (moved, failed)
+}
+
+/// Migrate data from the legacy `%LocalAppData%\WallpaperAI` folder into the
+/// shared `%ProgramData%\WallpaperAI` folder (and legacy images into
+/// `Pictures\Wallpaper AI`). Idempotent and non-destructive: existing newer
+/// files at the destination win, and the legacy folder is removed only when
+/// everything inside it was moved. Returns true when a migration ran.
+pub fn migrate_legacy_data() -> bool {
+    let Some(legacy) = legacy_user_data_dir() else { return false };
+    if !legacy.is_dir() {
+        return false;
+    }
+    let new_root = user_data_dir();
+    let new_images = images_dir();
+    if std::fs::create_dir_all(&new_root).is_err() {
+        return false;
+    }
+    let mut moved = 0usize;
+    let mut failed = 0usize;
+    for name in ["models", "loras", "logs", "tmp"] {
+        let src = legacy.join(name);
+        if src.is_dir() {
+            let (m, f) = merge_move_dir(&src, &new_root.join(name));
+            moved += m;
+            failed += f;
+        }
+    }
+    let old_images = legacy.join("images");
+    if old_images.is_dir() {
+        let (m, f) = merge_move_dir(&old_images, &new_images);
+        moved += m;
+        failed += f;
+    }
+    for name in [
+        "settings.json",
+        "wallpaper.db",
+        "wallpaper.db-wal",
+        "wallpaper.db-shm",
+        "runtime_state.json",
+    ] {
+        let src = legacy.join(name);
+        if src.is_file() {
+            if move_file(&src, &new_root.join(name)) {
+                moved += 1;
+            } else {
+                failed += 1;
+            }
+        }
+    }
+    for name in ["models", "loras", "logs", "tmp", "images"] {
+        let _ = std::fs::remove_dir(legacy.join(name));
+    }
+    let removed = std::fs::remove_dir(&legacy).is_ok();
+    if moved > 0 || failed > 0 {
+        tracing::info!(
+            "Migrated legacy user data {} -> {} ({moved} item(s), {failed} failed, legacy dir removed: {removed})",
+            legacy.display(),
+            new_root.display()
+        );
+    }
+    if failed > 0 {
+        tracing::warn!(
+            "Some legacy files could not be migrated from {}; they were left in place",
+            legacy.display()
+        );
+    }
+    moved > 0 || failed > 0
 }
 
 pub fn models_dir() -> PathBuf {
@@ -220,7 +404,7 @@ pub fn temp_dir() -> PathBuf {
     user_data_dir().join("tmp")
 }
 
-/// Create all required per-user and machine-wide directories.
+/// Create all required shared and per-user output directories.
 pub fn ensure_dirs() {
     for dir in [
         user_data_dir(),

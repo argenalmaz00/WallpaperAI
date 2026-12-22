@@ -62,4 +62,4 @@ if (Test-Path $startDir) {
 $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Wallpaper AI.lnk'
 if (Test-Path $desk) { Remove-Item -Path $desk -Force -ErrorAction SilentlyContinue }
 
-Write-Host 'User data in %LOCALAPPDATA%\WallpaperAI and logs in %ProgramData%\WallpaperAI were kept.'
+Write-Host 'Shared data in %ProgramData%\WallpaperAI and generated images in Pictures\Wallpaper AI were kept.'

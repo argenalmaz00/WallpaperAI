@@ -586,7 +586,7 @@ register('settings', {
 
     // Storage
     foldersGroup: 'Folders',
-    foldersGroupSub: 'Managed by the service. Paths are read-only.',
+    foldersGroupSub: 'Settings, library and schedules are shared in ProgramData. Generated images are saved to your Pictures folder.',
     dataDir: 'Data folder',
     modelsDir: 'Models',
     lorasDir: 'LoRA adapters',
@@ -711,7 +711,7 @@ register('settings', {
 
     // Storage
     foldersGroup: 'Папки',
-    foldersGroupSub: 'Управляются службой. Пути доступны только для чтения.',
+    foldersGroupSub: 'Настройки, библиотека и планировщик общие и хранятся в ProgramData. Готовые изображения сохраняются в вашу папку «Изображения».',
     dataDir: 'Папка данных',
     modelsDir: 'Модели',
     lorasDir: 'LoRA-адаптеры',
@@ -837,7 +837,7 @@ const FIELD_CATEGORY = {
   history_limit: 'storage',
 };
 const STATUS_KEYS = new Set(['ready', 'unsupported', 'missing', 'unverified', 'unavailable']);
-const STORAGE_KEYS = ['dataDir', 'modelsDir', 'lorasDir', 'imagesDir', 'logsDir', 'programDataDir'];
+const STORAGE_KEYS = ['dataDir', 'modelsDir', 'lorasDir', 'imagesDir', 'logsDir'];
 
 /* ==========================================================================
    Pure helpers (form shape, serialization, validation, options)

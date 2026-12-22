@@ -314,21 +314,16 @@ Python-рантайма и Electron. После того как файл мод�
 
 ## Расположение данных
 
-- `%LocalAppData%\WallpaperAI\models` — импортированные модели.
-- `%LocalAppData%\WallpaperAI\loras` — импортированные LoRA-адаптеры.
-- `%LocalAppData%\WallpaperAI\images` — сгенерированные PNG.
-- `%LocalAppData%\WallpaperAI\wallpaper.db` — история, задания, расписания,
-  модели.
-- `%LocalAppData%\WallpaperAI\settings.json` — настройки.
-- `%ProgramData%\WallpaperAI\logs\service.log` — журнал службы (ротация при
-  5 МБ; предыдущий файл — `service.log.1`). Каждая запись уровня INFO/WARN/ERROR
-  также пишется в **Windows Event Log** (журнал Application, источник
-  `WallpaperAIService`, Event ID 1001/1002/1003) и в консоль в режиме
-  `--console`.
+- `%ProgramData%\WallpaperAI\models` — импортированные и автоматически найденные модели.
+- `%ProgramData%\WallpaperAI\loras` — импортированные и автоматически найденные LoRA-адаптеры.
+- `%ProgramData%\WallpaperAI\wallpaper.db` — история, задания, расписания, планировщик, модели.
+- `%ProgramData%\WallpaperAI\settings.json` — настройки.
+- `%ProgramData%\WallpaperAI\logs\service.log` — журнал службы (ротация при 5 МБ; предыдущий файл — `service.log.1`). Каждая запись уровня INFO/WARN/ERROR также пишется в **Windows Event Log** (журнал Application, источник `WallpaperAIService`, Event ID 1001/1002/1003) и в консоль в режиме `--console`.
+- `%ProgramData%\WallpaperAI\tmp` — временные файлы.
+- `C:\Users\<user>\Pictures\Wallpaper AI` — сгенерированные PNG (единственная пользовательская папка).
 - `C:\Program Files\WallpaperAI` — программа и движки.
 
-Служба работает от `LocalSystem`, но данные хранит в профиле активного
-пользователя (определяется через WTS API), а не в профиле SYSTEM.
+Все общие данные и настройки хранятся в `%ProgramData%\WallpaperAI` и доступны службе, агенту и GUI без привязки к профилю. При первом запуске новой версии данные из старой папки `%LocalAppData%\WallpaperAI` автоматически переносятся в `%ProgramData%\WallpaperAI`, а пути в базе обновляются.
 
 ## Удаление
 
@@ -336,9 +331,10 @@ Python-рантайма и Electron. После того как файл мод�
 Wallpaper AI → Удалить (либо `scripts\uninstall-app.ps1` от администратора для
 установки скриптами). Удаляются программа, служба, источник Event Log
 `WallpaperAIService` и записи автозапуска агента и скрытого клиента
-(`WallpaperAIUserAgent`, `WallpaperAI`). Пользовательские данные (модели,
-изображения, история, настройки) и логи не удаляются; при необходимости удалите
-`%LocalAppData%\WallpaperAI` и `%ProgramData%\WallpaperAI` вручную.
+(`WallpaperAIUserAgent`, `WallpaperAI`). Общие данные (модели, история,
+расписания, настройки) в `%ProgramData%\WallpaperAI` и сгенерированные
+изображения в `C:\Users\<user>\Pictures\Wallpaper AI` не удаляются; при
+необходимости удалите их вручную.
 
 ## Ограничения
 
@@ -410,5 +406,5 @@ Wallpaper AI → Удалить (либо `scripts\uninstall-app.ps1` от ад�
 - `docs\SERVICE.md` — служба, агент, права, каталоги, журналы.
 - `docs\MODEL_SUPPORT.md` — модели и проверка совместимости.
 - `docs\TESTING.md` — как запускать тесты.
-- `docs\TEST_RESULTS.md` — фактические результаты тестов.
+- `docs\TEST_RESULTS.md` — заметка об архиве старых тестов (удалён вместе со Slint-лаунчером).
 - `docs\LIMITATIONS.md` — известные ограничения.

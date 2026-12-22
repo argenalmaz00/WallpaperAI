@@ -68,4 +68,4 @@ if (-not $KeepAgentEntry) {
     }
     Write-Host 'Removed HKLM Run entries (WallpaperAIUserAgent, WallpaperAI).'
 }
-Write-Host 'User data in %LOCALAPPDATA%\WallpaperAI and %ProgramData%\WallpaperAI\logs was kept.'
+Write-Host 'Shared data in %ProgramData%\WallpaperAI and generated images in Pictures\Wallpaper AI were kept.'

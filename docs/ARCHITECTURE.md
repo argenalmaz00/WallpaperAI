@@ -148,16 +148,13 @@ inference, or cloud API is part of the product.
 
 ### Data directory resolution
 
-- Per-user data: `%LocalAppData%\WallpaperAI\` (`settings.json`, `wallpaper.db`,
-  `images/`, `models/`, `logs/`, `tmp/`). Override for tests:
-  `WALLPAPER_AI_DATA_DIR`.
-- A service running in session 0 resolves the active interactive user
-  session's profile via `WTSQueryUserToken` + `GetUserProfileDirectoryW`
-  (iterating the WTS-enumerated active user sessions, so an RDP-only logon
-  uses the RDP user's profile instead of the empty console), so it uses the
-  interactive user's data instead of the SYSTEM profile. If no user is logged
-  in it falls back to `%ProgramData%\WallpaperAI\userdata`.
-- Machine-wide: `%ProgramData%\WallpaperAI\logs\service.log`.
+- Shared data (all users, service, agent, GUI): `%ProgramData%\WallpaperAI\`
+  (`settings.json`, `wallpaper.db`, `models/`, `loras/`, `logs/`, `tmp/`).
+  Override for tests: `WALLPAPER_AI_DATA_DIR` (images then go to
+  `<override>\images`).
+- Per-user data: only generated images in
+  `C:\Users\<user>\Pictures\Wallpaper AI\`. Legacy `%LocalAppData%\WallpaperAI`
+  data is migrated automatically on service start (DB/settings paths rewritten).
 - Installation root: directory of the executable; override with
   `WALLPAPER_AI_HOME`. `engines/<backend>/` is resolved under that root.
 

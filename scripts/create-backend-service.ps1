@@ -20,8 +20,8 @@
           - WallpaperAIUserAgent = "<dir>\WallpaperAIUserAgent.exe"
           - WallpaperAI          = "<dir>\WallpaperAI.exe" --autostart
             (the GUI starts hidden; a left click on the tray icon opens it)
-      * creates %ProgramData%\WallpaperAI\logs and the current user's
-        %LOCALAPPDATA%\WallpaperAI data folders, with ACLs
+      * creates %ProgramData%\WallpaperAI data folders (models, loras, logs,
+        tmp) with ACLs, plus the current user's Pictures\Wallpaper AI folder
       * starts the service
 
     The client processes themselves also create their data folders on first
@@ -119,17 +119,17 @@ Write-Host "Event Log source '$ServiceName' registered (Application log)."
 
 # ---- 2. Data folders + permissions ----
 if (-not $NoDirectories) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $env:ProgramData 'WallpaperAI\logs') | Out-Null
-    $userData = Join-Path $env:LOCALAPPDATA 'WallpaperAI'
-    foreach ($sub in @('', 'models', 'images', 'logs', 'tmp')) {
-        New-Item -ItemType Directory -Force -Path (Join-Path $userData $sub) | Out-Null
+    $dataRoot = Join-Path $env:ProgramData 'WallpaperAI'
+    foreach ($sub in @('', 'models', 'loras', 'logs', 'tmp')) {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dataRoot $sub) | Out-Null
     }
-    # Users group may modify the machine-wide data/log directory (*S-1-5-32-545).
-    # Per-user data stays private to the user (inherited profile ACL) and gets
-    # an explicit full-control grant for the installing user.
-    & icacls.exe (Join-Path $env:ProgramData 'WallpaperAI') /grant '*S-1-5-32-545:(OI)(CI)M' /T /C | Out-Null
-    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-    & icacls.exe $userData /grant "${me}:(OI)(CI)F" /T /C | Out-Null
+    # Users group may modify the shared data directory (*S-1-5-32-545) so the
+    # LocalSystem service and every user's desktop apps can read/write settings,
+    # history, schedules, models and LoRAs. Generated images stay in each
+    # user's own Pictures\Wallpaper AI folder (inherited profile ACL).
+    & icacls.exe $dataRoot /grant '*S-1-5-32-545:(OI)(CI)M' /T /C | Out-Null
+    $pictures = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'Wallpaper AI'
+    New-Item -ItemType Directory -Force -Path $pictures | Out-Null
     Write-Host 'Data directories created.'
 }
 

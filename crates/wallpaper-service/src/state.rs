@@ -121,8 +121,13 @@ impl AppState {
         user_data: PathBuf,
         job_tx: mpsc::UnboundedSender<JobCommand>,
     ) -> Result<Arc<Self>, String> {
+        // Older builds kept data in %LocalAppData%\WallpaperAI. Move it into
+        // the shared %ProgramData%\WallpaperAI folder (and old images into the
+        // Pictures output folder) before opening settings and the database.
+        let legacy_root = paths::legacy_user_data_dir();
+        paths::migrate_legacy_data();
         std::fs::create_dir_all(&user_data).map_err(|e| format!("create data dir: {e}"))?;
-        for d in ["models", "loras", "images", "logs", "tmp"] {
+        for d in ["models", "loras", "logs", "tmp"] {
             let _ = std::fs::create_dir_all(user_data.join(d));
         }
         let images_dir = paths::images_dir();
@@ -138,8 +143,27 @@ impl AppState {
         } else {
             SettingsStore::load()
         };
+        if let Some(legacy) = &legacy_root {
+            let mut settings = store.get().clone();
+            let mut changed = false;
+            for lora in &mut settings.default_loras {
+                if let Some(path) = paths::rewrite_legacy_path(&lora.path, legacy, &user_data, &images_dir) {
+                    lora.path = path;
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = store.set(settings);
+            }
+        }
         let db = Db::open(&user_data.join("wallpaper.db"))
             .map_err(|e| format!("open database: {e}"))?;
+        if let Some(legacy) = &legacy_root {
+            let rewritten = db.rewrite_legacy_paths(legacy, &user_data, &images_dir);
+            if rewritten > 0 {
+                tracing::info!("Migrated {rewritten} stored path(s) from legacy user data");
+            }
+        }
         let recovered = db.recover_interrupted_jobs();
         if recovered > 0 {
             tracing::warn!("Marked {recovered} interrupted job(s) from a previous run");

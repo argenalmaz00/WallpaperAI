@@ -445,6 +445,130 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         let _ = conn.execute("DELETE FROM loras WHERE id=?1", params![id]);
     }
+
+    /// Rewrite stored absolute paths after the data root moved from `old_root`
+    /// to `new_root` (legacy `<old_root>\images` maps to `new_images`).
+    /// Covers library records, history, jobs and LoRA paths embedded in job or
+    /// schedule parameters. Returns the number of updated rows.
+    pub fn rewrite_legacy_paths(&self, old_root: &Path, new_root: &Path, new_images: &Path) -> usize {
+        let rewrite = |p: &str| crate::paths::rewrite_legacy_path(p, old_root, new_root, new_images);
+        let mut conn = self.conn.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return 0 };
+        let mut updated = 0usize;
+
+        for table in ["models", "loras"] {
+            let rows: Vec<(String, String)> = tx
+                .prepare(&format!("SELECT id, path FROM {table}"))
+                .and_then(|mut st| {
+                    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap_or_default();
+            for (id, path) in rows {
+                if let Some(new_path) = rewrite(&path) {
+                    // A rescan may already have registered the file at its new
+                    // path; drop the stale legacy row instead of failing UNIQUE.
+                    let ok = tx
+                        .execute(&format!("UPDATE {table} SET path=?1 WHERE id=?2"), params![new_path, id])
+                        .is_ok();
+                    if ok {
+                        updated += 1;
+                    } else {
+                        let _ = tx.execute(&format!("DELETE FROM {table} WHERE id=?1"), params![id]);
+                    }
+                }
+            }
+        }
+
+        let history: Vec<(String, String)> = tx
+            .prepare("SELECT id, image_path FROM history")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        for (id, path) in history {
+            if let Some(new_path) = rewrite(&path) {
+                if tx.execute("UPDATE history SET image_path=?1 WHERE id=?2", params![new_path, id]).is_ok() {
+                    updated += 1;
+                }
+            }
+        }
+
+        let jobs: Vec<(String, Option<String>)> = tx
+            .prepare("SELECT id, image_path FROM jobs")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        for (id, path) in jobs {
+            if let Some(path) = path {
+                if let Some(new_path) = rewrite(&path) {
+                    if tx.execute("UPDATE jobs SET image_path=?1 WHERE id=?2", params![new_path, id]).is_ok() {
+                        updated += 1;
+                    }
+                }
+            }
+        }
+
+        for (table, key_col) in [("jobs", "params_json"), ("schedules", "params_json")] {
+            let rows: Vec<(String, String)> = tx
+                .prepare(&format!("SELECT id, {key_col} FROM {table}"))
+                .and_then(|mut st| {
+                    st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap_or_default();
+            for (id, raw) in rows {
+                let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+                if rewrite_json_paths(&mut value, &rewrite) {
+                    if let Ok(new_raw) = serde_json::to_string(&value) {
+                        if tx
+                            .execute(&format!("UPDATE {table} SET {key_col}=?1 WHERE id=?2"), params![new_raw, id])
+                            .is_ok()
+                        {
+                            updated += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if tx.commit().is_ok() {
+            updated
+        } else {
+            0
+        }
+    }
+}
+
+fn rewrite_json_paths(value: &mut serde_json::Value, rewrite: &impl Fn(&str) -> Option<String>) -> bool {
+    match value {
+        serde_json::Value::String(s) => {
+            if let Some(new_path) = rewrite(s) {
+                *s = new_path;
+                true
+            } else {
+                false
+            }
+        }
+        serde_json::Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= rewrite_json_paths(item, rewrite);
+            }
+            changed
+        }
+        serde_json::Value::Object(map) => {
+            let mut changed = false;
+            for (_, item) in map.iter_mut() {
+                changed |= rewrite_json_paths(item, rewrite);
+            }
+            changed
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

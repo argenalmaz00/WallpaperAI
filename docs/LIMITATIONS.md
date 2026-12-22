@@ -96,7 +96,7 @@ claims of failure or success.
   GPU) a GPU job fails with a clear message instead of silently running on CPU.
   The worker launched in the user session runs as that interactive user and
   therefore needs access to the model/image paths the service passes (normal
-  per-user `%LocalAppData%\WallpaperAI` layout). A 5 s runner ticker restarts
+  shared `%ProgramData%\WallpaperAI` layout). A 5 s runner ticker restarts
   the worker if its session disappears or if it still runs in the service
   session while a user session is available; an unexpected worker exit
   mid-job is detected immediately, the job is marked `interrupted`, and the
@@ -212,7 +212,7 @@ claims of failure or success.
   `loras` option (`sd_opt_set_loras` with `sd_lora_t {is_high_noise,
   multiplier, path}`). One or more adapters can be attached with weights in
   Settings (default set), on the Generate page and per schedule. By default the
-  service copies imported files into `%LocalAppData%\WallpaperAI\loras`; with
+  service copies imported files into `%ProgramData%\WallpaperAI\loras`; with
   the Settings checkbox «Copy imported models and LoRA files into the library
   folder» unchecked (setting `copy_imports_to_library=false`), imported models
   and LoRA adapters are registered at their original path and used in place
@@ -424,7 +424,7 @@ claims of failure or success.
   legacy settings (`0` = unlimited, clamped by `sanitize` to `0..=100000`).
   Setting a lower limit prunes immediately on settings update, keeping the
   newest entries by `created_at DESC, rowid DESC`; the oldest rows and files
-  under `%LocalAppData%\WallpaperAI\images` are deleted permanently (raising the
+  under `C:\Users\<user>\Pictures\Wallpaper AI` are deleted permanently (raising the
   limit later cannot restore them). Pruning also runs at service startup and
   after a job completion writes history, but not periodically and not on manual
   history deletion. Only files whose recorded path is inside the service's
@@ -505,8 +505,8 @@ claims of failure or success.
 - `WallpaperAI-Setup.exe` is built with Inno Setup 6; silent installation into
   `C:\Program Files\WallpaperAI` and silent uninstallation were executed and
   verified, including service removal, HKLM Run cleanup, and preservation of
-  user data under `%LocalAppData%\WallpaperAI` and `%ProgramData%\WallpaperAI`
-  logs (see `docs/TEST_RESULTS.md`). Code signing is not configured, so
+  data under `%ProgramData%\WallpaperAI` and generated images in
+  `Pictures\Wallpaper AI` (see `docs/TEST_RESULTS.md`). Code signing is not configured, so
   SmartScreen may warn.
 - Inno Setup emits a `UsedUserAreasWarning` at compile time because
   `PrivilegesRequired=admin` is combined with per-user `{localappdata}`

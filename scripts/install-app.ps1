@@ -21,7 +21,7 @@
          then starts the service.
 
     Running clients are stopped before files are replaced. User data
-    (%LocalAppData%\WallpaperAI) and logs are kept across upgrades.
+    (shared data in %ProgramData%\WallpaperAI and generated images in Pictures\Wallpaper AI) are kept across upgrades.
 
     The GUI (WallpaperAI.exe) is a Tauri 2 application and needs the Microsoft
     Edge WebView2 Runtime. If the runtime is missing, the script runs the

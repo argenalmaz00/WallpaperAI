@@ -221,29 +221,27 @@ whether the user is present:
 | Path | Contents | Created by |
 | --- | --- | --- |
 | `<install dir>` | binaries, `engines\<backend>\`, docs | installer |
+| `%ProgramData%\WallpaperAI\settings.json` | settings | service/GUI (first use) |
+| `%ProgramData%\WallpaperAI\wallpaper.db` | SQLite: jobs, history, schedules, models, LoRA adapters | service |
+| `%ProgramData%\WallpaperAI\models` | imported and auto-discovered model files | installer / service |
+| `%ProgramData%\WallpaperAI\loras` | imported and auto-discovered LoRA adapter files | installer / service |
 | `%ProgramData%\WallpaperAI\logs` | service log | installer / service |
-| `%LocalAppData%\WallpaperAI\settings.json` | settings | service/GUI (first use) |
-| `%LocalAppData%\WallpaperAI\wallpaper.db` | SQLite: jobs, history, schedules, models, LoRA adapters | service |
-| `%LocalAppData%\WallpaperAI\models` | imported model files | installer / service |
-| `%LocalAppData%\WallpaperAI\loras` | imported LoRA adapter files | service (created/scanned at startup) |
-| `%LocalAppData%\WallpaperAI\images` | generated PNG wallpapers | service |
-| `%LocalAppData%\WallpaperAI\logs` | optional per-user logs | installer |
-| `%LocalAppData%\WallpaperAI\tmp` | temporary files | installer |
+| `%ProgramData%\WallpaperAI\tmp` | temporary files | installer |
+| `C:\Users\<user>\Pictures\Wallpaper AI` | generated PNG wallpapers (the only per-user folder) | installer / service |
 
 The installer creates these directories, grants the local `Users` group modify
-rights on `%ProgramData%\WallpaperAI` (shared logs), and leaves
-`%LocalAppData%\WallpaperAI` private to the installing user (inherited profile
-ACL). `LocalSystem` already has full control of user profiles, which is how the
-service reads/writes the interactive user's data from session 0.
+rights on `%ProgramData%\WallpaperAI` recursively, and creates
+`Pictures\Wallpaper AI` for the installing user. All shared data (settings,
+database, models, LoRAs, schedules, logs, tmp) lives in `%ProgramData%\WallpaperAI`,
+so the service, agent and GUI see the same data regardless of session or user.
+Only generated images are written to the user's Pictures folder.
 
-When the service runs in session 0 it resolves the active interactive user
-session's profile (the same WTS user-session enumeration used for worker
-session selection: active RDP/console user session rather than an empty console) via
-`WTSQueryUserToken` + `GetUserProfileDirectoryW`, so the database, models and
-images stay in the user's own profile rather than SYSTEM's. If no user is
-logged on, it falls back to `%ProgramData%\WallpaperAI\userdata`.
-`WALLPAPER_AI_DATA_DIR` overrides this resolution and is intended for isolated
-tests only.
+On first start after upgrading from a version that kept data in
+`%LocalAppData%\WallpaperAI`, the service moves existing files into
+`%ProgramData%\WallpaperAI` (legacy images go to `Pictures\Wallpaper AI`) and
+rewrites stored paths in the database and settings. `WALLPAPER_AI_DATA_DIR`
+overrides the shared data root and is intended for isolated tests only (images
+then go to `<override>\images`).
 
 ## Logs and diagnostics
 
@@ -252,7 +250,7 @@ Every backend `tracing` record is written to three sinks (see
 
 | Sink | Where | Levels | Notes |
 | --- | --- | --- | --- |
-| Rotating file | `%ProgramData%\WallpaperAI\logs\service.log` (SCM) or `%LocalAppData%\WallpaperAI\logs\service.log` / `WALLPAPER_AI_LOG_FILE` (`--console`) | all enabled by `RUST_LOG` (default `info`) | rotated at 5 MB, previous file `service.log.1`; also shown in GUI Status & Logs via `GetLogs` |
+| Rotating file | `%ProgramData%\WallpaperAI\logs\service.log` (SCM and `--console`) / `WALLPAPER_AI_LOG_FILE` | all enabled by `RUST_LOG` (default `info`) | rotated at 5 MB, previous file `service.log.1`; also shown in GUI Status & Logs via `GetLogs` |
 | Console (stdout) | attached terminal in `--console` | all enabled | no reader when running as an SCM service |
 | Windows Event Log | Application log, source `WallpaperAIService` | `INFO`, `WARN`, `ERROR` | Event ID 1001 Information, 1002 Warning, 1003 Error; message is the formatted log line; one event per record |
 

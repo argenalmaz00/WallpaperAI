@@ -29,7 +29,7 @@ are the best-tested path.
 
 1. The GUI (or `wai-cli import-model <path>`) sends `ImportModel { path }`.
 2. The service validates the path and extension. If the file is outside the
-   models directory it is copied into `%LocalAppData%\WallpaperAI\models\`
+   models directory it is copied into `%ProgramData%\WallpaperAI\models\`
    (buffered copy; disk space and copy errors are reported).
 3. A `ModelRecord` is inserted/updated in SQLite with size, file name, status
    (`pending`/`ready`/`unsupported`/`missing`), message and default flag.
@@ -70,8 +70,10 @@ IPC layers are model-agnostic, but each additional file must be validated with
 
 ## Storage locations
 
-- Imported models: `%LocalAppData%\WallpaperAI\models\` (override:
-  `WALLPAPER_AI_DATA_DIR`).
+- Imported and auto-discovered models: `%ProgramData%\WallpaperAI\models\`
+  (override: `WALLPAPER_AI_DATA_DIR`). Files copied into this folder outside the
+  Import flow are detected automatically by periodic rescans (every 10 s) and on
+  every models/LoRAs list request.
 - Model metadata: `wallpaper.db` in the same directory.
 - The repository's development copy lives in `models\` and is hard-linked into
   test data directories by test scripts.

@@ -15,7 +15,7 @@ pub const RANDOM_CATEGORIES: &[&str] = &[
     "Abstract",
 ];
 
-/// Persistent configuration. Stored in `%LocalAppData%\WallpaperAI\settings.json`
+/// Persistent configuration. Stored in `%ProgramData%\WallpaperAI\settings.json`
 /// and owned by the backend service.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
