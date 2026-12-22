@@ -100,8 +100,9 @@ unsafe fn console_user_profile() -> Option<PathBuf> {
     // A session-0 service cannot rely on WTSGetActiveConsoleSessionId: when
     // the user is connected over RDP the physical console can sit at the
     // logon screen with no user, so the console session has no user token.
-    // Use the same active interactive user sessions as the worker launcher;
-    // the legacy console id is only a fallback when enumeration found none.
+    // Use the same active interactive user sessions as the inference worker
+    // session selection; the legacy console id is only a fallback when
+    // enumeration found none.
     let mut candidates = crate::sysinfo::active_user_sessions(None);
     let legacy = WTSGetActiveConsoleSessionId();
     if legacy != u32::MAX && legacy != 0 && !candidates.contains(&legacy) {

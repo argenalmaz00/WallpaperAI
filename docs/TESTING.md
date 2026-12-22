@@ -1,7 +1,8 @@
 # Testing
 
-Actual results for this delivery are recorded in `docs/TEST_RESULTS.md`. This
-file explains how to run the tests yourself.
+This file explains how to run the tests yourself. Results of the old Slint-era
+acceptance run were archived in `docs/TEST_RESULTS.md`, which was removed with
+the old launcher; only a short notice remains there.
 
 ## 1. Rust unit tests
 

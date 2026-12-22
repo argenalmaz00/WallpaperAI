@@ -490,8 +490,8 @@ claims of failure or success.
   multi-monitor setup (the test machine reports a single active display; three
   display entries appeared in enumeration, one active).
 - The service resolves the interactive user's data directory from the active
-  interactive user session (the same WTS session enumeration as the worker
-  launcher: preferred active session, then a console session with a signed-in
+  interactive user session (the same WTS session enumeration used for worker
+  session selection: preferred active session, then a console session with a signed-in
   user, then the newest; in an RDP-only logon this is the active RDP user, not
   the empty console session). Fast user switching triggers background-job
   cancellation and scheduler ownership transfer (the interactive owner is

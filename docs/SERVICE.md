@@ -237,8 +237,8 @@ ACL). `LocalSystem` already has full control of user profiles, which is how the
 service reads/writes the interactive user's data from session 0.
 
 When the service runs in session 0 it resolves the active interactive user
-session's profile (the same WTS user-session enumeration as the worker
-launcher: active RDP/console user session rather than an empty console) via
+session's profile (the same WTS user-session enumeration used for worker
+session selection: active RDP/console user session rather than an empty console) via
 `WTSQueryUserToken` + `GetUserProfileDirectoryW`, so the database, models and
 images stay in the user's own profile rather than SYSTEM's. If no user is
 logged on, it falls back to `%ProgramData%\WallpaperAI\userdata`.
