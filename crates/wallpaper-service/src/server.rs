@@ -68,14 +68,29 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             status: state.status(),
         },
         Request::GetSystemMetrics => {
-            let metrics = state.sys.lock().unwrap().sample();
-            Response::Metrics { metrics }
+            // Sampling CPU/RAM/battery can take hundreds of milliseconds; keep
+            // it off the async workers so the pipe accept loop never starves
+            // while several polling clients refresh at once.
+            let state = state.clone();
+            match tokio::task::spawn_blocking(move || state.sys.lock().unwrap().sample()).await {
+                Ok(metrics) => Response::Metrics { metrics },
+                Err(e) => Response::error("metrics", format!("System metrics failed: {e}")),
+            }
         }
         Request::GetAppMetrics => {
-            let worker_pid = state.inner.lock().unwrap().worker.pid;
-            let backend = state.resolve_backend(&state.settings_snapshot(), None).0;
-            let metrics = state.app_metrics.lock().unwrap().sample(worker_pid, &backend);
-            Response::AppMetrics { metrics }
+            // PDH GPU counters + NVML init can block for several seconds on
+            // first use; run the whole sample on the blocking pool.
+            let state = state.clone();
+            match tokio::task::spawn_blocking(move || {
+                let worker_pid = state.inner.lock().unwrap().worker.pid;
+                let backend = state.resolve_backend(&state.settings_snapshot(), None).0;
+                state.app_metrics.lock().unwrap().sample(worker_pid, &backend)
+            })
+            .await
+            {
+                Ok(metrics) => Response::AppMetrics { metrics },
+                Err(e) => Response::error("metrics", format!("App metrics failed: {e}")),
+            }
         }
         Request::GetModels => Response::Models {
             models: state.db.list_models(),
@@ -253,11 +268,20 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             Err(e) => Response::error("lora", e),
         },
         Request::GetLogs { lines } => {
-            let path = std::env::var("WALLPAPER_AI_LOG_FILE")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|_| state.user_data.join("logs").join("service.log"));
-            Response::Logs {
-                lines: crate::logfile::tail(&path, lines.unwrap_or(200).min(2000) as usize),
+            // Reading/tailing the log file is synchronous disk I/O; do it on
+            // the blocking pool so the pipe accept loop stays responsive.
+            let state = state.clone();
+            let lines = lines.unwrap_or(200).min(2000) as usize;
+            match tokio::task::spawn_blocking(move || {
+                let path = std::env::var("WALLPAPER_AI_LOG_FILE")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| state.user_data.join("logs").join("service.log"));
+                crate::logfile::tail(&path, lines)
+            })
+            .await
+            {
+                Ok(lines) => Response::Logs { lines },
+                Err(e) => Response::error("logs", format!("Log read failed: {e}")),
             }
         }
         Request::RestartWorker => {

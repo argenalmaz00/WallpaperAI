@@ -46,7 +46,11 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         let _ = state.sync_owner();
         let settings = state.settings_snapshot();
         let presence = state.presence();
-        let metrics = state.sys.lock().unwrap().sample();
+        // CPU/RAM/battery sampling is blocking; keep it off the async workers.
+        let sys_state = state.clone();
+        let metrics = tokio::task::spawn_blocking(move || sys_state.sys.lock().unwrap().sample())
+            .await
+            .unwrap_or_default();
         let (paused, busy) = {
             let inner = state.inner.lock().unwrap();
             (inner.scheduler_paused, inner.active.is_some() || !inner.queue.is_empty())

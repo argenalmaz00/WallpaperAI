@@ -11,10 +11,15 @@ const FAST_MS = 1200;
 const SLOW_EVERY = 5;      // ticks: schedules, logs, app metrics, service state
 const CATALOG_EVERY = 15;  // ticks: models + LoRAs
 const HISTORY_EVERY = 15;  // ticks: background history refresh
+// A single slow or failed poll is not an outage (the service may be busy with
+// a short-lived burst). Require consecutive failures before showing offline.
+const OFFLINE_AFTER_FAILS = 2;
 
 let pollTimer = null;
 let ticking = false;
 let tickCount = 0;
+let statusFails = 0;
+let slowBusy = false;
 let lastServiceStart = 0;
 let lastAgentTry = 0;
 let prevJobStates = new Map();
@@ -301,19 +306,19 @@ export async function updateSettings(next, { notify = false } = {}) {
    Polling
    ========================================================================== */
 function handleOffline(reason) {
+  statusFails += 1;
+  const transientError = reason?.kind && reason.kind !== 'unavailable' && reason.kind !== 'timeout';
+  if (transientError) console.warn('[actions] status error:', reason);
+  // Ignore isolated hiccups while connected: the next poll will confirm
+  // whether the service is really down. No toast for transient blips.
+  if (getState().connected && statusFails < OFFLINE_AFTER_FAILS) return;
+
   const wasConnected = getState().connected;
-  if (reason?.kind && reason.kind !== 'unavailable' && reason.kind !== 'timeout') {
-    // A protocol/invalid error is not an offline condition; surface it once.
-    if (wasConnected) console.warn('[actions] status error:', reason);
-  }
-  if (wasConnected) {
-    toast.warning(t('common.toast.connectionLost'), { detail: t('common.toast.connectionLostBody') });
-  }
-  if (wasConnected || getState().status) setState({ connected: false });
-  else setState({ connected: false });
+  if (wasConnected) console.warn('[actions] service unreachable:', reason?.kind || reason);
+  setState({ connected: false });
 
   const now = Date.now();
-  if (now - lastServiceStart > 15_000) {
+  if (now - lastServiceStart > 30_000) {
     lastServiceStart = now;
     api.startService().catch(() => {});
   }
@@ -370,13 +375,14 @@ async function tick() {
       handleOffline(statusRes.reason);
       return;
     }
+    statusFails = 0;
 
     const status = statusRes.value.status || null;
     const jobs = jobsRes.status === 'fulfilled' ? sortJobs(jobsRes.value.jobs) : getState().jobs;
     const wasConnected = getState().connected;
 
     if (!wasConnected) {
-      toast.success(t('common.toast.connected'));
+      // Reconnected after a real outage: refresh quietly without a toast.
       setState({ connected: true });
       try {
         await loadAll();
@@ -388,8 +394,9 @@ async function tick() {
     detectJobEvents(jobs, status);
     maybeEnsureAgent(status);
 
-    // Slow refresh
-    if (tickCount % SLOW_EVERY === 0) {
+    // Slow refresh — never overlap two rounds of heavy pollers.
+    if (tickCount % SLOW_EVERY === 0 && !slowBusy) {
+      slowBusy = true;
       Promise.allSettled([
         refreshSchedules(),
         refreshMonitors(),
@@ -397,7 +404,7 @@ async function tick() {
         refreshMetrics(),
         refreshAppMetrics(),
         refreshServiceState(),
-      ]);
+      ]).finally(() => { slowBusy = false; });
     }
     if (tickCount % CATALOG_EVERY === 0) {
       Promise.allSettled([refreshModels(), refreshLoras()]);

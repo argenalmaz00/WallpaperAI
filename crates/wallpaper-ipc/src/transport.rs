@@ -94,7 +94,7 @@ async fn request_inner(req: &Request) -> Result<Response, IpcError> {
     // user agent, CLI) a connection can land in that short window; retry
     // ERROR_PIPE_BUSY for a bounded time instead of reporting the service as
     // unavailable on the first collision.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let mut client = loop {
         match ClientOptions::new().open(PIPE_NAME) {
             Ok(c) => break c,

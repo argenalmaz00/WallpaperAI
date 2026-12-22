@@ -58,7 +58,7 @@ fn service_main(_arguments: Vec<OsString>) {
     ));
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(3)
+        .worker_threads(8)
         .thread_name("wallpaper-service")
         .enable_all()
         .build()

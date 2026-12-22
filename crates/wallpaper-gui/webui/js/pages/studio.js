@@ -164,11 +164,6 @@ register('studio', {
     'extra.upscale': 'Allow upscaling',
     'extra.upscaleHint': 'Scales small images up to the desktop size with Lanczos.',
     'extra.upscaleNeedsFit': 'Works only together with “Fit to desktop”.',
-    'recent.title': 'Recent generations',
-    'recent.viewAll': 'View all',
-    'recent.empty': 'Finished images will appear here.',
-    'recent.current': 'Shown on canvas',
-    'recent.openAria': 'Show this image on the canvas',
 
     'validation.title': 'Check the parameters',
     'validation.promptEmpty': 'Describe what you want to generate.',
@@ -349,11 +344,6 @@ register('studio', {
     'extra.upscale': 'Разрешить увеличение',
     'extra.upscaleHint': 'Увеличивает небольшие изображения до размера экрана методом Ланцоша.',
     'extra.upscaleNeedsFit': 'Работает только вместе с «Вписать в рабочий стол».',
-    'recent.title': 'Недавние генерации',
-    'recent.viewAll': 'Смотреть все',
-    'recent.empty': 'Готовые изображения появятся здесь.',
-    'recent.current': 'На холсте',
-    'recent.openAria': 'Показать это изображение на холсте',
 
     'validation.title': 'Проверьте параметры',
     'validation.promptEmpty': 'Опишите, что нужно сгенерировать.',
@@ -985,6 +975,10 @@ function inspectorHtml() {
       <span class="studio-inspector-title">${icon('sliders-horizontal', 16)}<span>${esc(t('studio.inspector.title'))}</span></span>
       <button type="button" class="btn btn-ghost btn-sm" data-act="reset" title="${esc(t('studio.inspector.resetTitle'))}" aria-label="${esc(t('studio.inspector.resetTitle'))}">${icon('rotate-ccw', 14)}<span>${esc(t('studio.inspector.reset'))}</span></button>
     </div>
+    <div class="studio-model-field">
+      <span class="field-label">${icon('box', 14)}<span>${esc(t('studio.model.label'))}</span></span>
+      <div class="studio-model-slot" data-select="model"></div>
+    </div>
     <div class="studio-secs">
       ${sectionHtml('size', 'ruler', sizeSectionBody())}
       ${sectionHtml('generation', 'gauge', generationSectionBody())}
@@ -993,40 +987,6 @@ function inspectorHtml() {
       ${sectionHtml('lora', 'layers', loraSectionBody())}
       ${sectionHtml('extra', 'monitor', extraSectionBody())}
     </div>`;
-}
-
-/* ==========================================================================
-   Recent strip
-   ========================================================================== */
-
-function recentHtml() {
-  const history = getState().history || [];
-  const items = history.filter((r) => r && r.image_path).slice(0, 24);
-  if (!items.length) {
-    return `
-      <div class="studio-recent-head">
-        <h2 class="bar-title studio-recent-title">${esc(t('studio.recent.title'))}</h2>
-      </div>
-      <div class="studio-recent-empty">${esc(t('studio.recent.empty'))}</div>`;
-  }
-  const cards = items.map((r) => {
-    const idx = history.indexOf(r);
-    const active = !!(preview && preview.path === r.image_path);
-    const prompt = r.prompt || '';
-    return `
-      <button type="button" class="studio-recent-item${active ? ' is-active' : ''}" data-recent="${idx}" title="${esc(prompt)}" aria-label="${esc(prompt || t('studio.recent.openAria'))}" aria-pressed="${active}">
-        <img src="${imageUrl(r.image_path, { thumb: 320 })}" alt="" loading="lazy" decoding="async" draggable="false">
-        <span class="studio-recent-shade" aria-hidden="true"></span>
-        <span class="studio-recent-prompt">${esc(prompt)}</span>
-        <span class="studio-recent-cur">${icon('eye', 12)}<span>${esc(t('studio.recent.current'))}</span></span>
-      </button>`;
-  }).join('');
-  return `
-    <div class="studio-recent-head">
-      <h2 class="bar-title studio-recent-title">${esc(t('studio.recent.title'))}</h2>
-      <button type="button" class="btn btn-ghost btn-sm" data-act="history">${icon('history', 14)}<span>${esc(t('studio.recent.viewAll'))}</span></button>
-    </div>
-    <div class="studio-recent-grid">${cards}</div>`;
 }
 
 /* ==========================================================================
@@ -1056,10 +1016,6 @@ function pageHtml() {
         </header>
 
         <section class="card studio-deck">
-          <div class="studio-deck-model">
-            <span class="studio-deck-label">${esc(t('studio.model.label'))}</span>
-            <div class="studio-model-slot" data-select="model"></div>
-          </div>
           <div class="studio-deck-status" data-slot="deckStatus" aria-live="polite">${deckStatusHtml()}</div>
         </section>
         <div class="studio-validation" data-slot="validation" role="alert" hidden></div>
@@ -1077,8 +1033,6 @@ function pageHtml() {
             ${inspectorHtml()}
           </aside>
         </div>
-
-        <section class="studio-recent" data-slot="recent">${recentHtml()}</section>
       </div>
     </div>`;
 }
@@ -1232,13 +1186,6 @@ function renderStage(P) {
 function updatePreviewDependent(P) {
   P.refs.caption.innerHTML = captionHtml();
   P.refs.actions.innerHTML = actionBarHtml();
-  P.page.querySelectorAll('.studio-recent-item').forEach((el) => {
-    const idx = Number(el.dataset.recent);
-    const rec = (getState().history || [])[idx];
-    const active = !!(preview && rec && preview.path === rec.image_path);
-    el.classList.toggle('is-active', active);
-    el.setAttribute('aria-pressed', String(active));
-  });
   P.previewSig = preview && preview.path ? preview.path : '';
 }
 
@@ -1817,12 +1764,6 @@ function applyDraft(d) {
   return ok ? 'studio.toast.draft' : 'studio.toast.draftModel';
 }
 
-function selectRecent(idx, P) {
-  const rec = (getState().history || [])[idx];
-  if (!rec || !rec.image_path) return;
-  setPreview(P, rec.image_path, rec);
-}
-
 function handleAction(kind, act, P) {
   switch (kind) {
     case 'history': navigate('history'); break;
@@ -1980,7 +1921,6 @@ function mount(root, params) {
   P.refs.stage = page.querySelector('[data-slot="stage"]');
   P.refs.caption = page.querySelector('[data-slot="caption"]');
   P.refs.actions = page.querySelector('[data-slot="actions"]');
-  P.refs.recent = page.querySelector('[data-slot="recent"]');
   P.refs.deckStatus = page.querySelector('[data-slot="deckStatus"]');
   P.refs.validation = page.querySelector('[data-slot="validation"]');
   P.refs.aside = page.querySelector('[data-slot="aside"]');
@@ -2013,8 +1953,6 @@ function mount(root, params) {
     if (sw && page.contains(sw)) { handleSwitch(sw, P); return; }
     const tool = target.closest('[data-tool]');
     if (tool && page.contains(tool)) { handleTool(tool.dataset.tool, P); return; }
-    const recent = target.closest('[data-recent]');
-    if (recent && page.contains(recent)) { selectRecent(Number(recent.dataset.recent), P); return; }
     const act = target.closest('[data-act]');
     if (act && page.contains(act)) handleAction(act.dataset.act, act, P);
   };
@@ -2132,7 +2070,6 @@ function mount(root, params) {
         if (fresh && fresh !== preview.record) preview.record = fresh;
       }
       updatePreviewDependent(P);
-      P.refs.recent.innerHTML = recentHtml();
     }
     if (changed.has('devices')) {
       const slot = page.querySelector('[data-slot="devices"]');
@@ -2155,7 +2092,6 @@ function mount(root, params) {
       rec = (getState().history || []).find((r) => r && r.image_path === path) || null;
     }
     if (path) setPreview(P, path, rec);
-    P.refs.recent.innerHTML = recentHtml();
     syncStage(P);
     const detail = truncateText((rec && rec.prompt) || (job.params && job.params.prompt) || '', 140);
     const be = rec && rec.backend && rec.backend !== 'auto' ? String(rec.backend).toUpperCase() : '';
