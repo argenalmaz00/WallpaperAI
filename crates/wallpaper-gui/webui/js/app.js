@@ -468,7 +468,7 @@ function setupGlobalEvents() {
       return;
     }
     const navLink = event.target.closest('[data-nav]');
-    if (navLink) {
+    if (navLink && navLink.dataset.nav) {
       navigate(navLink.dataset.nav);
       return;
     }

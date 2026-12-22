@@ -1472,7 +1472,7 @@ export default {
 
     function navHtml() {
       return `
-        <nav class="set-nav" role="tablist" aria-orientation="vertical" aria-label="${esc(t('settings.navAria'))}" data-nav>
+        <nav class="set-nav" role="tablist" aria-orientation="vertical" aria-label="${esc(t('settings.navAria'))}" data-set-nav>
           ${CATEGORIES.map((c) => {
             const on = c.id === activeTab;
             return `<button type="button" class="set-nav-item${on ? ' active' : ''}" role="tab" id="set-tab-${c.id}" aria-selected="${on}" aria-controls="set-panel" tabindex="${on ? '0' : '-1'}" data-act="tab" data-tab="${c.id}">${icon(c.icon, 17)}<span class="set-nav-label">${esc(t(`settings.cat${cap(c.id)}`))}</span></button>`;
@@ -1508,7 +1508,7 @@ export default {
             ${savebarHtml()}
           </div>
         </div>`;
-      navEl = pageRoot.querySelector('[data-nav]');
+      navEl = pageRoot.querySelector('[data-set-nav]');
       catHeadEl = pageRoot.querySelector('[data-cat-head]');
       paneEl = pageRoot.querySelector('[data-pane]');
       savebarEl = pageRoot.querySelector('[data-savebar]');

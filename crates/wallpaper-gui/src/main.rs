@@ -180,11 +180,7 @@ async fn ipc(request: serde_json::Value, timeout: Option<u64>) -> Result<serde_j
             .unwrap_or(DEFAULT_IPC_TIMEOUT_MS)
             .clamp(1_000, 3_600_000),
     );
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        wallpaper_ipc::request_timeout(&request, timeout)
-    })
-    .await
-    .map_err(|e| format!("protocol:{e}"))?;
+    let result = wallpaper_ipc::request_timeout(&request, timeout).await;
 
     match result {
         Ok(response) => serde_json::to_value(&response).map_err(|e| format!("protocol:{e}")),

@@ -414,7 +414,7 @@ const SIZE_PRESETS = [
   { id: '9:16', w: 1080, h: 1920 },
   { id: '1:1', w: 1024, h: 1024 },
 ];
-const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: true, extra: false };
+const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: false, extra: false };
 
 let form = null;                 // working copy of the generation form (strings, like the old GUI)
 let pickedGenModelId = '';       // '' = default model from settings
@@ -767,14 +767,14 @@ function actionBarHtml() {
   const dis = has ? '' : ' disabled';
   return `
     <div class="studio-actions">
-      <button type="button" class="btn btn-primary studio-act-apply" data-act="apply"${dis}>${icon('monitor', 16)}<span>${esc(t('studio.action.apply'))}</span></button>
-      <button type="button" class="btn btn-secondary" data-act="save"${dis}>${icon('download', 16)}<span>${esc(t('studio.action.save'))}</span></button>
+      <button type="button" class="btn btn-primary btn-sm studio-act-apply" data-act="apply"${dis}>${icon('monitor', 15)}<span>${esc(t('studio.action.apply'))}</span></button>
+      <button type="button" class="btn btn-secondary btn-sm" data-act="save"${dis}>${icon('download', 15)}<span>${esc(t('studio.action.save'))}</span></button>
       <span class="studio-actions-spacer"></span>
-      <button type="button" class="btn btn-ghost btn-icon" data-act="copy-image" title="${esc(t('studio.action.copyImage'))}" aria-label="${esc(t('studio.action.copyImage'))}"${dis}>${icon('copy', 16)}</button>
-      <button type="button" class="btn btn-ghost btn-icon" data-act="copy-prompt" title="${esc(t('studio.action.copyPrompt'))}" aria-label="${esc(t('studio.action.copyPrompt'))}">${icon('clipboard', 16)}</button>
-      <button type="button" class="btn btn-ghost btn-icon" data-act="details" title="${esc(t('studio.action.details'))}" aria-label="${esc(t('studio.action.details'))}"${dis}>${icon('info', 16)}</button>
-      <button type="button" class="btn btn-ghost btn-icon" data-act="folder" title="${esc(t('studio.action.folder'))}" aria-label="${esc(t('studio.action.folder'))}"${dis}>${icon('folder-open', 16)}</button>
-      <button type="button" class="btn btn-soft studio-regen" data-act="generate"${has ? '' : ' disabled'}>${icon('refresh-cw', 15)}<span>${esc(t('studio.action.regenerate'))}</span></button>
+      <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="copy-image" title="${esc(t('studio.action.copyImage'))}" aria-label="${esc(t('studio.action.copyImage'))}"${dis}>${icon('copy', 15)}</button>
+      <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="copy-prompt" title="${esc(t('studio.action.copyPrompt'))}" aria-label="${esc(t('studio.action.copyPrompt'))}">${icon('clipboard', 15)}</button>
+      <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="details" title="${esc(t('studio.action.details'))}" aria-label="${esc(t('studio.action.details'))}"${dis}>${icon('info', 15)}</button>
+      <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="folder" title="${esc(t('studio.action.folder'))}" aria-label="${esc(t('studio.action.folder'))}"${dis}>${icon('folder-open', 15)}</button>
+      <button type="button" class="btn btn-soft btn-sm btn-icon studio-regen" data-act="generate" title="${esc(t('studio.action.regenerate'))}" aria-label="${esc(t('studio.action.regenerate'))}"${has ? '' : ' disabled'}>${icon('refresh-cw', 15)}</button>
     </div>`;
 }
 
@@ -784,15 +784,16 @@ function composerHtml() {
   const negOpen = !!sections.negative;
   const ideas = [0, 1, 2].map((i) => `<button type="button" class="chip studio-idea" data-act="idea" data-idea="${i}" title="${esc(t('studio.composer.ideasTip'))}">${icon('wand-sparkles', 13)}<span>${esc(t(`studio.idea.${i}.label`))}</span></button>`).join('');
   return `
-    <section class="card card-pad studio-composer">
+    <section class="card studio-composer">
       <div class="studio-composer-head">
-        <label class="field-label" for="st-prompt">${icon('type', 15)}<span>${esc(t('studio.composer.label'))}</span></label>
+        <label class="field-label" for="st-prompt">${icon('type', 14)}<span>${esc(t('studio.composer.label'))}</span></label>
+        <span class="studio-composer-hint">${esc(t('studio.composer.hint'))}</span>
         <span class="studio-counter${promptBytes > MAX_PROMPT_BYTES ? ' is-over' : ''}" data-counter="prompt">${esc(t('studio.composer.chars', { count: fmtNumber(promptBytes) }))}</span>
       </div>
-      <textarea class="textarea studio-prompt" id="st-prompt" data-f="prompt" rows="3" spellcheck="false" placeholder="${esc(t('studio.composer.placeholder'))}" aria-label="${esc(t('studio.composer.promptAria'))}">${esc(form.prompt)}</textarea>
+      <textarea class="textarea studio-prompt" id="st-prompt" data-f="prompt" rows="2" spellcheck="false" placeholder="${esc(t('studio.composer.placeholder'))}" aria-label="${esc(t('studio.composer.promptAria'))}">${esc(form.prompt)}</textarea>
       <div class="studio-neg${negOpen ? ' is-open' : ''}">
         <button type="button" class="studio-neg-toggle" data-act="toggle-neg" aria-expanded="${negOpen}">
-          <span class="studio-neg-chev">${icon('chevron-right', 15)}</span>
+          <span class="studio-neg-chev">${icon('chevron-right', 14)}</span>
           <span class="field-label">${esc(t('studio.composer.negative'))}</span>
           <span class="studio-neg-state">${negOpen ? '' : (form.negative_prompt.trim() ? fmtNumber(negBytes) + ' / 8000' : '')}</span>
         </button>
@@ -803,13 +804,12 @@ function composerHtml() {
           </div>
         </div>
       </div>
-      <div class="studio-ideas">
+      <div class="studio-composer-foot">
         <span class="studio-ideas-label">${esc(t('studio.composer.ideas'))}</span>
         <div class="studio-idea-chips">${ideas}</div>
-      </div>
-      <div class="studio-composer-foot">
-        <span class="studio-composer-hint">${esc(t('studio.composer.hint'))}</span>
-        <button type="button" class="btn btn-ghost btn-sm" data-act="clear-prompt"${form.prompt || form.negative_prompt ? '' : ' disabled'}>${icon('x', 14)}<span>${esc(t('studio.composer.clear'))}</span></button>
+        <span class="studio-actions-spacer"></span>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="clear-prompt" title="${esc(t('studio.composer.clear'))}" aria-label="${esc(t('studio.composer.clear'))}"${form.prompt || form.negative_prompt ? '' : ' disabled'}>${icon('x', 15)}</button>
+        <button type="button" class="btn btn-primary studio-generate" data-act="generate" aria-keyshortcuts="Control+Enter" title="${esc(t('studio.generate'))} · Ctrl + Enter">${generateButtonHtml()}</button>
       </div>
     </section>`;
 }
@@ -1001,7 +1001,7 @@ function inspectorHtml() {
 
 function recentHtml() {
   const history = getState().history || [];
-  const items = history.filter((r) => r && r.image_path).slice(0, 14);
+  const items = history.filter((r) => r && r.image_path).slice(0, 24);
   if (!items.length) {
     return `
       <div class="studio-recent-head">
@@ -1043,16 +1043,15 @@ function pageHtml() {
   return `
     <div class="page-root studio-page">
       <div class="page-inner studio-inner">
-        <header class="page-head studio-head">
+        <header class="studio-head">
           <div class="studio-head-text">
-            <div class="eyebrow">${esc(t('studio.eyebrow'))}</div>
-            <h1 class="page-title">${esc(t('studio.title'))}</h1>
-            <p class="page-sub">${esc(t('studio.sub'))}</p>
+            <h1 class="studio-title">${esc(t('studio.title'))}</h1>
+            <p class="studio-sub">${esc(t('studio.sub'))}</p>
           </div>
-          <div class="page-actions">
-            <button type="button" class="btn btn-ghost" data-act="history">${icon('history', 16)}<span>${esc(t('studio.openHistory'))}</span></button>
-            <button type="button" class="btn btn-ghost" data-act="images-folder">${icon('folder-open', 16)}<span>${esc(t('studio.openImages'))}</span></button>
-            <button type="button" class="btn btn-soft studio-params-toggle" data-act="toggle-params" aria-pressed="${inspect}" title="${esc(t('studio.toggleParams'))}">${icon('sliders-horizontal', 16)}<span>${esc(t('studio.parameters'))}</span></button>
+          <div class="studio-head-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-act="history" title="${esc(t('studio.openHistory'))}">${icon('history', 15)}<span>${esc(t('studio.openHistory'))}</span></button>
+            <button type="button" class="btn btn-ghost btn-sm" data-act="images-folder" title="${esc(t('studio.openImages'))}">${icon('folder-open', 15)}<span>${esc(t('studio.openImages'))}</span></button>
+            <button type="button" class="btn btn-soft btn-sm studio-params-toggle" data-act="toggle-params" aria-pressed="${inspect}" title="${esc(t('studio.toggleParams'))}">${icon('sliders-horizontal', 15)}<span>${esc(t('studio.parameters'))}</span></button>
           </div>
         </header>
 
@@ -1062,17 +1061,15 @@ function pageHtml() {
             <div class="studio-model-slot" data-select="model"></div>
           </div>
           <div class="studio-deck-status" data-slot="deckStatus" aria-live="polite">${deckStatusHtml()}</div>
-          <div class="studio-deck-go">
-            <button type="button" class="btn btn-primary btn-lg studio-generate" data-act="generate" aria-keyshortcuts="Control+Enter">${generateButtonHtml()}</button>
-            <span class="studio-go-hint"><kbd class="kbd">Ctrl</kbd><span>+</span><kbd class="kbd">Enter</kbd></span>
-          </div>
         </section>
         <div class="studio-validation" data-slot="validation" role="alert" hidden></div>
 
         <div class="studio-grid${inspect ? '' : ' is-side-hidden'}">
           <div class="studio-main">
-            <div class="studio-stage-wrap" data-slot="stage">${stageHtml()}</div>
-            <div class="studio-caption-wrap" data-slot="caption">${captionHtml()}</div>
+            <div class="studio-stage-wrap">
+              <div class="studio-stage-host" data-slot="stage">${stageHtml()}</div>
+              <div class="studio-caption-wrap" data-slot="caption">${captionHtml()}</div>
+            </div>
             <div class="studio-actions-wrap" data-slot="actions">${actionBarHtml()}</div>
             ${composerHtml()}
           </div>
@@ -1118,8 +1115,8 @@ function updateCounters(P) {
 }
 
 function updateAutoGrow(P) {
-  autoGrow(P.refs.prompt, 260);
-  if (sections.negative) autoGrow(P.refs.negative, 150);
+  autoGrow(P.refs.prompt, 150);
+  if (sections.negative) autoGrow(P.refs.negative, 110);
 }
 
 function updateUpscaleState(P) {
@@ -2031,7 +2028,7 @@ function mount(root, params) {
       el.classList.remove('is-invalid');
       if (key === 'prompt' || key === 'negative_prompt') {
         updateCounters(P);
-        autoGrow(el, key === 'prompt' ? 260 : 150);
+        autoGrow(el, key === 'prompt' ? 150 : 110);
       } else if (key === 'width' || key === 'height' || key === 'steps' || key === 'cfg' || key === 'seed') {
         updateSummaries(page);
       }
