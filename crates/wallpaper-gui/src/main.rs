@@ -283,55 +283,55 @@ struct Palette {
 
 fn palette_light() -> Palette {
     Palette {
-        bg: (0xF3, 0xF3, 0xF3),
-        sidebar: (0xF0, 0xF0, 0xF0),
+        bg: (0xF4, 0xF6, 0xFC),
+        sidebar: (0xFF, 0xFF, 0xFF),
         panel: (0xFF, 0xFF, 0xFF),
-        panel2: (0xF7, 0xF7, 0xF7),
-        hover: (0xE9, 0xE9, 0xE9),
-        pressed: (0xDE, 0xDE, 0xDE),
-        nav_selected: (0xE2, 0xE2, 0xE2),
-        input: (0xFF, 0xFF, 0xFF),
-        input_disabled: (0xEF, 0xEF, 0xEF),
-        border: (0xE5, 0xE5, 0xE5),
-        border_strong: (0xC8, 0xC8, 0xC8),
-        text: (0x1B, 0x1B, 0x1B),
-        muted: (0x5D, 0x5D, 0x5D),
-        faint: (0x8A, 0x8A, 0x8A),
-        disabled_text: (0xA6, 0xA6, 0xA6),
-        accent: (0x00, 0x67, 0xC0),
-        accent_dark: (0x00, 0x5A, 0x9E),
-        accent_soft: (0xE1, 0xEE, 0xF8),
+        panel2: (0xF1, 0xF4, 0xFB),
+        hover: (0xE9, 0xED, 0xFA),
+        pressed: (0xDC, 0xE3, 0xF6),
+        nav_selected: (0xEC, 0xEB, 0xFF),
+        input: (0xF8, 0xF9, 0xFD),
+        input_disabled: (0xEB, 0xEF, 0xF6),
+        border: (0xDF, 0xE4, 0xEF),
+        border_strong: (0xBC, 0xC6, 0xDC),
+        text: (0x18, 0x1E, 0x35),
+        muted: (0x48, 0x55, 0x73),
+        faint: (0x60, 0x6D, 0x88),
+        disabled_text: (0x86, 0x91, 0xA9),
+        accent: (0x58, 0x46, 0xD8),
+        accent_dark: (0x46, 0x33, 0xBC),
+        accent_soft: (0xEB, 0xE9, 0xFF),
         on_accent: (0xFF, 0xFF, 0xFF),
-        danger: (0xC4, 0x2B, 0x1C),
-        ok: (0x0F, 0x7B, 0x0F),
-        warn: (0x9D, 0x5D, 0x00),
+        danger: (0xB6, 0x26, 0x4C),
+        ok: (0x08, 0x79, 0x5F),
+        warn: (0x92, 0x53, 0x00),
     }
 }
 
 fn palette_dark() -> Palette {
     Palette {
-        bg: (0x20, 0x20, 0x20),
-        sidebar: (0x1C, 0x1C, 0x1C),
-        panel: (0x2B, 0x2B, 0x2B),
-        panel2: (0x32, 0x32, 0x32),
-        hover: (0x38, 0x38, 0x38),
-        pressed: (0x42, 0x42, 0x42),
-        nav_selected: (0x2D, 0x2D, 0x2D),
-        input: (0x2D, 0x2D, 0x2D),
-        input_disabled: (0x26, 0x26, 0x26),
-        border: (0x3A, 0x3A, 0x3A),
-        border_strong: (0x4D, 0x4D, 0x4D),
-        text: (0xFF, 0xFF, 0xFF),
-        muted: (0xC7, 0xC7, 0xC7),
-        faint: (0x8F, 0x8F, 0x8F),
-        disabled_text: (0x6E, 0x6E, 0x6E),
-        accent: (0x60, 0xCD, 0xFF),
-        accent_dark: (0x7A, 0xD8, 0xFF),
-        accent_soft: (0x1E, 0x3A, 0x4A),
-        on_accent: (0x00, 0x00, 0x00),
-        danger: (0xFF, 0x6B, 0x6B),
-        ok: (0x6C, 0xCB, 0x5F),
-        warn: (0xFC, 0xE1, 0x00),
+        bg: (0x10, 0x13, 0x21),
+        sidebar: (0x14, 0x18, 0x29),
+        panel: (0x1B, 0x20, 0x34),
+        panel2: (0x24, 0x2B, 0x43),
+        hover: (0x2D, 0x35, 0x50),
+        pressed: (0x37, 0x3F, 0x60),
+        nav_selected: (0x30, 0x2D, 0x57),
+        input: (0x12, 0x17, 0x29),
+        input_disabled: (0x20, 0x26, 0x39),
+        border: (0x30, 0x38, 0x51),
+        border_strong: (0x46, 0x51, 0x6F),
+        text: (0xF3, 0xF5, 0xFF),
+        muted: (0xC0, 0xC9, 0xE2),
+        faint: (0x98, 0xA6, 0xC6),
+        disabled_text: (0x78, 0x84, 0xA3),
+        accent: (0xB5, 0xAB, 0xFF),
+        accent_dark: (0xC6, 0xBE, 0xFF),
+        accent_soft: (0x34, 0x2F, 0x59),
+        on_accent: (0x19, 0x15, 0x35),
+        danger: (0xFF, 0x92, 0xAA),
+        ok: (0x59, 0xDF, 0xBE),
+        warn: (0xFF, 0xCA, 0x80),
     }
 }
 
@@ -345,19 +345,17 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 fn apply_accent(p: &mut Palette, accent: Rgb, dark: bool) {
-    if dark {
-        // Windows 11 lightens the user accent on dark surfaces for contrast.
-        let base = if luminance(accent) < 0.55 { mix(accent, (255, 255, 255), 0.42) } else { accent };
-        p.accent = base;
-        p.accent_dark = mix(base, (255, 255, 255), 0.16);
-        p.accent_soft = mix(p.bg, base, 0.28);
-        p.on_accent = if luminance(base) > 0.55 { (0, 0, 0) } else { (255, 255, 255) };
-    } else {
-        p.accent = accent;
-        p.accent_dark = mix(accent, (0, 0, 0), 0.16);
-        p.accent_soft = mix((255, 255, 255), accent, 0.14);
-        p.on_accent = if luminance(accent) > 0.62 { (0, 0, 0) } else { (255, 255, 255) };
+    // Blend the Windows accent into the studio palette, keeping text legible.
+    let mut base = mix(p.accent, accent, 0.35);
+    if dark && luminance(base) < 0.66 {
+        base = mix(base, (255, 255, 255), 0.32);
+    } else if !dark && luminance(base) > 0.43 {
+        base = mix(base, (0, 0, 0), 0.29);
     }
+    p.accent = base;
+    p.accent_dark = mix(base, if dark { (255, 255, 255) } else { (0, 0, 0) }, 0.14);
+    p.accent_soft = mix(p.panel, base, if dark { 0.18 } else { 0.11 });
+    p.nav_selected = p.accent_soft;
 }
 
 fn reg_dword(subkey: &str, value: &str) -> Option<u32> {
@@ -436,7 +434,7 @@ fn apply_theme(ui: &AppWindow, dark: bool, accent: Option<Rgb>) {
     c.set_accent_soft(rgb(p.accent_soft));
     c.set_on_accent(rgb(p.on_accent));
     c.set_danger(rgb(p.danger));
-    c.set_danger_soft(rgb(if dark { (0x3A, 0x24, 0x22) } else { (0xFD, 0xEC, 0xEA) }));
+    c.set_danger_soft(rgb(if dark { (0x41, 0x23, 0x38) } else { (0xFF, 0xEB, 0xF1) }));
     c.set_ok(rgb(p.ok));
     c.set_warn(rgb(p.warn));
 }
@@ -1220,7 +1218,7 @@ impl Backend {
         self.connected = false;
         self.loaded = false;
         self.last_jobs_sig.clear();
-        let info = tr(lang, "Service status: OFFLINE\n\nThe Wallpaper AI background service (WallpaperAIService) is not reachable over the local control pipe. The GUI keeps trying to reconnect automatically. If the service is not installed or stopped, start it from Services (services.msc) or run \"WallpaperAIService.exe --console\" for diagnostics.");
+        let info = tr(lang, "Check WallpaperAIService in Windows Services (services.msc).");
         let status_text = tr(lang, "Service: unavailable");
         let app_text = tr(lang, "backend offline — CPU/RAM/disk/GPU metrics unavailable");
         ui_call(&self.ui, move |ui| {
@@ -1361,12 +1359,12 @@ impl Backend {
             )
         } else if worker_alive {
             if agent_online {
-                (COLOR_OK, tr(lang, "Service: running").to_string())
+                (COLOR_OK, tr(lang, "Service online").to_string())
             } else {
-                (COLOR_WARN, tr(lang, "Service: running • agent offline").to_string())
+                (COLOR_WARN, tr(lang, "Desktop agent offline").to_string())
             }
         } else {
-            (COLOR_WARN, tr(lang, "Service: running • worker idle").to_string())
+            (COLOR_WARN, tr(lang, "Service idle").to_string())
         };
 
         let (has_active, title, detail, progress) = match &active {
@@ -3216,13 +3214,13 @@ fn schedule_summary(lang: Lang, s: &Schedule) -> String {
             .clone()
             .filter(|x| !x.trim().is_empty())
             .unwrap_or_else(|| {
-                tr(lang, "random prompt from selected categories").to_string()
+                tr(lang, "random theme").to_string()
             }),
         "seasonal" => {
             if s.prompt.trim().is_empty() {
                 tr_fmt(
                     lang,
-                    "built-in seasonal prompt ({season})",
+                    "seasonal ({season})",
                     &[("season", &p.season)],
                 )
             } else {
@@ -3231,32 +3229,25 @@ fn schedule_summary(lang: Lang, s: &Schedule) -> String {
         }
         _ => s.prompt.clone(),
     };
-    let backend = p
-        .backend
-        .as_ref()
-        .map(|b| tr_fmt(lang, " • backend {backend}", &[("backend", b)]))
-        .unwrap_or_default();
     let idle = if p.require_idle {
         match p.min_idle_minutes {
             Some(minutes) => tr_fmt(lang, " • idle {minutes}m", &[("minutes", &minutes)]),
-            None => tr(lang, " • idle globalm").to_string(),
+            None => tr(lang, " • when idle").to_string(),
         }
     } else {
         String::new()
     };
+    // The editor holds the inference settings. Show timing and launch conditions here.
     let flags = format!(
-        "{}{}{}{}{}{}{}",
-        if p.quiet { tr(lang, " • quiet") } else { "" },
-        if p.apply_wallpaper { tr(lang, " • apply") } else { "" },
-        backend,
-        if p.model_id.is_some() { tr(lang, " • custom model") } else { "" },
-        if p.loras.is_some() { tr(lang, " • custom LoRA") } else { "" },
+        "{}{}{}",
         idle,
-        if p.require_locked { tr(lang, " • locked") } else { "" }
+        if p.require_locked { tr(lang, " • locked") } else { "" },
+        if p.apply_wallpaper { tr(lang, " • apply") } else { "" }
     );
-    let prompt = truncate(&prompt, 60);
-    // The mode is already shown as a badge on the card, so the summary only
-    // carries the timing, flags and prompt preview.
+    let prompt = truncate(&prompt, 48);
+    if prompt.trim().is_empty() {
+        return format!("{when}{flags}");
+    }
     tr_fmt(
         lang,
         "{when}{flags} • {prompt}",

@@ -142,8 +142,8 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
             "Связь со службой потеряна — попытка переподключения…"
         }
         "Service: unavailable" => "Служба: недоступна",
-        "Service status: OFFLINE\n\nThe Wallpaper AI background service (WallpaperAIService) is not reachable over the local control pipe. The GUI keeps trying to reconnect automatically. If the service is not installed or stopped, start it from Services (services.msc) or run \"WallpaperAIService.exe --console\" for diagnostics." => {
-            "Статус службы: НЕ В СЕТИ\n\nФоновая служба Wallpaper AI (WallpaperAIService) недоступна через локальный канал управления. Интерфейс автоматически продолжает попытки переподключения. Если служба не установлена или остановлена, запустите её через «Службы» (services.msc) или выполните \"WallpaperAIService.exe --console\" для диагностики."
+        "Check WallpaperAIService in Windows Services (services.msc)." => {
+            "Проверьте WallpaperAIService в службах Windows (services.msc)."
         }
         "backend offline — CPU/RAM/disk/GPU metrics unavailable" => {
             "бэкенд недоступен — метрики CPU/RAM/диска/GPU недоступны"
@@ -260,9 +260,9 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
 
         // ---- job detail / status labels ----
         "Loading model… {elapsed}" => "Загрузка модели… {elapsed}",
-        "Starting inference worker…" => "Запуск воркера вывода…",
+        "Starting inference worker…" => "Запуск генератора…",
         "Sampling {step}/{total} steps • {pct}% • {elapsed} elapsed" => {
-            "Сэмплирование {step}/{total} шагов • {pct}% • прошло {elapsed}"
+            "Шаг {step} из {total} • {pct}% • прошло {elapsed}"
         }
         " • ETA ~{eta}" => " • осталось ~{eta}",
         "Sampling… {elapsed} elapsed" => "Сэмплирование… прошло {elapsed}",
@@ -276,9 +276,9 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
         "agent offline" => "агент недоступен",
         " • agent offline" => " • агент недоступен",
         "Generating{progress}{agent}" => "Генерация{progress}{agent}",
-        "Service: running" => "Служба: работает",
-        "Service: running • agent offline" => "Служба: работает • агент недоступен",
-        "Service: running • worker idle" => "Служба: работает • воркер простаивает",
+        "Service online" => "Служба работает",
+        "Desktop agent offline" => "Агент недоступен",
+        "Service idle" => "Служба в ожидании",
         "Cancelled" => "Отменено",
         "Interrupted" => "Прервано",
         "Running" => "Выполняется",
@@ -355,20 +355,16 @@ pub fn tr<'a>(lang: Lang, en: &'a str) -> &'a str {
         "automatic ({id})" => "автоматически ({id})",
         "at {time}" => "в {time}",
         "every {minutes} min" => "каждые {minutes} мин",
-        "random prompt from selected categories" => {
-            "случайный промпт из выбранных категорий"
+        "random theme" => {
+            "случайная тема"
         }
-        "built-in seasonal prompt ({season})" => "встроенный сезонный промпт ({season})",
-        " • quiet" => " • тихо",
-        " • apply" => " • применять",
-        " • backend {backend}" => " • бэкенд {backend}",
-        " • custom model" => " • своя модель",
-        " • custom LoRA" => " • свой LoRA",
-        " • idle {minutes}m" => " • простой {minutes}m",
-        " • idle globalm" => " • простой (глобально)",
+        "seasonal ({season})" => "сезон ({season})",
+        " • apply" => " • смена обоев",
+        " • idle {minutes}m" => " • простой {minutes} мин",
+        " • when idle" => " • при простое",
         "{mode} • {when}{flags} • {prompt}" => "{mode} • {when}{flags} • {prompt}",
         "{when}{flags} • {prompt}" => "{when}{flags} • {prompt}",
-        " • locked" => " • заблокирован",
+        " • locked" => " • при блокировке",
         "once" => "однократно",
         "daily" => "ежедневно",
         "weekly" => "еженедельно",
