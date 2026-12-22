@@ -107,10 +107,14 @@ export function toast(message, opts = {}) {
   if (bar && duration > 0) bar.style.animationDuration = `${duration}ms`;
 
   root.appendChild(el);
-  while (root.children.length > 5) {
-    const first = root.firstElementChild;
-    if (first && first.__handle) first.__handle.dismiss();
-    else first?.remove();
+  // Cap the number of live toasts. dismiss() only schedules removal after
+  // the leave transition, so evict synchronously: an untouched loop would
+  // keep seeing the same leaving node as firstElementChild and spin forever.
+  const live = qsa('.toast', root).filter((node) => !node.classList.contains('leaving'));
+  while (live.length > 5) {
+    const oldest = live.shift();
+    if (oldest.__handle) oldest.__handle.dismiss();
+    oldest.remove();
   }
   start();
   return handle;
