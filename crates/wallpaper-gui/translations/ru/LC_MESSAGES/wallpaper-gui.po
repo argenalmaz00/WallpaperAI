@@ -53,10 +53,6 @@ msgid "Version 1.0.0"
 msgstr "Версия 1.0.0"
 
 msgctxt "AppWindow"
-msgid "Model: "
-msgstr "Модель: "
-
-msgctxt "AppWindow"
 msgid "Change"
 msgstr "Изменить"
 
@@ -73,14 +69,6 @@ msgid "Regenerate"
 msgstr "Сгенерировать заново"
 
 msgctxt "AppWindow"
-msgid "Save image"
-msgstr "Сохранить изображение"
-
-msgctxt "AppWindow"
-msgid "Copy image"
-msgstr "Копировать изображение"
-
-msgctxt "AppWindow"
 msgid "Open folder"
 msgstr "Открыть папку"
 
@@ -93,10 +81,6 @@ msgid "blurry, low quality, watermark…"
 msgstr "размыто, низкое качество, водяной знак…"
 
 msgctxt "AppWindow"
-msgid "Size"
-msgstr "Размер"
-
-msgctxt "AppWindow"
 msgid "Match desktop"
 msgstr "Размер экрана"
 
@@ -107,14 +91,6 @@ msgstr "По экрану"
 msgctxt "AppWindow"
 msgid "Upscale (Lanczos)"
 msgstr "Увеличивать (Lanczos)"
-
-msgctxt "AppWindow"
-msgid "desktop size unknown"
-msgstr "размер рабочего стола неизвестен"
-
-msgctxt "AppWindow"
-msgid "Desktop "
-msgstr "Рабочий стол "
 
 msgctxt "AppWindow"
 msgid "Steps"
@@ -907,3 +883,15 @@ msgstr "Удаление из списка не затронет оригина�
 msgctxt "AppWindow"
 msgid "Application"
 msgstr "Приложение"
+
+msgctxt "AppWindow"
+msgid "Save"
+msgstr "Сохранить"
+
+msgctxt "AppWindow"
+msgid "Copy"
+msgstr "Копировать"
+
+msgctxt "AppWindow"
+msgid "Recent"
+msgstr "Недавние"

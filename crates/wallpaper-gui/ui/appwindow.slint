@@ -51,6 +51,8 @@ export struct HistoryRow {
     path: string,
     status: string,
     thumb: image,
+    ready: bool,
+    resolution: string,
 }
 
 export struct ScheduleRow {
@@ -505,6 +507,7 @@ export component AppWindow inherits Window {
 
     // Preview
     in-out property <image> preview;
+    in-out property <image> preview-backdrop;
     in-out property <bool> has-preview: false;
     in-out property <string> preview-title;
     in-out property <string> preview-meta;
@@ -806,288 +809,318 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     spacing: 10px;
 
-                    // Header
                     HorizontalLayout {
                         height: 36px;
                         spacing: 8px;
                         Text { text: @tr("Studio"); color: AppColors.text; font-size: 24px; font-weight: 600; vertical-alignment: center; }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                        Text {
-                            text: @tr("Model: ") + (root.gen-model-missing ? @tr("Model unavailable") : root.gen-model-name);
-                            color: root.gen-model-missing ? AppColors.danger : AppColors.muted;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        PButton { label: @tr("Change"); small: true; subtle: true; clicked => { root.settings-tab = 1; root.current-page = 3; } }
-                        if !root.has-preview : PButton { label: @tr("Open folder"); small: true; subtle: true; clicked => { root.open-images-folder(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        PButton { label: @tr("Open folder"); subtle: true; clicked => { root.open-images-folder(); } }
                     }
 
-                    // Image preview
-                    Rectangle {
+                    HorizontalLayout {
                         vertical-stretch: 1;
-                        min-height: 110px;
-                        border-radius: 16px;
-                        background: AppColors.panel;
-                        border-width: 1px;
-                        border-color: AppColors.border;
-                        clip: true;
-
-                        if root.has-preview : Image {
-                            x: 10px;
-                            y: 10px;
-                            width: parent.width - 20px;
-                            height: parent.height - 20px - (root.has-active-job ? 46px : 0px);
-                            source: root.preview;
-                            image-fit: contain;
-                        }
-                        if !root.has-preview : Rectangle {
-                            height: parent.height - (root.has-active-job ? 46px : 0px);
-                            background: @linear-gradient(115deg, #182046 0%, #43397c 56%, #be789e 100%);
-                            // Vector landscape, drawn only while the canvas is empty.
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 12px;
+                            // Image preview
                             Rectangle {
-                                width: min(parent.height * 0.43, 134px);
-                                height: self.width;
-                                x: parent.width * 0.78 - self.width / 2;
-                                y: parent.height * 0.16;
-                                border-radius: self.width / 2;
-                                background: @linear-gradient(180deg, #ffdeb1 0%, #ff9fa0 100%);
-                            }
-                            Path {
-                                width: parent.width; height: parent.height;
-                                viewbox-width: 1000; viewbox-height: 300;
-                                commands: "M0 220 L120 198 L235 223 L410 182 L480 193 L622 122 L722 163 L827 99 L894 138 L1000 62 V300 H0 Z";
-                                fill: #695a9f;
-                            }
-                            Path {
-                                width: parent.width; height: parent.height;
-                                viewbox-width: 1000; viewbox-height: 300;
-                                commands: "M0 185 L170 233 L316 205 L414 228 L642 170 L720 192 L854 148 L927 165 L1000 128 V300 H0 Z";
-                                fill: #403b7a;
-                            }
-                            Path {
-                                width: parent.width; height: parent.height;
-                                viewbox-width: 1000; viewbox-height: 300;
-                                commands: "M0 208 C210 236 312 300 548 234 S840 258 1000 166 V300 H0 Z";
-                                fill: #242952;
-                            }
-                            Rectangle {
-                                background: @linear-gradient(90deg, #151b40ed 0%, #191e4488 47%, #191e4400 76%);
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                padding-left: 32px;
-                                spacing: 6px;
-                                Text { text: @tr("Wallpaper preview"); color: #ffffff; font-size: 21px; font-weight: 600; }
-                                Text { text: @tr("Describe your wallpaper below"); color: #e1e4ff; font-size: 13px; }
-                            }
-                        }
+                                vertical-stretch: 1;
+                                min-height: 110px;
+                                border-radius: 16px;
+                                background: AppColors.panel;
+                                border-width: 1px;
+                                border-color: AppColors.border;
+                                clip: true;
 
-                        // Active job progress overlay
-                        if root.has-active-job : Rectangle {
-                            x: 1px;
-                            y: parent.height - 46px;
-                            width: parent.width - 2px;
-                            height: 45px;
-                            background: AppColors.panel2;
-                            border-width: 1px;
-                            border-color: AppColors.border;
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 10px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 5px;
-                                    padding-top: 6px;
-                                    padding-bottom: 6px;
-                                    HorizontalLayout {
-                                        height: 15px;
-                                        spacing: 8px;
-                                        Text { text: root.active-job-title; color: AppColors.text; font-size: 12px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                                        Text { text: root.active-job-detail; color: AppColors.muted; font-size: 11px; vertical-alignment: center; }
+                                // Ambient colour in the margins, with the full frame above it.
+                                if root.has-preview : Image {
+                                    source: root.preview-backdrop;
+                                    image-fit: cover;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                                if root.has-preview : Rectangle { background: #0a102399; }
+                                if root.has-preview : Image {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: parent.height - (root.has-active-job ? 46px : 0px);
+                                    source: root.preview;
+                                    image-fit: contain;
+                                }
+                                if !root.has-preview : Rectangle {
+                                    height: parent.height - (root.has-active-job ? 46px : 0px);
+                                    background: @linear-gradient(115deg, #182046 0%, #43397c 56%, #be789e 100%);
+                                    // Vector landscape, drawn only while the canvas is empty.
+                                    Rectangle {
+                                        width: min(parent.height * 0.43, 134px);
+                                        height: self.width;
+                                        x: parent.width * 0.78 - self.width / 2;
+                                        y: parent.height * 0.16;
+                                        border-radius: self.width / 2;
+                                        background: @linear-gradient(180deg, #ffdeb1 0%, #ff9fa0 100%);
+                                    }
+                                    Path {
+                                        width: parent.width; height: parent.height;
+                                        viewbox-width: 1000; viewbox-height: 300;
+                                        commands: "M0 220 L120 198 L235 223 L410 182 L480 193 L622 122 L722 163 L827 99 L894 138 L1000 62 V300 H0 Z";
+                                        fill: #695a9f;
+                                    }
+                                    Path {
+                                        width: parent.width; height: parent.height;
+                                        viewbox-width: 1000; viewbox-height: 300;
+                                        commands: "M0 185 L170 233 L316 205 L414 228 L642 170 L720 192 L854 148 L927 165 L1000 128 V300 H0 Z";
+                                        fill: #403b7a;
+                                    }
+                                    Path {
+                                        width: parent.width; height: parent.height;
+                                        viewbox-width: 1000; viewbox-height: 300;
+                                        commands: "M0 208 C210 236 312 300 548 234 S840 258 1000 166 V300 H0 Z";
+                                        fill: #242952;
                                     }
                                     Rectangle {
-                                        height: 4px;
-                                        border-radius: 2px;
-                                        background: AppColors.border;
-                                        Rectangle {
-                                            x: 0px;
-                                            y: 0px;
-                                            height: parent.height;
-                                            width: parent.width * clamp(root.active-progress, 0.0, 1.0);
-                                            border-radius: 2px;
-                                            background: AppColors.accent;
-                                        }
+                                        background: @linear-gradient(90deg, #151b40ed 0%, #191e4488 47%, #191e4400 76%);
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        padding-left: 20px;
+                                        spacing: 6px;
+                                        Text { text: @tr("Wallpaper preview"); color: #ffffff; font-size: 19px; font-weight: 600; }
+                                        Text { text: @tr("Describe your wallpaper below"); color: #e1e4ff; font-size: 13px; }
                                     }
                                 }
-                                PButton { label: @tr("Cancel"); small: true; is-enabled: root.has-active-job; clicked => { root.cancel-active(); } }
-                            }
-                        }
-                    }
 
-                    // Preview info + actions
-                    if root.has-preview : HorizontalLayout {
-                        height: 28px;
-                        spacing: 6px;
-                        Text {
-                            text: root.preview-title;
-                            color: AppColors.text;
-                            font-size: 12px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-
-                        PButton { label: @tr("Apply as wallpaper"); small: true; primary: true; min-w: 124px; clicked => { root.apply-preview(); } }
-                        PButton { label: @tr("Regenerate"); small: true; is-enabled: !root.busy; clicked => { root.regenerate(); } }
-                        PButton { label: @tr("Save image"); small: true; subtle: true; clicked => { root.save-image(); } }
-                        PButton { label: @tr("Copy image"); small: true; subtle: true; clicked => { root.copy-image(); } }
-                        PButton { label: @tr("Open folder"); small: true; subtle: true; clicked => { root.open-images-folder(); } }
-                        PButton { label: @tr("Details"); small: true; subtle: true; clicked => { root.view-details(); } }
-                    }
-
-                    // Prompt editor card: positive prompt first, negative prompt
-                    // second; size / sampling / backend / LoRA options live in a
-                    // collapsible panel so the default view stays minimal.
-                    Rectangle {
-                        border-radius: 14px;
-                        background: AppColors.panel;
-                        border-width: 1px;
-                        border-color: AppColors.border;
-                        VerticalLayout {
-                            padding: 12px;
-                            spacing: 6px;
-
-                            FieldLabel { text: @tr("Description"); }
-                            PTextArea {
-                                auto-grow: true;
-                                grow-min-height: 56px;
-                                grow-max-height: root.adv-open ? 64px : 120px;
-                                text <=> root.prompt;
-                                placeholder: @tr("Describe the scene, style and lighting…");
-                            }
-
-                            if root.show-negative : FieldLabel { text: @tr("Exclude"); }
-                            if root.show-negative : PTextArea {
-                                min-content-height: 40px;
-                                text <=> root.negative-prompt;
-                                placeholder: @tr("blurry, low quality, watermark…");
-                            }
-
-                            // Bottom action row: always visible, Generate stays
-                            // reachable whether the options panel is open or not.
-                            HorizontalLayout {
-                                height: 34px;
-                                spacing: 6px;
-                                PButton {
-                                    label: root.negative-prompt == "" ? @tr("Exclude") : @tr("Exclude") + "  •";
-                                    active: root.show-negative;
-                                    clicked => { root.show-negative = !root.show-negative; }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-
-                                PButton {
-                                    label: @tr("Parameters");
-                                    subtle: true;
-                                    active: root.adv-open;
-                                    min-w: 112px;
-                                    clicked => { root.adv-open = !root.adv-open; }
-                                }
-                                PButton {
-                                    label: @tr("Generate");
-                                    primary: true;
-                                    min-w: 116px;
-                                    is-enabled: !root.busy;
-                                    clicked => { root.generate(); }
-                                }
-                            }
-
-                            // ---- Collapsible size / sampling / backend / LoRA panel ----
-                            if root.adv-open : Rectangle { height: 1px; background: AppColors.border; }
-                            if root.adv-open : ScrollView {
-                                height: root.height < 680px ? 106px : (root.gen-loras.length > 0 ? 190px : 148px);
-                                content-width: self.visible-width;
-                                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                                VerticalLayout {
-                                    spacing: 6px;
-                                    padding-right: 6px;
+                                // Active job progress overlay
+                                if root.has-active-job : Rectangle {
+                                    x: 1px;
+                                    y: parent.height - 46px;
+                                    width: parent.width - 2px;
+                                    height: 45px;
+                                    background: AppColors.panel2;
+                                    border-width: 1px;
+                                    border-color: AppColors.border;
                                     HorizontalLayout {
-                                        height: 32px;
-                                        spacing: 6px;
-                                        Text { text: @tr("Size"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        PInput { width: 56px; text <=> root.width-text; placeholder: "512"; }
-                                        Text { text: "×"; color: AppColors.faint; font-size: 12px; vertical-alignment: center; }
-                                        PInput { width: 56px; text <=> root.height-text; placeholder: "512"; }
-                                        PButton {
-                                            label: @tr("Match desktop");
-                                            small: true;
-                                            is-enabled: root.desktop-width-text != "";
-                                            clicked => { root.match-desktop-size(); }
-                                        }
-                                        PCheck { label: @tr("Fit to desktop"); checked <=> root.fit-desktop; width: 144px; }
-                                        PCheck { label: @tr("Upscale (Lanczos)"); checked <=> root.upscale; width: 150px; }
-                                        Text {
-                                            text: root.desktop-width-text == "" ? @tr("desktop size unknown") : @tr("Desktop ") + root.desktop-width-text + "×" + root.desktop-height-text;
-                                            color: AppColors.faint;
-                                            font-size: 11px;
-                                            vertical-alignment: center;
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 10px;
+                                        VerticalLayout {
                                             horizontal-stretch: 1;
-                                            overflow: elide;
+                                            spacing: 5px;
+                                            padding-top: 6px;
+                                            padding-bottom: 6px;
+                                            HorizontalLayout {
+                                                height: 15px;
+                                                spacing: 8px;
+                                                Text { text: root.active-job-title; color: AppColors.text; font-size: 12px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                                Text { text: root.active-job-detail; overflow: elide; horizontal-stretch: 0; color: AppColors.muted; font-size: 11px; vertical-alignment: center; }
+                                            }
+                                            Rectangle {
+                                                height: 4px;
+                                                border-radius: 2px;
+                                                background: AppColors.border;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    height: parent.height;
+                                                    width: parent.width * clamp(root.active-progress, 0.0, 1.0);
+                                                    border-radius: 2px;
+                                                    background: AppColors.accent;
+                                                }
+                                            }
                                         }
-                                    }
-                                    HorizontalLayout {
-                                        height: 30px;
-                                        spacing: 6px;
-                                        Text { text: @tr("Steps"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        PInput { width: 46px; text <=> root.steps-text; placeholder: "20"; }
-                                        Text { text: "CFG"; color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        PInput { width: 48px; text <=> root.cfg-text; placeholder: "7.0"; }
-                                        Text { text: @tr("Seed"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        PInput { width: 64px; text <=> root.seed-text; placeholder: "-1"; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        PCheck { label: @tr("Quiet mode"); checked <=> root.quiet; width: 136px; }
-                                    }
-                                    HorizontalLayout {
-                                        height: 28px;
-                                        spacing: 6px;
-                                        Text { text: @tr("Backend"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        for b in [{ k: "auto", l: @tr("Auto") }, { k: "cuda", l: "CUDA" }, { k: "vulkan", l: "Vulkan" }, { k: "cpu", l: "CPU" }] : PButton {
-                                            label: b.l;
-                                            small: true;
-                                            active: root.backend == b.k;
-                                            clicked => { root.backend = b.k; }
-                                        }
-                                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                                    }
-                                    HorizontalLayout {
-                                        height: 30px;
-                                        spacing: 6px;
-                                        Text { text: @tr("Sampler"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        for sm in [{ k: "auto", l: @tr("Auto") }, { k: "euler", l: @tr("Euler") }, { k: "euler_a", l: @tr("Euler a") }, { k: "dpm++2m", l: "DPM++ 2M" }, { k: "heun", l: @tr("Heun") }, { k: "lcm", l: "LCM" }] : PButton {
-                                            label: sm.l;
-                                            small: true;
-                                            active: root.sampler == sm.k;
-                                            clicked => { root.sampler = sm.k; }
-                                        }
-                                        Rectangle { horizontal-stretch: 1; background: transparent; }
-                                        PButton { label: @tr("Models & LoRA"); small: true; subtle: true; clicked => { root.settings-tab = 1; root.current-page = 3; } }
-                                    }
-                                    for l in root.gen-loras : HorizontalLayout {
-                                        height: 32px;
-                                        spacing: 8px;
-                                        PButton {
-                                            label: l.name;
-                                            small: true;
-                                            active: l.active;
-                                            clicked => { root.toggle-gen-lora(l.id); }
-                                        }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        if l.active : Text { text: @tr("Weight"); color: AppColors.muted; font-size: 12px; vertical-alignment: center; }
-                                        if l.active : PInput { width: 64px; text: l.weight; edited(t) => { root.set-gen-lora-weight(l.id, t); } }
+                                        PButton { label: @tr("Cancel"); small: true; is-enabled: root.has-active-job; clicked => { root.cancel-active(); } }
                                     }
                                 }
+                            }
+
+                            if root.has-preview : HorizontalLayout {
+                                height: 28px;
+                                spacing: 6px;
+                                PButton { small: true; pad-x: 7px; label: @tr("Apply as wallpaper"); primary: true; clicked => { root.apply-preview(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                PButton { small: true; pad-x: 7px; label: @tr("Save"); subtle: true; clicked => { root.save-image(); } }
+                                PButton { small: true; pad-x: 7px; label: @tr("Copy"); subtle: true; clicked => { root.copy-image(); } }
+                                PButton { small: true; pad-x: 7px; label: @tr("Details"); subtle: true; clicked => { root.view-details(); } }
+                            }
+                            // Keep the last few results within reach while editing.
+                            if root.history.length > 0 && root.history-search == "" && root.height >= 650px : VerticalLayout {
+                                spacing: 8px;
+                                height: 108px;
+                                HorizontalLayout {
+                                    height: 28px;
+                                    SectionTitle { text: @tr("Recent"); horizontal-stretch: 1; }
+                                    PButton { label: @tr("History"); small: true; subtle: true; clicked => { root.current-page = 2; } }
+                                }
+                                HorizontalLayout {
+                                    height: 72px;
+                                    spacing: 8px;
+                                    for entry[n] in min(root.history.length, root.width >= 1340px ? 5 : 3) : Rectangle {
+                                        width: clamp((root.width - 620px) / 3, 106px, 128px);
+                                        border-radius: 10px;
+                                        clip: true;
+                                        background: AppColors.panel2;
+                                        if !root.history[n].ready : Icon {
+                                            x: (parent.width - 16px) / 2;
+                                            y: (parent.height - 16px) / 2;
+                                            commands: "M2 2.5 H14 V13.5 H2 Z M2 11 L6 7 L9 10 L11 8 L14 11 M10 5 H12";
+                                        }
+                                        if root.history[n].ready : Image { source: root.history[n].thumb; width: parent.width; height: parent.height; image-fit: cover; }
+                                        Rectangle {
+                                            border-radius: 10px;
+                                            border-width: 2px;
+                                            border-color: recent-hit.has-hover || root.preview-path == root.history[n].path ? AppColors.accent : transparent;
+                                        }
+                                        recent-hit := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.select-history(root.history[n].id); }
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: clamp(root.width * 0.26, 304px, 368px);
+                            background: AppColors.panel;
+                            border-radius: 16px;
+                            border-color: AppColors.border;
+                            border-width: 1px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                controls := ScrollView {
+                                    vertical-stretch: 1;
+                                    content-width: self.visible-width;
+                                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                                    VerticalLayout {
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        alignment: start;
+                                        HorizontalLayout {
+                                            height: 28px;
+                                            SectionTitle { text: @tr("Model"); horizontal-stretch: 1; }
+                                            PButton { label: @tr("Change"); small: true; subtle: true; clicked => { root.settings-tab = 1; root.current-page = 3; } }
+                                        }
+                                        Text {
+                                            text: root.gen-model-missing ? @tr("Model unavailable") : root.gen-model-name;
+                                            color: root.gen-model-missing ? AppColors.danger : AppColors.muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                        Rectangle { height: 1px; background: AppColors.border; }
+                                        SectionTitle { text: @tr("Description"); }
+                                        PTextArea {
+                                            min-content-height: root.adv-open ? 96px : 150px;
+                                            text <=> root.prompt;
+                                            placeholder: @tr("Describe the scene, style and lighting…");
+                                        }
+                                        HorizontalLayout {
+                                            height: 28px;
+                                            spacing: 6px;
+                                            PButton {
+                                                label: root.show-negative ? @tr("Exclude") + "  −" : @tr("Exclude") + "  +";
+                                                small: true;
+                                                active: root.show-negative;
+                                                clicked => { root.show-negative = !root.show-negative; }
+                                            }
+                                            if !root.show-negative : Text { text: root.negative-prompt; font-size: 11px; color: AppColors.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                            if root.show-negative : Rectangle { horizontal-stretch: 1; }
+                                        }
+                                        if root.show-negative : PTextArea {
+                                            min-content-height: 72px;
+                                            text <=> root.negative-prompt;
+                                            placeholder: @tr("blurry, low quality, watermark…");
+                                        }
+                                        Rectangle { height: 1px; background: AppColors.border; }
+                                        Rectangle {
+                                            height: 34px;
+                                            background: expand.has-hover ? AppColors.hover : AppColors.panel2;
+                                            border-radius: 8px;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+                                                Text { text: @tr("Parameters"); font-size: 13px; font-weight: 600; color: AppColors.text; vertical-alignment: center; horizontal-stretch: 1; }
+                                                Text { text: root.width-text + " × " + root.height-text; font-size: 11px; color: AppColors.muted; vertical-alignment: center; }
+                                                VerticalLayout { alignment: center; Icon { commands: root.adv-open ? "M3 10 L8 5 L13 10" : "M3 6 L8 11 L13 6"; tint: AppColors.accent; } }
+                                            }
+                                            expand := TouchArea { mouse-cursor: pointer; clicked => { root.adv-open = !root.adv-open; } }
+                                        }
+                                        if root.adv-open : VerticalLayout {
+                                            spacing: 12px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                VerticalLayout {
+                                                    width: (controls.visible-width - 16px) / 2;
+                                                    spacing: 4px;
+                                                    FieldLabel { text: @tr("Width"); }
+                                                    PInput { text <=> root.width-text; placeholder: "512"; }
+                                                }
+                                                VerticalLayout {
+                                                    width: (controls.visible-width - 16px) / 2;
+                                                    spacing: 4px;
+                                                    FieldLabel { text: @tr("Height"); }
+                                                    PInput { text <=> root.height-text; placeholder: "512"; }
+                                                }
+                                            }
+                                            PButton {
+                                                label: @tr("Match desktop") + (root.desktop-width-text == "" ? "" : "  " + root.desktop-width-text + " × " + root.desktop-height-text);
+                                                small: true;
+                                                subtle: true;
+                                                is-enabled: root.desktop-width-text != "";
+                                                clicked => { root.match-desktop-size(); }
+                                            }
+                                            VerticalLayout {
+                                                spacing: 4px;
+                                                PCheck { label: @tr("Fit to desktop"); checked <=> root.fit-desktop; }
+                                                PCheck { label: @tr("Upscale (Lanczos)"); checked <=> root.upscale; }
+                                            }
+                                            Rectangle { height: 1px; background: AppColors.border; }
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                VerticalLayout { width: (controls.visible-width - 24px) / 3; spacing: 4px; FieldLabel { text: @tr("Steps"); } PInput { text <=> root.steps-text; placeholder: "20"; } }
+                                                VerticalLayout { width: (controls.visible-width - 24px) / 3; spacing: 4px; FieldLabel { text: "CFG"; } PInput { text <=> root.cfg-text; placeholder: "7.0"; } }
+                                                VerticalLayout { width: (controls.visible-width - 24px) / 3; spacing: 4px; FieldLabel { text: @tr("Seed"); } PInput { text <=> root.seed-text; placeholder: "-1"; } }
+                                            }
+                                            FieldLabel { text: @tr("Sampler"); }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                PButton { label: @tr("Auto"); small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "auto"; clicked => { root.sampler = "auto"; } }
+                                                PButton { label: @tr("Euler"); small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "euler"; clicked => { root.sampler = "euler"; } }
+                                                PButton { label: @tr("Euler a"); small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "euler_a"; clicked => { root.sampler = "euler_a"; } }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                PButton { label: "DPM++ 2M"; small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "dpm++2m"; clicked => { root.sampler = "dpm++2m"; } }
+                                                PButton { label: @tr("Heun"); small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "heun"; clicked => { root.sampler = "heun"; } }
+                                                PButton { label: "LCM"; small: true; pad-x: 4px; width: (controls.visible-width - 20px) / 3; active: root.sampler == "lcm"; clicked => { root.sampler = "lcm"; } }
+                                            }
+                                            FieldLabel { text: @tr("Backend"); }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                PButton { label: @tr("Auto"); small: true; pad-x: 4px; width: (controls.visible-width - 26px) / 4; active: root.backend == "auto"; clicked => { root.backend = "auto"; } }
+                                                PButton { label: "CUDA"; small: true; pad-x: 4px; width: (controls.visible-width - 26px) / 4; active: root.backend == "cuda"; clicked => { root.backend = "cuda"; } }
+                                                PButton { label: "Vulkan"; small: true; pad-x: 4px; width: (controls.visible-width - 26px) / 4; active: root.backend == "vulkan"; clicked => { root.backend = "vulkan"; } }
+                                                PButton { label: "CPU"; small: true; pad-x: 4px; width: (controls.visible-width - 26px) / 4; active: root.backend == "cpu"; clicked => { root.backend = "cpu"; } }
+                                            }
+                                            PCheck { label: @tr("Quiet mode"); checked <=> root.quiet; }
+                                            Rectangle { height: 1px; background: AppColors.border; }
+                                            PButton { label: @tr("Models & LoRA"); small: true; subtle: true; clicked => { root.settings-tab = 1; root.current-page = 3; } }
+                                            for l in root.gen-loras : HorizontalLayout {
+                                                height: 32px;
+                                                spacing: 8px;
+                                                PButton { label: l.name; small: true; horizontal-stretch: 1; active: l.active; clicked => { root.toggle-gen-lora(l.id); } }
+                                                if l.active : Text { text: @tr("Weight"); color: AppColors.muted; font-size: 11px; vertical-alignment: center; }
+                                                if l.active : PInput { width: 60px; text: l.weight; edited(t) => { root.set-gen-lora-weight(l.id, t); } }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: AppColors.border; }
+                                PButton { label: @tr("Generate"); primary: true; is-enabled: !root.busy; clicked => { root.generate(); } }
+                                if root.has-preview : PButton { label: @tr("Regenerate"); subtle: true; is-enabled: !root.busy; clicked => { root.regenerate(); } }
                             }
                         }
                     }
@@ -1323,43 +1356,90 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.history.length > 0 : ScrollView {
+                        vertical-stretch: 1;
                         content-width: self.visible-width;
                         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                        vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 8px;
-                            for h in root.history : Rectangle {
-                                height: 100px;
-                                border-radius: 12px;
+                        content-height: grid.height;
+                        // Position by model index so resizing never changes the order.
+                        grid := Rectangle {
+                            property <int> columns: self.width >= 1420px ? 4 : (self.width >= 1060px ? 3 : 2);
+                            property <length> tile-width: (self.width - 14px * (self.columns - 1)) / self.columns;
+                            property <length> photo-height: self.tile-width * 9 / 16;
+                            property <length> stride: self.photo-height + 108px;
+                            height: Math.ceil(root.history.length / self.columns) * self.stride;
+                            for h[idx] in root.history : Rectangle {
+                                property <int> line-number: Math.floor(idx / grid.columns);
+                                x: (idx - self.line-number * grid.columns) * (grid.tile-width + 14px);
+                                y: self.line-number * grid.stride;
+                                width: grid.tile-width;
+                                height: grid.stride - 14px;
                                 background: AppColors.panel;
-                                border-width: 1px;
-                                border-color: AppColors.border;
-                                HorizontalLayout {
-                                    padding: 10px;
-                                    spacing: 12px;
-                                    Rectangle {
-                                        width: 144px;
-                                        height: 80px;
-                                        border-radius: 8px;
-                                        background: AppColors.panel2;
-                                        clip: true;
-                                        Image { width: parent.width; height: parent.height; source: h.thumb; image-fit: cover; }
+                                border-radius: 14px;
+                                clip: true;
+                                Rectangle {
+                                    x: 0px; y: 0px;
+                                    width: parent.width;
+                                    height: grid.photo-height;
+                                    background: AppColors.panel2;
+                                    if h.ready : Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: h.thumb;
+                                        image-fit: cover;
                                     }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 8px;
-                                        Text { text: h.prompt; color: AppColors.text; font-size: 13px; font-weight: 600; overflow: elide; height: 18px; }
-                                        Text { text: h.meta; color: AppColors.muted; font-size: 11px; overflow: elide; height: 16px; }
+                                    if !h.ready : Icon {
+                                        x: (parent.width - 32px) / 2;
+                                        y: (parent.height - 32px) / 2;
+                                        width: 32px; height: 32px;
+                                        commands: "M2 2.5 H14 V13.5 H2 Z M2 11 L6 7 L9 10 L11 8 L14 11 M10 5 H12";
+                                        tint: AppColors.faint;
+                                    }
+                                    Rectangle {
+                                        y: parent.height - 58px;
+                                        height: 58px;
+                                        background: @linear-gradient(180deg, #070b1700 0%, #070b17ce 100%);
                                         HorizontalLayout {
-                                            spacing: 4px;
-                                            height: 28px;
-                                            PButton { label: @tr("Apply"); small: true; primary: true; clicked => { root.apply-history(h.id); } }
-                                            PButton { label: @tr("Show"); small: true; clicked => { root.select-history(h.id); } }
-                                            PButton { label: @tr("Save image"); small: true; subtle: true; clicked => { root.save-history-image(h.id); } }
-                                            Rectangle { horizontal-stretch: 1; background: transparent; }
-                                            PButton { label: @tr("Delete"); small: true; danger: true; clicked => { root.delete-history(h.id); } }
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            padding-top: 18px;
+                                            spacing: 6px;
+                                            Text { text: h.resolution; font-size: 12px; font-weight: 600; color: white; vertical-alignment: center; }
+                                            Text { text: h.meta; font-size: 11px; color: #f2f4ff; horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                         }
                                     }
+                                    if photo-hit.has-hover : Rectangle {
+                                        background: #0a102330;
+                                        Rectangle {
+                                            width: 110px; height: 34px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            background: #10162cdd;
+                                            border-radius: 17px;
+                                            Text { text: @tr("Show"); font-size: 13px; font-weight: 600; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                    }
+                                    photo-hit := TouchArea { mouse-cursor: pointer; clicked => { root.select-history(h.id); } }
+                                }
+                                VerticalLayout {
+                                    y: grid.photo-height;
+                                    height: 94px;
+                                    width: parent.width;
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    Text { text: h.prompt; font-size: 13px; font-weight: 600; color: AppColors.text; overflow: elide; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        height: 28px;
+                                        spacing: 6px;
+                                        PButton { label: @tr("Apply"); small: true; primary: true; clicked => { root.apply-history(h.id); } }
+                                        PButton { label: @tr("Save"); small: true; subtle: true; clicked => { root.save-history-image(h.id); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        PButton { label: @tr("Delete"); small: true; danger: true; clicked => { root.delete-history(h.id); } }
+                                    }
+                                }
+                                Rectangle {
+                                    border-width: 1px;
+                                    border-color: photo-hit.has-hover ? AppColors.accent : AppColors.border;
+                                    border-radius: 14px;
                                 }
                             }
                         }

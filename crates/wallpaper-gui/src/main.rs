@@ -164,6 +164,16 @@ struct RawImage {
 }
 
 impl RawImage {
+    // Only the small backdrop is blurred. The displayed original stays sharp.
+    fn backdrop(&self) -> Self {
+        let pixels = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+            self.width, self.height, self.rgba.as_slice(),
+        ).expect("decoded RGBA buffer has the declared dimensions");
+        let small = image::imageops::thumbnail(&pixels, 64, 36);
+        let soft = image::imageops::blur(&small, 5.0);
+        Self { width: soft.width(), height: soft.height(), rgba: soft.into_raw() }
+    }
+
     fn into_slint(self) -> Image {
         let width = self.width.max(1);
         let height = self.height.max(1);
@@ -224,6 +234,7 @@ enum Msg {
         meta: String,
         prompt: String,
         image: RawImage,
+        backdrop: RawImage,
         announce: bool,
         navigate: bool,
     },
@@ -239,6 +250,7 @@ struct HistPlain {
     path: String,
     status: String,
     thumb: Option<RawImage>,
+    resolution: String,
 }
 
 // ===========================================================================
@@ -1895,9 +1907,13 @@ impl Backend {
             let tx = self.tx.clone();
             tokio::task::spawn_blocking(move || {
                 let mut loaded = Vec::new();
-                for (id, path) in missing {
-                    if let Some(raw) = decode_raw(&path, Some(200)) {
+                // Publish the first screen without waiting for the entire history.
+                for (index, (id, path)) in missing.into_iter().enumerate() {
+                    if let Some(raw) = decode_raw(&path, Some(448)) {
                         loaded.push((id, raw));
+                    }
+                    if index == 5 && !loaded.is_empty() {
+                        let _ = tx.send(Msg::ThumbsReady(std::mem::take(&mut loaded)));
                     }
                 }
                 if !loaded.is_empty() {
@@ -1908,14 +1924,14 @@ impl Backend {
     }
 
     fn publish_history(&self) {
-        let lang = self.lang;
         let rows: Vec<HistPlain> = self
             .history
             .iter()
             .map(|r| HistPlain {
                 id: r.id.clone(),
                 prompt: truncate(&r.prompt, 400),
-                meta: history_meta(lang, r),
+                meta: local_time(&r.created_at),
+                resolution: format!("{} × {}", r.width, r.height),
                 path: r.image_path.clone(),
                 status: r.status.clone(),
                 thumb: self.thumb_cache.get(&r.id).cloned(),
@@ -1930,6 +1946,8 @@ impl Backend {
                     meta: p.meta.into(),
                     path: p.path.into(),
                     status: p.status.into(),
+                    resolution: p.resolution.into(),
+                    ready: p.thumb.is_some(),
                     thumb: p.thumb.map(|t| t.into_slint()).unwrap_or_default(),
                 })
                 .collect();
@@ -1940,7 +1958,7 @@ impl Backend {
     async fn on_thumbs_ready(&mut self, items: Vec<(String, RawImage)>) {
         let mut any = false;
         for (id, raw) in items {
-            if !self.thumb_cache.contains_key(&id) {
+            if self.history.iter().any(|entry| entry.id == id) && !self.thumb_cache.contains_key(&id) {
                 self.thumb_cache.insert(id, raw);
                 any = true;
             }
@@ -1985,6 +2003,7 @@ impl Backend {
                     title,
                     meta,
                     prompt,
+                    backdrop: image.backdrop(),
                     image,
                     announce,
                     navigate,
@@ -2474,12 +2493,14 @@ impl Backend {
                 meta,
                 prompt,
                 image,
+                backdrop,
                 announce,
                 navigate,
             } => {
                 self.preview_path = path.clone();
                 let path_s = path.clone();
                 ui_call(&self.ui, move |ui| {
+                    ui.set_preview_backdrop(backdrop.into_slint());
                     ui.set_preview(image.into_slint());
                     ui.set_has_preview(true);
                     ui.set_preview_path(path_s.into());
