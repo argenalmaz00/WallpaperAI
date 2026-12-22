@@ -5,7 +5,7 @@ Requires Pillow. Run from the repository root:
     python scripts/gen_icon.py
 Outputs:
     assets/wallpaperai.ico        (16, 20, 24, 32, 40, 48, 64, 128, 256 px)
-    assets/wallpaperai-256.png    (window / taskbar icon embedded by Slint)
+    assets/wallpaperai-256.png    (preview / source icon; the app uses crates/wallpaper-gui/icons/icon.ico)
     assets/wallpaperai-64.png     (preview / docs)
 """
 from pathlib import Path

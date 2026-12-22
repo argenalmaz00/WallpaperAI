@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Wallpaper AI</title>
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/components.css">
+  <link rel="stylesheet" href="styles/shell.css">
+  <link rel="stylesheet" href="styles/pages/studio.css">
+  <link rel="stylesheet" href="styles/pages/history.css">
+  <link rel="stylesheet" href="styles/pages/schedules.css">
+  <link rel="stylesheet" href="styles/pages/settings.css">
+  <link rel="stylesheet" href="styles/pages/activity.css">
+  <link rel="stylesheet" href="styles/pages/setup.css">
+  <link rel="stylesheet" href="styles/pages/weather.css">
+  <script src="boot.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="titlebar" id="titlebar">
+      <div class="tb-brand">
+        <span class="brand-tile" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+        <span class="tb-name">Wallpaper AI</span>
+      </div>
+      <div class="tb-drag" id="tb-drag">
+        <span class="tb-crumb">/</span>
+        <span class="tb-page-name" id="tb-page-name">Студия</span>
+        <span class="tb-drag-hint" id="tb-drag-hint"></span>
+      </div>
+      <div class="tb-tools">
+        <button class="tb-pill" id="tb-status" type="button" data-tip="">
+          <span class="dot" id="tb-status-dot"></span>
+          <span class="tb-pill-text" id="tb-status-text">Подключение…</span>
+        </button>
+        <button class="tb-cmd" id="tb-cmd" type="button" data-tip="Command palette" data-tip-side="bottom">
+          <svg class="icon"><use href="icons.svg#i-search"></use></svg>
+          <span class="kbd" id="tb-cmd-kbd">Ctrl K</span>
+        </button>
+        <div class="win-controls">
+          <button class="win-btn" id="win-min" type="button" aria-label="Свернуть" data-tip="Свернуть" data-tip-side="bottom">
+            <svg class="icon"><use href="icons.svg#i-minus"></use></svg>
+          </button>
+          <button class="win-btn" id="win-max" type="button" aria-label="Развернуть" data-tip="Развернуть" data-tip-side="bottom">
+            <svg class="icon" id="win-max-icon"><use href="icons.svg#i-square"></use></svg>
+          </button>
+          <button class="win-btn close" id="win-close" type="button" aria-label="Закрыть">
+            <svg class="icon"><use href="icons.svg#i-x"></use></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar" id="sidebar" aria-label="Навигация">
+        <nav class="nav" id="nav"></nav>
+        <div class="side-spacer"></div>
+        <div id="side-now"></div>
+        <div class="side-bottom" id="side-bottom"></div>
+      </aside>
+      <main class="main" id="main">
+        <div class="offline-bar hidden" id="offline-bar" role="status"></div>
+        <div id="page" aria-live="polite"></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="popover-root"></div>
+  <div id="modal-root"></div>
+  <div id="ctx-root"></div>
+  <div id="toast-root" class="toasts" aria-live="polite" aria-atomic="false"></div>
+  <div id="tooltip-root"></div>
+
+  <div class="splash" id="splash">
+    <div class="splash-brand">
+      <span class="brand-tile xl" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+      <div class="splash-name">Wallpaper AI</div>
+      <div class="splash-sub" id="splash-sub">Запуск студии…</div>
+      <div class="splash-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
+  </div>
+
+  <noscript>
+    <div style="position:fixed;inset:0;display:grid;place-items:center;background:#0b0a0e;color:#f5f1ea;font-family:Segoe UI,sans-serif;z-index:4000">
+      Для работы Wallpaper AI требуется Microsoft Edge WebView2.
+    </div>
+  </noscript>
+</body>
+</html>

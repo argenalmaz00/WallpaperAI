@@ -3,34 +3,38 @@ name = "wallpaper-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+description = "Wallpaper AI desktop client (Tauri 2 + WebView2)"
 
 [[bin]]
 name = "WallpaperAI"
 path = "src/main.rs"
 
+# `custom-protocol` embeds `webui/` into the binary (Tauri's production mode),
+# so a plain `cargo build --workspace` produces a self-contained GUI without
+# needing the Tauri CLI.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
 wallpaper-core = { path = "../wallpaper-core" }
 wallpaper-ipc = { path = "../wallpaper-ipc" }
-slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "backend-winit", "accessibility"] }
-tokio.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-chrono.workspace = true
-image.workspace = true
-rfd = "0.15"
-arboard = "3"
-tracing.workspace = true
-tracing-subscriber.workspace = true
+tauri = { version = "2", features = [] }
+http = "1"
+serde_json = { workspace = true }
+image = { workspace = true }
+rfd = { workspace = true }
+arboard = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Registry",
-    "Win32_Globalization",
 ] }
-
-[build-dependencies]
-slint-build = "1.19.1"

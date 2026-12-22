@@ -9,12 +9,20 @@ No Python runtime is needed to run the product; Python is only used by
 Common:
 
 - Windows 10/11 x64.
-- Rust stable with the MSVC toolchain (`cargo`, `rustc`), e.g. via rustup.
+- Rust stable 1.92 or newer with the MSVC toolchain (`cargo`, `rustc`), e.g.
+  via rustup (Tauri 2, used by the GUI, requires Rust 1.92+).
 - Visual Studio 2022 Build Tools with "Desktop development with C++"
   (`cl.exe`, bundled CMake and Ninja). `scripts/msvc_env.bat` loads this
   environment; adjust the paths in that file if Visual Studio is installed
   elsewhere.
 - Python 3 (build-time only; regenerating `build/vocab_data`).
+- Microsoft Edge WebView2 Runtime (the GUI is a Tauri 2 app rendered in
+  WebView2). It ships with Windows 11 and current Windows 10; the installer
+  and `scripts\install-app.ps1` install it silently when missing if the
+  Evergreen bootstrapper is staged as
+  `installer\redist\MicrosoftEdgeWebView2Setup.exe`. No Node.js, bundler,
+  CDN or Tauri CLI is needed for the GUI: its static frontend
+  (`crates\wallpaper-gui\webui\`) is embedded by Cargo.
 - Inno Setup 6 (`ISCC.exe`) — only to produce `dist/WallpaperAI-Setup.exe`
   (for example `choco install innosetup -y`). Without it the build and tests
   still run; installer compilation is skipped with a warning.
@@ -169,18 +177,22 @@ rebuild on the target machine or turn `GGML_NATIVE` off.
 
 What it does:
 
-1. Verifies `cargo`/`rustc`, git, MSVC/CMake/Ninja, Python, `ISCC.exe`.
+1. Verifies `cargo`/`rustc` (warns if older than 1.92), git,
+   MSVC/CMake/Ninja, Python, `ISCC.exe`.
 2. Prints detected GPU(s), CUDA toolchain and Vulkan SDK availability.
 3. Calls `scripts/build_engine.ps1` for the requested backends.
-4. Runs `cargo build [--release] --workspace` and builds the `wai-cli`
-   diagnostic example from `wallpaper-ipc`.
+4. Runs `cargo build [--release] --workspace` (this builds the Tauri 2 GUI
+   with `crates\wallpaper-gui\webui` embedded via the default
+   `custom-protocol` feature) and builds the `wai-cli` diagnostic example from
+   `wallpaper-ipc`.
 5. Runs `cargo test --workspace --lib` and (unless skipped) `tests\smoke.ps1`
    which starts the service in console mode with isolated data and performs
    real CPU generation through the worker.
 6. Stages `dist\WallpaperAI\` with the four binaries, `tools\wai-cli.exe`,
    `engines\<backend>\` for the requested backends (`cpu`, `cuda`, `vulkan` in
-   this delivery, including the CUDA runtime DLLs inside `engines\cuda`) and
-   documentation.
+   this delivery, including the CUDA runtime DLLs inside `engines\cuda`),
+   `redist\MicrosoftEdgeWebView2Setup.exe` when present under
+   `installer\redist\`, and documentation.
 7. If `ISCC.exe` is present, compiles `installer\WallpaperAI.iss` into
    `dist\WallpaperAI-Setup.exe`.
 
@@ -203,7 +215,7 @@ Binaries in `target\release\`:
 
 | Binary | Crate |
 | --- | --- |
-| `WallpaperAI.exe` | `crates/wallpaper-gui` (bin name `WallpaperAI`); Slint UI and bundled translations from `crates\wallpaper-gui\translations\` |
+| `WallpaperAI.exe` | `crates/wallpaper-gui` (bin name `WallpaperAI`); Tauri 2 + WebView2 GUI with the static frontend from `crates\wallpaper-gui\webui\` embedded in the binary |
 | `WallpaperAIService.exe` | `crates/wallpaper-service` |
 | `WallpaperAIUserAgent.exe` | `crates/wallpaper-agent` |
 | `WallpaperAIInferenceWorker.exe` | `crates/wallpaper-inference` |
@@ -222,22 +234,36 @@ $env:WALLPAPER_AI_DATA_DIR = 'D:\opencode\WallpaperAI\build\test_data'
 for isolated tests. For a realistic test, hard-link or copy the model into
 `<data dir>\models\`.
 
-The GUI build script (`crates\wallpaper-gui\build.rs`) compiles
-`ui\appwindow.slint` with `with_bundled_translations("translations")`;
-`slint-build` embeds `translations\<lang>\LC_MESSAGES\wallpaper-gui.po` into
-the binary at compile time (no external `msgfmt`/gettext tool is needed).
-Editing the Russian catalogue triggers a rebuild through the
-`cargo:rerun-if-changed` directives.
+The GUI is a Tauri 2 application. `crates\wallpaper-gui\build.rs` calls
+`tauri_build::build()`; `tauri.conf.json` points `frontendDist` at `webui`, a
+static HTML/CSS/ES-module frontend with no build step, and the default
+`custom-protocol` feature (`tauri/custom-protocol` in
+`crates\wallpaper-gui\Cargo.toml`) embeds those files into `WallpaperAI.exe`
+at compile time. Changing files under `crates\wallpaper-gui\webui\` triggers a
+rebuild of the crate. No Node.js, bundler, Tauri CLI or network connection is
+required. Native dialogs, clipboard and Explorer integration come from the
+small Rust bridge in `crates\wallpaper-gui\src\main.rs` (`rfd`, `arboard`,
+`windows`); the GUI still receives all data from the service over IPC.
 
 ## Installer
 
 The Inno Setup script is `installer\WallpaperAI.iss`. It:
 
-- installs the four binaries into `{autopf}\WallpaperAI` and the engine
-  directories (`engines\cpu`, and `engines\cuda` / `engines\vulkan` only when
-  present in `dist\WallpaperAI`),
+- installs the four binaries into `{autopf}\WallpaperAI`, `tools\wai-cli.exe`
+  when present in `dist\WallpaperAI`, and the engine directories
+  (`engines\cpu`, and `engines\cuda` / `engines\vulkan` only when present in
+  `dist\WallpaperAI`),
 - creates `%ProgramData%\WallpaperAI\logs` and per-user
   `%LocalAppData%\WallpaperAI\{models,images,logs,tmp}`,
+- verifies the Microsoft Edge WebView2 Runtime (client GUID
+  `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`) before registering the service.
+  If it is missing and `redist\MicrosoftEdgeWebView2Setup.exe` was staged from
+  `installer\redist\`, setup runs it silently (`/silent /install`), checks
+  again, and aborts with a clear message asking to install the Evergreen
+  Runtime and re-run setup if it still cannot be found. The runtime is never
+  uninstalled,
+- stops the service and ends any hidden `WallpaperAI.exe` /
+  `WallpaperAIUserAgent.exe` tray processes before copying files (upgrades),
 - registers the Windows Event Log source `WallpaperAIService` in the
   Application log (`[Registry]`; removed on uninstall),
 - registers `WallpaperAIService` with `sc.exe` (display name
@@ -275,11 +301,14 @@ Alternative setup scripts (run elevated; they do not need Inno Setup):
 ```
 
 `install-app.ps1` checks that the four executables and
-`engines\cpu\stable-diffusion.dll` exist in the source folder, stops running
-clients/service before replacing files, copies `engines\` and `tools\` and
-delegates service/Event Log/autostart registration to
-`create-backend-service.ps1`. The user imports a compatible model after first
-launch (`Import model...`); the setup never includes one.
+`engines\cpu\stable-diffusion.dll` exist in the source folder, verifies the
+WebView2 Runtime and installs it from a staged
+`redist\MicrosoftEdgeWebView2Setup.exe` if missing (throwing a clear error if
+it still cannot be found), stops running clients/service before replacing
+files, copies `engines\`, `tools\` and `redist\` and delegates service/Event
+Log/autostart registration to `create-backend-service.ps1`. The user imports a
+compatible model after first launch (`Import model...`); the setup never
+includes one.
 
 The status of CUDA/Vulkan engine builds is recorded in `docs\LIMITATIONS.md`
 and `docs\TEST_RESULTS.md`.

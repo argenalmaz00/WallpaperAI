@@ -1,0 +1,312 @@
+/* ==========================================================================
+   Weather — honest "coming soon" concept page (no data, no fake controls)
+   ========================================================================== */
+
+.weather-page { overflow-x: hidden; }
+
+.weather-inner { max-width: 1180px; }
+
+.weather-head { margin-bottom: 18px; }
+
+/* ---------------------------------- Hero ---------------------------------- */
+.weather-hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-2xl);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  background:
+    radial-gradient(90% 72% at 12% 0%, var(--iris-soft), transparent 62%),
+    radial-gradient(82% 66% at 90% 6%, var(--info-soft), transparent 60%),
+    radial-gradient(110% 82% at 50% 112%, var(--accent-soft), transparent 64%),
+    linear-gradient(180deg, var(--surface) 0%, var(--surface-2) 52%, var(--surface-3) 100%);
+}
+
+/* Soft CSS-only sky */
+.weather-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.weather-sun {
+  position: absolute;
+  left: 5%;
+  top: -76px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  z-index: 0;
+  background: radial-gradient(circle at 42% 42%, rgba(255, 204, 132, .95) 0%, rgba(255, 138, 76, .6) 38%, rgba(255, 92, 43, .18) 58%, rgba(255, 92, 43, 0) 72%);
+  filter: blur(2px);
+  animation: weatherSun 16s ease-in-out infinite alternate;
+}
+
+.weather-moon {
+  position: absolute;
+  right: 9%;
+  top: 42px;
+  width: 98px;
+  height: 98px;
+  border-radius: 50%;
+  z-index: 0;
+  background: linear-gradient(140deg, rgba(218, 208, 255, .95) 0%, rgba(139, 122, 246, .84) 55%, rgba(95, 125, 245, .55) 100%);
+  -webkit-mask: radial-gradient(circle at 68% 32%, transparent 0 41%, #000 42%);
+  mask: radial-gradient(circle at 68% 32%, transparent 0 41%, #000 42%);
+  opacity: .85;
+  filter: drop-shadow(0 0 26px rgba(139, 92, 246, .5));
+  animation: weatherMoon 18s ease-in-out infinite alternate;
+}
+
+.weather-cloud {
+  position: absolute;
+  z-index: 1;
+  border-radius: 999px;
+  filter: blur(26px);
+  opacity: .8;
+  will-change: transform;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, .98) 0%, rgba(196, 206, 255, .5) 55%, rgba(196, 206, 255, 0) 100%);
+}
+[data-theme="dark"] .weather-cloud {
+  background: radial-gradient(closest-side, rgba(168, 180, 255, .34) 0%, rgba(132, 140, 255, .16) 48%, rgba(132, 140, 255, 0) 100%);
+}
+.weather-cloud-a {
+  width: 360px;
+  height: 130px;
+  left: -70px;
+  bottom: 14%;
+  animation: weatherDriftA 34s ease-in-out infinite alternate;
+}
+.weather-cloud-b {
+  width: 300px;
+  height: 110px;
+  right: -60px;
+  bottom: 22%;
+  animation: weatherDriftB 40s ease-in-out infinite alternate;
+}
+.weather-cloud-c {
+  width: 480px;
+  height: 150px;
+  left: 26%;
+  bottom: -56px;
+  opacity: .55;
+  animation: weatherDriftC 46s ease-in-out infinite alternate;
+}
+
+.weather-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 40%;
+  z-index: 2;
+  background: linear-gradient(180deg, transparent 0%, var(--surface-3) 88%);
+  opacity: .5;
+}
+
+.weather-sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: radial-gradient(58% 56% at 50% 46%, var(--surface) 0%, transparent 72%);
+  opacity: .7;
+}
+
+@keyframes weatherSun {
+  from { transform: translate3d(0, 0, 0) scale(1); opacity: .88; }
+  to { transform: translate3d(16px, 10px, 0) scale(1.06); opacity: 1; }
+}
+@keyframes weatherMoon {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to { transform: translate3d(-12px, 8px, 0) rotate(-4deg); }
+}
+@keyframes weatherDriftA {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(120px, -10px, 0); }
+}
+@keyframes weatherDriftB {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-110px, 8px, 0); }
+}
+@keyframes weatherDriftC {
+  from { transform: translate3d(-30px, 0, 0); }
+  to { transform: translate3d(40px, -8px, 0); }
+}
+@keyframes weatherBob {
+  from { transform: translateY(2px) rotate(-2deg); }
+  to { transform: translateY(-6px) rotate(2deg); }
+}
+
+/* --------------------------------- Content -------------------------------- */
+.weather-hero-inner {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 46px 32px 22px;
+}
+
+.weather-glyphs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.weather-glyph {
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  background: var(--glass-strong);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, .35);
+  backdrop-filter: blur(14px) saturate(1.2);
+  animation: weatherBob 6s ease-in-out infinite alternate;
+}
+.weather-glyph .icon { font-size: 24px; }
+.weather-glyph:nth-child(1) { color: var(--accent-ink); animation-delay: -1.5s; }
+.weather-glyph:nth-child(2) { color: var(--iris); animation-delay: -3.5s; }
+.weather-glyph:nth-child(3) { color: var(--info); animation-delay: -5s; }
+
+.weather-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-1);
+  font-size: var(--fs-2xs);
+  font-weight: 650;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.weather-chip .icon { font-size: 12px; color: var(--accent); }
+
+.weather-hero-title {
+  margin-top: 16px;
+  font-family: var(--font-display);
+  font-size: clamp(30px, 4.2vw, 46px);
+  font-weight: 650;
+  letter-spacing: -0.032em;
+  line-height: 1.05;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.weather-hero-text {
+  margin-top: 12px;
+  max-width: 58ch;
+  font-size: var(--fs-md);
+  line-height: 1.62;
+  color: var(--text-2);
+}
+
+.weather-actions {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Non-interactive concept hints */
+.weather-ideas {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 28px 26px;
+  text-align: center;
+}
+
+.weather-ideas-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.weather-ideas-note {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.weather-ideas-note::before {
+  content: "·";
+  margin-right: 10px;
+  color: var(--text-4);
+}
+
+.weather-idea-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.weather-idea {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  background: var(--glass);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  cursor: default;
+  user-select: none;
+}
+.weather-idea .icon { font-size: 14px; }
+.weather-idea:nth-child(1) .icon { color: var(--info); }
+.weather-idea:nth-child(2) .icon { color: var(--accent-ink); }
+.weather-idea:nth-child(3) .icon { color: var(--teal); }
+
+/* -------------------------------- Responsive ------------------------------ */
+@media (max-width: 900px) {
+  .weather-hero-inner { padding: 36px 22px 20px; }
+  .weather-ideas { padding: 4px 18px 22px; }
+}
+
+@media (max-width: 640px) {
+  .weather-actions { width: 100%; }
+  .weather-actions .btn { flex: 1 1 200px; }
+  .weather-glyphs { gap: 8px; }
+  .weather-glyph { width: 46px; height: 46px; border-radius: 15px; }
+  .weather-cloud-a { width: 260px; height: 100px; }
+  .weather-cloud-b { width: 220px; height: 90px; }
+  .weather-cloud-c { width: 320px; height: 110px; }
+  .weather-ideas-note::before { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-sun,
+  .weather-moon,
+  .weather-cloud,
+  .weather-glyph { animation: none; }
+}

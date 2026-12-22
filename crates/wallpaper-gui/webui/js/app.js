@@ -1,0 +1,806 @@
+// Application shell: boot, titlebar, sidebar, page router, polling, palette.
+
+import { icon, setIcon } from './icons.js';
+import { t, tc, setLang, getLang } from './i18n.js';
+import * as api from './api.js';
+import { getState, setState, subscribe, on, prefs, savePrefs, persistSession, readSession } from './store.js';
+import { navigate, setRouter } from './router.js';
+import * as actions from './actions.js';
+import * as ui from './ui.js';
+import { esc, fmtDuration, statusTone } from './format.js';
+
+import pageStudio from './pages/studio.js';
+import pageHistory from './pages/history.js';
+import pageSchedules from './pages/schedules.js';
+import pageActivity from './pages/activity.js';
+import pageSettings from './pages/settings.js';
+import pageWeather from './pages/weather.js';
+import pageSetup from './pages/setup.js';
+
+const PAGES = {
+  studio: pageStudio,
+  history: pageHistory,
+  schedules: pageSchedules,
+  activity: pageActivity,
+  settings: pageSettings,
+  weather: pageWeather,
+  setup: pageSetup,
+};
+
+const NAV = [
+  { group: 'create', items: ['studio', 'history', 'schedules'] },
+  { group: 'system', items: ['activity', 'settings', 'weather'] },
+];
+
+let current = { page: null, instance: null, params: {} };
+let paletteOpen = false;
+
+/* ==========================================================================
+   Helpers
+   ========================================================================== */
+function pageDef(id) {
+  return PAGES[id] || PAGES.studio;
+}
+
+function pageTitle(id) {
+  const def = pageDef(id);
+  return t(def.titleKey || `common.nav.${id}`);
+}
+
+function countActiveJobs(s) {
+  const status = s.status;
+  let n = 0;
+  if (status?.active_job) n += 1;
+  for (const j of s.jobs || []) {
+    if (j.status === 'running' || j.status === 'queued') n += 1;
+  }
+  if (status?.active_job) {
+    // active_job is also usually present in jobs; avoid double counting
+    n = Math.min(n, (s.jobs || []).filter((j) => j.status === 'running' || j.status === 'queued').length + 1);
+  }
+  return Math.max(0, n);
+}
+
+function activeJobOf(s) {
+  return s.status?.active_job || (s.jobs || []).find((j) => j.status === 'running') || null;
+}
+
+function jobStageLabel(job) {
+  if (!job) return '';
+  if (job.status === 'running') {
+    if (job.progress_total > 0) {
+      return `${t('common.status.sampling')} ${job.progress_step || 0}/${job.progress_total}`;
+    }
+    if (job.stage === 'loading') return t('common.status.loading');
+    if (job.stage === 'starting') return t('common.status.starting');
+    return t('common.status.running');
+  }
+  return t(`common.status.${job.status}`);
+}
+
+/* ==========================================================================
+   Shell rendering
+   ========================================================================== */
+function renderNav() {
+  const nav = document.getElementById('nav');
+  if (!nav) return;
+  const s = getState();
+  if (s.onboarding) {
+    nav.innerHTML = '';
+    return;
+  }
+  const queued = countActiveJobs(s);
+  const enabledSchedules = (s.schedules || []).filter((x) => x.enabled).length;
+  const html = [];
+  for (const group of NAV) {
+    html.push(`<div class="nav-group"><div class="nav-group-label">${esc(t(`common.nav.group${group.group === 'create' ? 'Create' : 'System'}`))}</div>`);
+    for (const id of group.items) {
+      const def = pageDef(id);
+      const label = pageTitle(id);
+      let badge = '';
+      if (id === 'activity' && queued > 0) badge = `<span class="nav-badge">${queued}</span>`;
+      if (id === 'schedules' && enabledSchedules > 0) badge = `<span class="nav-badge neutral">${enabledSchedules}</span>`;
+      const active = s.page === id ? ' active' : '';
+      html.push(`
+        <button class="nav-item${active}" type="button" data-page="${id}" data-tip="${esc(label)}" data-tip-side="right" aria-current="${active ? 'page' : 'false'}">
+          ${icon(def.icon || 'circle', 18)}
+          <span class="nav-label">${esc(label)}</span>
+          ${badge}
+        </button>`);
+    }
+    html.push('</div>');
+  }
+  nav.innerHTML = html.join('');
+}
+
+function renderSideNow() {
+  const host = document.getElementById('side-now');
+  if (!host) return;
+  const s = getState();
+  const job = activeJobOf(s);
+  if (job) {
+    const running = job.status === 'running';
+    const total = Number(job.progress_total) || 0;
+    const step = Number(job.progress_step) || 0;
+    const pct = total > 0 ? Math.min(100, Math.round((step / total) * 100)) : 0;
+    const prompt = job.params?.prompt || '';
+    host.innerHTML = `
+      <div class="side-now">
+        <div class="side-now-head">
+          ${running ? `<span class="dot dot-accent dot-pulse"></span>` : icon('clock', 14)}
+          <span class="truncate">${esc(jobStageLabel(job))}</span>
+        </div>
+        <div class="side-now-title">${esc(prompt || t('common.side.nowGenerating'))}</div>
+        <div class="bar${running && total === 0 ? ' bar-indeterminate' : ''}"><i style="width:${pct}%"></i></div>
+        <div class="side-now-meta">
+          <span>${total > 0 ? `${step}/${total}` : (job.params ? `${job.params.width}×${job.params.height}` : '')}</span>
+          <span>${fmtDuration(job.elapsed_ms || 0)}</span>
+        </div>
+      </div>`;
+    return;
+  }
+  const active = (s.jobs || []).filter((j) => j.status === 'queued').length;
+  if (active > 0) {
+    host.innerHTML = `
+      <div class="side-now">
+        <div class="side-now-head">${icon('layers', 14)}<span>${esc(t('common.side.queued', { count: active }))}</span></div>
+        <div class="side-now-title">${esc(s.settings?.prompt || '')}</div>
+        <div class="bar"><i style="width:0%"></i></div>
+      </div>`;
+    return;
+  }
+  if (s.status?.scheduler_paused) {
+    host.innerHTML = `
+      <div class="side-now">
+        <div class="side-now-head">${icon('pause', 14)}<span>${esc(t('common.status.paused'))}</span></div>
+        <div class="side-now-title">${esc(t('common.service.paused'))}</div>
+      </div>`;
+    return;
+  }
+  host.innerHTML = '';
+}
+
+function renderSideBottom() {
+  const host = document.getElementById('side-bottom');
+  if (!host) return;
+  const s = getState();
+  const boot = s.boot;
+  const collapsed = Boolean(prefs.sidebarCollapsed);
+  const online = s.connected;
+  const dotCls = online ? 'dot-ok' : (s.everConnected ? 'dot-danger' : 'dot-warn dot-pulse');
+  const title = online ? t('common.side.serviceOnline') : (s.everConnected ? t('common.side.serviceOffline') : t('common.service.connecting'));
+  const version = boot?.version ? `v${boot.version}` : '';
+  const sub = online ? version : (s.service?.installed === false ? t('common.status.missing') : version);
+  host.innerHTML = `
+    <button class="side-service" type="button" data-nav="activity" data-tip="${esc(title)}" data-tip-side="right">
+      <span class="dot ${dotCls}"></span>
+      <span class="side-service-text">
+        <span class="side-service-title">${esc(title)}</span>
+        <span class="side-service-sub">${esc(sub || ' ')}</span>
+      </span>
+    </button>
+    <button class="side-collapse" type="button" data-action="toggle-sidebar" data-tip="${esc(collapsed ? t('common.nav.expandSidebar') : t('common.nav.collapseSidebar'))}" data-tip-side="right">
+      ${icon(collapsed ? 'panel-left-open' : 'panel-left-close', 16)}
+      <span>${esc(collapsed ? t('common.nav.expandSidebar') : t('common.nav.collapseSidebar'))}</span>
+    </button>`;
+  const app = document.getElementById('app');
+  app.classList.toggle('side-collapsed', collapsed);
+}
+
+function updateTitlebar() {
+  const s = getState();
+  const def = pageDef(s.page);
+  const nameEl = document.getElementById('tb-page-name');
+  if (nameEl) nameEl.textContent = pageTitle(s.page);
+  document.title = `${pageTitle(s.page)} — Wallpaper AI`;
+
+  const min = document.getElementById('win-min');
+  const max = document.getElementById('win-max');
+  const close = document.getElementById('win-close');
+  min?.setAttribute('aria-label', t('common.titlebar.minimize'));
+  min?.setAttribute('data-tip', t('common.titlebar.minimize'));
+  max?.setAttribute('aria-label', t('common.titlebar.maximize'));
+  max?.setAttribute('data-tip', t('common.titlebar.maximize'));
+  close?.setAttribute('aria-label', t('common.titlebar.close'));
+  close?.setAttribute('data-tip', t('common.titlebar.close'));
+  const cmd = document.getElementById('tb-cmd');
+  cmd?.setAttribute('data-tip', t('common.titlebar.command'));
+  const kbd = document.getElementById('tb-cmd-kbd');
+  if (kbd) kbd.textContent = 'Ctrl K';
+
+  // Status pill
+  const pill = document.getElementById('tb-status');
+  const dot = document.getElementById('tb-status-dot');
+  const text = document.getElementById('tb-status-text');
+  if (!pill || !dot || !text) return;
+  pill.classList.remove('is-offline');
+  if (s.connected) {
+    dot.className = 'dot dot-ok';
+    const worker = s.status?.worker;
+    const backend = worker?.loaded_model ? '' : '';
+    text.textContent = t('common.service.online');
+    pill.setAttribute('data-tip', s.status?.device_summary || t('common.service.online'));
+  } else if (s.everConnected) {
+    pill.classList.add('is-offline');
+    dot.className = 'dot dot-warn';
+    text.textContent = t('common.service.offline');
+    pill.setAttribute('data-tip', t('common.offline.hint'));
+  } else {
+    dot.className = 'dot dot-warn dot-pulse';
+    text.textContent = t('common.service.connecting');
+    pill.setAttribute('data-tip', t('common.service.connecting'));
+  }
+}
+
+function updateOfflineBar() {
+  const bar = document.getElementById('offline-bar');
+  if (!bar) return;
+  const s = getState();
+  const show = s.booted && !s.connected && s.everConnected && !s.onboarding;
+  bar.classList.toggle('hidden', !show);
+  if (!show) return;
+  bar.innerHTML = `
+    ${icon('cloud-off', 16)}
+    <div class="offline-bar-text"><b>${esc(t('common.offline.barTitle'))}</b> ${esc(t('common.offline.barText'))}</div>
+    <button class="btn btn-ghost btn-sm" type="button" data-offline="start">${esc(t('common.offline.barStart'))}</button>
+    <button class="btn btn-secondary btn-sm" type="button" data-offline="retry">${icon('refresh-cw', 14)} ${esc(t('common.offline.barRetry'))}</button>`;
+}
+
+function updateShell() {
+  const s = getState();
+  const app = document.getElementById('app');
+  app.classList.toggle('onboarding', Boolean(s.onboarding));
+  renderNav();
+  renderSideNow();
+  renderSideBottom();
+  updateTitlebar();
+  updateOfflineBar();
+}
+
+/* ==========================================================================
+   Offline boot screen
+   ========================================================================== */
+function renderBootOffline(err) {
+  const page = document.getElementById('page');
+  if (!page) return;
+  const s = getState();
+  const meta = s.service?.installed === false
+    ? t('common.offline.metaMissing')
+    : s.service?.installed
+      ? t('common.offline.metaInstalled')
+      : '';
+  page.innerHTML = `
+    <div class="boot-offline">
+      <div class="boot-offline-card">
+        <span class="brand-tile xl" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+        <h2>${esc(t('common.offline.title'))}</h2>
+        <p>${esc(t('common.offline.text'))}</p>
+        <div class="boot-offline-actions">
+          <button class="btn btn-primary btn-lg" type="button" data-offline="start">${icon('play', 16)} ${esc(t('common.offline.start'))}</button>
+          <button class="btn btn-secondary btn-lg" type="button" data-offline="retry">${icon('refresh-cw', 16)} ${esc(t('common.offline.retry'))}</button>
+        </div>
+        <div class="boot-offline-meta">${esc(meta || t('common.offline.hint'))}</div>
+      </div>
+    </div>`;
+  bindOfflineActions(page);
+  page.classList.add('page-enter');
+}
+
+function bindOfflineActions(root) {
+  root.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-offline]');
+    if (!btn) return;
+    const action = btn.dataset.offline;
+    if (action === 'start') {
+      const original = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `${ui.spinner(15)} ${esc(t('common.offline.starting'))}`;
+      try {
+        await api.startService();
+        ui.toast.info(t('common.toast.serviceStarting'));
+        setTimeout(() => actions.forceTick(), 1500);
+      } catch (e) {
+        ui.toast.error(t('common.toast.serviceStartFailed', { error: api.humanError(e) }));
+      } finally {
+        btn.disabled = false;
+        // The screen may have been replaced by a successful reconnect.
+        if (document.body.contains(btn)) btn.innerHTML = original;
+      }
+    } else if (action === 'retry') {
+      btn.disabled = true;
+      const original = btn.innerHTML;
+      btn.innerHTML = `${ui.spinner(15)}`;
+      try {
+        await actions.loadAll();
+        // loadAll emits "loaded"; when we were offline, the shell navigates to the app.
+        if (!getState().connected) ui.toast.error(api.humanError(new Error(t('common.errors.unavailable'))));
+      } catch (e) {
+        ui.toast.error(api.humanError(e));
+      } finally {
+        if (document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = original; }
+      }
+    }
+  });
+}
+
+/* ==========================================================================
+   Page management
+   ========================================================================== */
+function mountPage(page, params) {
+  const root = document.getElementById('page');
+  if (!root) return;
+  if (current.instance?.destroy) {
+    try { current.instance.destroy(); } catch (e) { console.error('[app] page destroy failed', e); }
+  }
+  current = { page, instance: null, params };
+  window.__wpPage = page;
+  setState({ page });
+  persistSession('page', page);
+
+  const host = document.createElement('div');
+  host.className = 'page-host';
+  host.style.height = '100%';
+  root.replaceChildren(host);
+
+  const def = pageDef(page);
+  try {
+    const instance = def.mount(host, params || {});
+    current.instance = instance || null;
+  } catch (e) {
+    console.error(`[app] failed to mount page "${page}"`, e);
+    host.innerHTML = ui.emptyState({
+      icon: 'triangle-alert',
+      title: pageTitle(page),
+      text: api.humanError(e),
+    });
+  }
+  host.classList.add('page-enter');
+  host.addEventListener('animationend', () => host.classList.remove('page-enter'), { once: true });
+  updateShell();
+  document.getElementById('page')?.scrollTo?.(0, 0);
+}
+
+function handleNavigate(page, params = {}) {
+  const s = getState();
+  let target = PAGES[page] ? page : 'studio';
+
+  if (target !== 'setup' && s.onboarding) {
+    if (s.settings?.first_run_done) {
+      setState({ onboarding: false });
+    } else {
+      target = 'setup';
+    }
+  }
+  if (target === 'setup' && !getState().onboarding) {
+    target = 'studio';
+  }
+  if (current.page === target && !params?.force && !params?.create) {
+    // Same page: forward params so pages can open a specific view (e.g. Activity tab).
+    if (typeof current.instance?.onNavigate === 'function') {
+      current.instance.onNavigate(params);
+    }
+    return;
+  }
+  window.__wpPage = target;
+  mountPage(target, params);
+  // If the same page is re-requested with params right after mount, let it react.
+  if (current.instance && typeof current.instance.onNavigate === 'function' && Object.keys(params).length > 0) {
+    // mount already received params; nothing else to do
+  }
+}
+
+function renderCurrentPage() {
+  // Re-render the current page in place when language changes.
+  const s = getState();
+  const root = document.getElementById('page');
+  if (!root) return;
+  if (current.page === 'setup' && !s.onboarding) return;
+  if (s.onboarding && current.page !== 'setup') return;
+  // Remember page scroll position across a language switch.
+  const scroller = root.querySelector('.page-root');
+  const scrollTop = scroller ? scroller.scrollTop : 0;
+  mountPage(current.page || 'studio', current.params || {});
+  const nextScroller = document.getElementById('page')?.querySelector('.page-root');
+  if (nextScroller) nextScroller.scrollTop = scrollTop;
+}
+
+/* ==========================================================================
+   Window controls
+   ========================================================================== */
+function setMaximized(maximized) {
+  const use = document.querySelector('#win-max-icon use');
+  if (use) use.setAttribute('href', `icons.svg#i-${maximized ? 'copy' : 'square'}`);
+  const btn = document.getElementById('win-max');
+  if (btn) {
+    btn.setAttribute('aria-label', t(maximized ? 'common.titlebar.restore' : 'common.titlebar.maximize'));
+    btn.setAttribute('data-tip', t(maximized ? 'common.titlebar.restore' : 'common.titlebar.maximize'));
+  }
+}
+
+function setupWindow() {
+  document.getElementById('win-min')?.addEventListener('click', () => {
+    api.windowAction('minimize').catch(() => {});
+  });
+  document.getElementById('win-max')?.addEventListener('click', async () => {
+    try {
+      const res = await api.windowAction('maximize');
+      setMaximized(Boolean(res?.maximized));
+    } catch { /* ignore */ }
+  });
+  document.getElementById('win-close')?.addEventListener('click', () => {
+    // Go through the native close handler so "close to tray" is respected.
+    api.windowAction('close').catch((err) => ui.toast.error(api.humanError(err)));
+  });
+  const drag = document.getElementById('tb-drag');
+  drag?.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    if (event.target.closest('button, a, input')) return;
+    api.windowAction('start_drag').catch(() => {});
+  });
+  drag?.addEventListener('dblclick', async (event) => {
+    if (event.target.closest('button, a, input')) return;
+    try {
+      const res = await api.windowAction('maximize');
+      setMaximized(Boolean(res?.maximized));
+    } catch { /* ignore */ }
+  });
+  window.addEventListener('resize', () => {
+    // Keep maximize icon in sync when the user snaps or resizes the window.
+    let timer = null;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const res = await api.windowAction('state');
+        setMaximized(Boolean(res?.maximized));
+      } catch { /* ignore */ }
+    }, 200);
+  });
+}
+
+/* ==========================================================================
+   Global events (nav clicks, titlebar, offline actions)
+   ========================================================================== */
+function setupGlobalEvents() {
+  document.addEventListener('click', (event) => {
+    const navBtn = event.target.closest('[data-page]');
+    if (navBtn) {
+      navigate(navBtn.dataset.page);
+      return;
+    }
+    const navLink = event.target.closest('[data-nav]');
+    if (navLink) {
+      navigate(navLink.dataset.nav);
+      return;
+    }
+    if (event.target.closest('[data-action="toggle-sidebar"]')) {
+      toggleSidebar();
+      return;
+    }
+    if (event.target.closest('#tb-status')) {
+      navigate('activity');
+      return;
+    }
+    if (event.target.closest('#tb-cmd')) {
+      openPalette();
+      return;
+    }
+  });
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('#offline-bar [data-offline]');
+    if (!btn) return;
+    if (btn.dataset.offline === 'start') {
+      btn.disabled = true;
+      api.startService()
+        .then(() => { ui.toast.info(t('common.toast.serviceStarting')); setTimeout(() => actions.forceTick(), 1500); })
+        .catch((e) => { ui.toast.error(t('common.toast.serviceStartFailed', { error: api.humanError(e) })); btn.disabled = false; });
+    } else {
+      btn.disabled = true;
+      actions.refreshAll().finally(() => { btn.disabled = false; });
+    }
+  });
+}
+
+function toggleSidebar() {
+  savePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
+  updateShell();
+}
+
+function bindShortcuts() {
+  document.addEventListener('keydown', (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+      return;
+    }
+    if (event.key === 'F5') {
+      event.preventDefault();
+      actions.refreshAll({ notify: true });
+      return;
+    }
+    if (mod && !event.shiftKey && !event.altKey && /^[1-6]$/.test(event.key)) {
+      const s = getState();
+      if (s.onboarding || !s.connected) return;
+      const order = ['studio', 'history', 'schedules', 'activity', 'settings', 'weather'];
+      const target = order[Number(event.key) - 1];
+      if (target) {
+        event.preventDefault();
+        navigate(target);
+      }
+    }
+  });
+}
+
+/* ==========================================================================
+   Command palette
+   ========================================================================== */
+function openPalette() {
+  if (paletteOpen) return;
+  const s = getState();
+  if (s.onboarding) return;
+  paletteOpen = true;
+
+  const pages = ['studio', 'history', 'schedules', 'activity', 'settings', 'weather'];
+  const commands = [
+    ...pages.map((id) => ({
+      group: t('common.cmd.nav'),
+      icon: pageDef(id).icon || 'circle',
+      label: pageTitle(id),
+      hint: `Ctrl ${pages.indexOf(id) + 1}`,
+      run: () => navigate(id),
+    })),
+    {
+      group: t('common.cmd.actions'),
+      icon: 'calendar-clock',
+      label: t('common.cmd.newSchedule'),
+      run: () => navigate('schedules', { create: true }),
+    },
+    {
+      group: t('common.cmd.actions'),
+      icon: 'sparkles',
+      label: t('common.cmd.goStudio'),
+      run: () => navigate('studio', { focusPrompt: true }),
+    },
+    {
+      group: t('common.cmd.actions'),
+      icon: 'folder-open',
+      label: t('common.cmd.openImages'),
+      run: () => ui.openFolderWithToast(s.boot?.imagesDir || getState().boot?.imagesDir),
+    },
+    {
+      group: t('common.cmd.actions'),
+      icon: 'panel-left-close',
+      label: t('common.cmd.toggleSidebar'),
+      run: () => toggleSidebar(),
+    },
+    {
+      group: t('common.cmd.actions'),
+      icon: 'refresh-cw',
+      label: t('common.cmd.refresh'),
+      hint: 'F5',
+      run: () => actions.refreshAll({ notify: true }),
+    },
+  ];
+
+  let filtered = commands;
+  let activeIndex = 0;
+  let modal = null;
+
+  const modalApi = ui.showModal({
+    title: '',
+    size: 'lg',
+    className: 'palette-modal',
+    body: `
+      <div class="cmd">
+        <div class="input-affix cmd-search">
+          ${icon('search', 16)}
+          <input class="input" id="cmd-input" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('common.cmd.placeholder'))}" aria-label="${esc(t('common.cmd.placeholder'))}">
+        </div>
+        <div class="cmd-list" id="cmd-list" role="listbox"></div>
+        <div class="cmd-foot">
+          <span><span class="kbd">↑</span><span class="kbd">↓</span> ${esc(t('common.cmd.nav'))}</span>
+          <span><span class="kbd">Enter</span></span>
+          <span class="grow"></span>
+          <span><span class="kbd">Esc</span> ${esc(t('common.cmd.pressEsc').replace('Esc — ', '').replace('Esc to ', ''))}</span>
+        </div>
+      </div>`,
+    onClose: () => {
+      paletteOpen = false;
+      modal = null;
+    },
+    onMount(handle) {
+      modal = handle;
+      const input = handle.body.querySelector('#cmd-input');
+      const list = handle.body.querySelector('#cmd-list');
+      const render = () => {
+        const q = input.value.trim().toLowerCase();
+        filtered = commands.filter((c) => c.label.toLowerCase().includes(q));
+        if (activeIndex >= filtered.length) activeIndex = Math.max(0, filtered.length - 1);
+        if (!filtered.length) {
+          list.innerHTML = `<div class="cmd-empty">${esc(t('common.cmd.noResults'))}</div>`;
+          return;
+        }
+        let lastGroup = null;
+        const out = [];
+        filtered.forEach((c, i) => {
+          if (c.group !== lastGroup) {
+            lastGroup = c.group;
+            out.push(`<div class="cmd-group">${esc(c.group)}</div>`);
+          }
+          out.push(`
+            <button type="button" class="cmd-item${i === activeIndex ? ' active' : ''}" role="option" data-idx="${i}" aria-selected="${i === activeIndex}">
+              ${icon(c.icon, 17)}
+              <span class="cmd-label">${esc(c.label)}</span>
+              ${c.hint ? `<span class="cmd-hint">${esc(c.hint)}</span>` : ''}
+            </button>`);
+        });
+        list.innerHTML = out.join('');
+      };
+      const run = (idx) => {
+        const command = filtered[idx];
+        if (!command) return;
+        handle.close();
+        setTimeout(() => { try { command.run(); } catch (e) { console.error(e); } }, 0);
+      };
+      input.addEventListener('input', () => { activeIndex = 0; render(); });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          if (filtered.length) { activeIndex = (activeIndex + 1) % filtered.length; render(); }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (filtered.length) { activeIndex = (activeIndex - 1 + filtered.length) % filtered.length; render(); }
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          run(activeIndex);
+        }
+      });
+      list.addEventListener('click', (event) => {
+        const btn = event.target.closest('.cmd-item');
+        if (btn) run(Number(btn.dataset.idx));
+      });
+      list.addEventListener('pointermove', (event) => {
+        const btn = event.target.closest('.cmd-item');
+        if (!btn) return;
+        const idx = Number(btn.dataset.idx);
+        if (idx !== activeIndex) {
+          activeIndex = idx;
+          list.querySelectorAll('.cmd-item').forEach((b, i) => {
+            b.classList.toggle('active', i === activeIndex);
+            b.setAttribute('aria-selected', i === activeIndex ? 'true' : 'false');
+          });
+        }
+      });
+      render();
+      setTimeout(() => input.focus({ preventScroll: true }), 20);
+    },
+  });
+  return modalApi;
+}
+
+/* ==========================================================================
+   Boot
+   ========================================================================== */
+function revealWindow() {
+  const splash = document.getElementById('splash');
+  if (splash) {
+    splash.classList.add('hide');
+    setTimeout(() => splash.remove(), 520);
+  }
+  window.__WP_BOOTED = true;
+  api.appReady();
+}
+
+function showSplashError(message) {
+  const sub = document.getElementById('splash-sub');
+  const splash = document.getElementById('splash');
+  if (!splash) return;
+  if (sub) sub.outerHTML = `<div class="splash-error">${esc(message)}</div>`;
+  splash.querySelector('.splash-dots')?.remove();
+  window.__WP_BOOTED = true;
+  api.appReady();
+}
+
+async function boot() {
+  ui.attachTooltips();
+  setupWindow();
+  setupGlobalEvents();
+  bindShortcuts();
+  actions.applyThemeSetting('system');
+
+  setRouter(handleNavigate);
+
+  let bootInfo;
+  try {
+    bootInfo = await api.bootstrap();
+  } catch (err) {
+    console.error('[app] bootstrap failed', err);
+    showSplashError(t('common.errors.bridge'));
+    return;
+  }
+  setState({ boot: bootInfo });
+  actions.applyThemeSetting('system');
+
+  // Shell reacts to the store
+  subscribe((s, changed) => {
+    if (changed.has('onboarding')) {
+      const app = document.getElementById('app');
+      app.classList.toggle('onboarding', Boolean(s.onboarding));
+      if (s.onboarding) {
+        if (current.page !== 'setup') mountPage('setup', {});
+      }
+      // Leaving onboarding is handled by navigation from the setup page.
+    }
+    if (changed.has('lang')) {
+      // The page itself is re-rendered by the lang subscription below; shell first.
+      updateShell();
+    }
+    if (changed.has('page') || changed.has('status') || changed.has('jobs') || changed.has('schedules') ||
+        changed.has('connected') || changed.has('service') || changed.has('everConnected') || changed.has('dark')) {
+      updateShell();
+    }
+  });
+
+  // Language switch: rebuild shell + current page.
+  let lastLang = getLang();
+  subscribe((s, changed) => {
+    if (changed.has('lang') && s.lang !== lastLang) {
+      lastLang = s.lang;
+      const scroller = document.querySelector('#page .page-root');
+      const scrollTop = scroller ? scroller.scrollTop : 0;
+      // Close transient overlays that contain language-specific text.
+      renderCurrentPage();
+      const next = document.querySelector('#page .page-root');
+      if (next) next.scrollTop = scrollTop;
+    }
+  });
+
+  // Reconnect / initial load events
+  on('loaded', ({ initial }) => {
+    const s = getState();
+    if (!s.booted) return;
+    if (s.onboarding) {
+      if (current.page !== 'setup') mountPage('setup', {});
+      updateShell();
+      return;
+    }
+    if (current.page === 'setup' || !current.page) {
+      const saved = readSession('page', 'studio');
+      navigate(saved && PAGES[saved] && saved !== 'setup' ? saved : 'studio', { initial: true });
+    }
+    updateShell();
+  });
+
+  updateShell();
+
+  // First load (settings + all data)
+  try {
+    await actions.loadAll();
+    setState({ booted: true });
+    if (getState().onboarding) {
+      if (current.page !== 'setup') mountPage('setup', {});
+    } else {
+      const saved = readSession('page', 'studio');
+      const target = saved && PAGES[saved] && saved !== 'setup' ? saved : 'studio';
+      handleNavigate(target, { initial: true });
+    }
+    // Small delay keeps the splash from flashing on fast machines.
+    await new Promise((r) => setTimeout(r, 160));
+    revealWindow();
+    actions.startPolling();
+  } catch (err) {
+    setState({ booted: true, connected: false });
+    renderBootOffline(err);
+    actions.refreshServiceState();
+    revealWindow();
+    actions.startPolling();
+  }
+}
+
+// Expose a couple of helpers for debugging inside the WebView2 devtools.
+window.__wallpaperai = { navigate, actions, getState };
+
+boot().catch((err) => {
+  console.error('[app] fatal boot error', err);
+  showSplashError(api.humanError(err));
+});

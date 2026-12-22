@@ -49,6 +49,8 @@ Source: "..\dist\WallpaperAI\WallpaperAI.exe"; DestDir: "{app}"; Flags: ignoreve
 Source: "..\dist\WallpaperAI\WallpaperAIService.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\WallpaperAI\WallpaperAIUserAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\WallpaperAI\WallpaperAIInferenceWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Command-line client (optional tooling).
+Source: "..\dist\WallpaperAI\tools\wai-cli.exe"; DestDir: "{app}\tools"; Flags: ignoreversion skipifsourcedoesntexist
 ; Inference engines (stable-diffusion.cpp builds). CPU always; CUDA/Vulkan only if built.
 Source: "..\dist\WallpaperAI\engines\cpu\*"; DestDir: "{app}\engines\cpu"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\dist\WallpaperAI\engines\cuda\*"; DestDir: "{app}\engines\cuda"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
@@ -56,6 +58,9 @@ Source: "..\dist\WallpaperAI\engines\vulkan\*"; DestDir: "{app}\engines\vulkan";
 ; Documentation
 Source: "..\dist\WallpaperAI\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\dist\WallpaperAI\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; Microsoft Edge WebView2 Evergreen bootstrapper (staged by scripts\build.ps1).
+; Only run when the runtime is missing; the runtime itself is never uninstalled.
+Source: "..\dist\WallpaperAI\redist\MicrosoftEdgeWebView2Setup.exe"; DestDir: "{app}\redist"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Dirs]
 ; Machine-wide service data (logs).
@@ -103,6 +108,10 @@ Filename: "{app}\WallpaperAIUserAgent.exe"; Parameters: "--register-toast ""{gro
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Wallpaper AI"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  // Well-known client GUID of the Microsoft Edge WebView2 Runtime.
+  WebView2ClientGuid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
 function RunSc(const Params: String): Integer;
 var
   ResultCode: Integer;
@@ -194,10 +203,79 @@ begin
            '"' + ExpandConstant('{commonappdata}\WallpaperAI') + '" /grant *S-1-5-32-545:(OI)(CI)M /T /C');
 end;
 
+// True when the WebView2 Runtime is registered under the given root/view.
+function WebView2InstalledAt(RootKey: Integer; const ClientsSubKey: String): Boolean;
+var
+  Pv: String;
+begin
+  Result := False;
+  if RegQueryStringValue(RootKey, ClientsSubKey + '\' + WebView2ClientGuid, 'pv', Pv) then
+    Result := (Pv <> '') and (Pv <> '0.0.0.0');
+end;
+
+// The runtime can be installed per-machine (64-bit or 32-bit registry view) or
+// per-user. Windows 11 ships it preinstalled; on Windows 10 it is often already
+// present through Microsoft Edge or other apps.
+function IsWebView2Installed: Boolean;
+begin
+  Result :=
+    WebView2InstalledAt(HKCU, 'Software\Microsoft\EdgeUpdate\Clients') or
+    WebView2InstalledAt(HKLM32, 'Software\Microsoft\EdgeUpdate\Clients') or
+    WebView2InstalledAt(HKLM64, 'Software\Microsoft\EdgeUpdate\Clients');
+end;
+
+// Makes sure the WebView2 Runtime is available, running the bundled Evergreen
+// bootstrapper (silent, machine-wide because Setup is elevated) when it is not.
+function EnsureWebView2: Boolean;
+var
+  Installer: String;
+  ResultCode: Integer;
+begin
+  Result := IsWebView2Installed;
+  if Result then
+    Exit;
+  Installer := ExpandConstant('{app}\redist\MicrosoftEdgeWebView2Setup.exe');
+  if not FileExists(Installer) then
+  begin
+    Log('WebView2 Runtime is missing and no bundled bootstrapper was found at ' + Installer);
+    Exit;
+  end;
+  Log('WebView2 Runtime is missing; running ' + Installer);
+  if Exec(Installer, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('WebView2 bootstrapper finished with exit code ' + IntToStr(ResultCode) + '.')
+  else
+    Log('WebView2 bootstrapper could not be started (error code ' + IntToStr(ResultCode) + ').');
+  Result := IsWebView2Installed;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+  begin
+    // The tray agent and the GUI usually have no visible window, so Restart
+    // Manager does not close them. Stop the service and hidden clients before
+    // files are copied so upgrades do not hit locked executables.
+    if RunSc('query {#MyServiceName}') = 0 then
+    begin
+      RunSc('stop {#MyServiceName}');
+      Sleep(1500);
+    end;
+    RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WallpaperAIUserAgent.exe');
+    RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM WallpaperAI.exe');
+  end;
   if CurStep = ssPostInstall then
   begin
+    // WallpaperAI.exe is a Tauri 2 application and needs the Microsoft Edge
+    // WebView2 Runtime. Install it via the staged Evergreen bootstrapper if it
+    // is missing; never uninstall it (other applications may rely on it).
+    if not EnsureWebView2 then
+    begin
+      MsgBox('Wallpaper AI needs the Microsoft Edge WebView2 Runtime to open its window.' + #13#10 +
+             'Setup could not install it automatically: the bundled bootstrapper is missing or there is no Internet access.' + #13#10 +
+             'Install the Evergreen WebView2 Runtime from Microsoft and run WallpaperAI-Setup.exe again.',
+             mbCriticalError, MB_OK);
+      Abort;
+    end;
     SetPermissions;
     InstallService;
   end;

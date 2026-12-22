@@ -2,13 +2,14 @@
 
 Wallpaper AI is split into a background Windows service that owns all work, a
 `LocalSystem`-hosted inference worker process, a per-user desktop agent that
-applies wallpapers in the interactive session, and a Slint GUI that is only a
+applies wallpapers in the interactive session, and a Tauri 2 GUI (Microsoft
+Edge WebView2 hosting a static HTML/CSS/ES-module frontend) that is only a
 client. Closing the GUI never stops a running job.
 
 ```text
 +------------------+   named pipe    +-----------------------------+
 |  WallpaperAI.exe |<--\\.\pipe\--->| WallpaperAIService.exe      |
-|  (Slint GUI)     |  WallpaperAI   |  - job queue / runner       |
+|  (Tauri 2 GUI)   |  WallpaperAI   |  - job queue / runner       |
 +------------------+                |  - scheduler loop           |
                                     |  - SQLite history/schedules |
 +------------------+   same pipe    |  - settings, logs, status   |
@@ -34,7 +35,7 @@ client. Closing the GUI never stops a running job.
 | `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, random, interval), seasonal prompts, random category prompts. |
 | `wallpaper-service` | `WallpaperAIService.exe` | SCM service + `--console` mode, IPC server dispatch, job runner/queue, worker supervisor, scheduler loop, idle-generation loop, rotating logs, agent action queue. |
 | `wallpaper-agent` | `WallpaperAIUserAgent.exe` | Per-user interactive-session process: wallpaper application (`SystemParametersInfoW`), tray icon/menu, autostart via Run key, forwards tray actions to GUI/service. |
-| `wallpaper-gui` | `WallpaperAI.exe` | Slint UI; all data comes from the service over IPC. Single-instance mutex and activation events. |
+| `wallpaper-gui` | `WallpaperAI.exe` | Tauri 2 + WebView2 GUI; static ES-module frontend in `crates/wallpaper-gui/webui` embedded into the binary. All data comes from the service over IPC. Single-instance mutex and activation events. |
 
 The C++ engine lives under `inference/stable-diffusion.cpp` and is compiled to
 `engines/<backend>/` (`stable-diffusion.dll`, `vocab_data/`, plus `sd-cli.exe`
@@ -286,104 +287,122 @@ inference, or cloud API is part of the product.
 
 ## GUI (`WallpaperAI.exe`)
 
-- Slint 1.19 (software/renderer-independent; no OpenGL inference), main thread
-  runs the UI; two-thread Tokio runtime runs IPC calls and periodic refresh
-  (1.2 s) and forwards updates to the UI thread via a channel and `invoke_from_event_loop`.
-- Pure client: generation, scheduling, applying, history, models and settings
-  all go through `\\.\pipe\WallpaperAI`. It does not spawn inference. Closing
-  the window hides to the tray/background if `close_to_tray` is enabled; the
-  service keeps working either way.
-- **Offline tolerance**: if the service is stopped, missing or unreachable the
-  window still opens and stays interactive. `handle_offline` sets
-  `service-available = false`, shows the red-X "Service unavailable" card
-  (`danger-soft` background, `Icon` drawn with Slint path commands) with the
-  reason, sets the bottom strip to "backend offline — CPU/RAM/disk/GPU metrics
-  unavailable", and the backend loop keeps retrying; the first successful
-  status response sets `service-available = true`, removes the banner and
-  refreshes the strip without restarting the GUI.
-- **Backend monitor strip**: an always-visible, always-expanded panel at the
-  bottom of every page (no collapse/hide toggle; "Backend monitor" header plus
-  the metrics line, which wraps on narrow windows) shows
-  `format_app_metrics()` of `GetAppMetrics` — service/worker PIDs, CPU %, RAM
-  working set and private MB, on-disk GB/MB, read/write KB/s and GPU % with the
-  effective backend (e.g. `[vulkan]`/`[cpu]`) — refreshed every 1.2 s tick.
-  Offline, the same panel stays visible and reports the `backend offline` line.
-- **Window and chrome**: resizable Slint window with initial client size
-  1120×664 and minimum 1000×600; responsive layout; `PButton` widths follow
-  caption text; app icon embedded as a Win32 resource in all executables and
-  used as the window/taskbar icon (`assets\wallpaperai.ico` / `-256.png`).
-- Single instance via named mutex `Local\WallpaperAI.Gui`; activation events
-  `Local\WallpaperAI.GuiShow` / `Local\WallpaperAI.GuiQuit`.
-- Auto-start mode: `WallpaperAI.exe --autostart` (aliases `--minimized`,
-  `--hidden`) runs the event loop without showing the window; the tray's show
-  event (or a second launch) shows it. The HKLM Run entry is written for every
-  user by the installer and `scripts\create-backend-service.ps1`.
-- Settings include `cpu_cores` (CPU core selection, e.g. `0,2-5`),
-  `quiet_gpu_limit_mb` (quiet GPU cap) and `away_minutes` (presence boost
-  threshold). The Status page text shows the interactive user, lock state and
-  current background power policy from `ServiceStatus`.
-- Pages: Generate, Schedules, History, Settings, Status & Logs, Weather
-  (explicit placeholder), first-run welcome when no model is configured.
-  History rows show `Apply`, `Show`, `Save image` and red danger `Delete`;
-  Schedules `Delete` uses the same red danger style. Settings adds the
-  `Language` selector (`Auto`/`English`/`Русский`) and `History image limit`
-  field (`0 = unlimited`).
-- **Schedules page and dialog**: the page itself contains only the scheduler
-  header (status and `Pause`/`Resume`), a primary `New schedule` button and a
-  full-width scrollable list of schedule cards (name, mode badge, `Disabled`
-  badge when disabled, summary/next run, `Edit`/`Run`/red `Delete`); with no
-  schedules a centered empty-state card shows an icon, explanation and a
-  primary `New schedule` button. Create/edit use one in-window modal overlay
-  (centered panel, max width 760 px, 24 px margins, height-capped body with
-  scrolling while header/footer stay visible); the main UI is disabled and
-  backdrop clicks are blocked while it is open. `X`/`Cancel` close without
-  calling the service; validation and IPC errors are shown inline above the
-  footer (dialog stays open); a successful save closes the dialog, refreshes
-  the list and shows a toast. Fields are grouped as Time & mode (name,
-  six-mode switch, mode-specific fields; time for Once/Daily/Weekly, date for
-  Once, weekdays for Weekly, time + season for Seasonal, interval for
-  Interval/Random), Prompt (multiline prompt and negative prompt textareas),
-  Image parameters (width, height, steps + hint that empty uses Settings),
-  Model & backend (backend `Global`/`Auto`/`CPU`/`Vulkan`/`CUDA`,
-  full-width wrapping selectable model rows incl. Default, default-LoRA
-  checkbox or selectable adapter rows with weights) and Launch conditions
-  (enabled, quiet mode, apply as wallpaper, require desktop locked, require
-  idle with idle minutes shown only when enabled, max CPU %, min free RAM MB).
-  Existing schedule form state/callbacks and all scheduler/service/IPC/storage
-  semantics are reused unchanged; new strings are localized (RU/EN).
-- Windows 11 Fluent-style appearance with light and dark palettes switched at
-  runtime through the Slint `AppColors` global (`in-out` properties set from
-  Rust). `Settings.theme` is `system` (default), `light` or `dark`. `system`
-  follows `HKCU\...\Themes\Personalize\AppsUseLightTheme` and the user accent
-  color from `HKCU\...\DWM\AccentColor`, re-read on every GUI refresh tick
-  (1.2 s), so toggling Windows dark mode updates the window without a restart.
-- The Generate page is intentionally minimal: large preview card with in-card
-  progress/Cancel only while a job is active, one compact action row, and a
-  prompt card (multiline prompt textarea that auto-grows smoothly from 56 to
-  120 px and then scrolls internally with cursor-follow and wheel, a
-  fixed-height negative prompt textarea, one-line quick settings, Generate).
-  Backend, sampler, quiet mode and model/device links are collapsed behind
-  "Advanced"; the job queue lives on Status & Logs. Generation logic and the
-  backend are unchanged.
-- **Localization**: UI literals in `appwindow.slint` are wrapped in `@tr(...)`
-  and compiled with bundled gettext catalogues by `slint-build`
-  (`with_bundled_translations("translations")`). The Russian catalogue
-  (`translations/ru/LC_MESSAGES/wallpaper-gui.po`, 229 entries under
-  `msgctxt "AppWindow"`) is built into the GUI binary. At startup, on settings
-  load and after settings save, the GUI resolves `Settings.language` (`auto`,
-  `en`, `ru`): `auto` calls `GetUserDefaultUILanguage` and maps primary
-  language id `0x19` (Russian) to `ru`, all other display languages to `en`.
-  `slint::select_bundled_translation("en"|"ru")` switches Slint strings and the
-  UI re-renders; Rust-authored dynamic strings (toasts, statuses, validation
-  errors, dialog captions) go through `i18n.rs` (`Lang`, `tr`, `tr_fmt` with
-  named `{placeholder}` substitution) and fall back to English for unknown
-  text.
-- **Save image / delete styling**: the Preview card and every History row have
-  a `Save image` button that opens a native save dialog (`rfd::FileDialog`,
-  localized title and filters), creates the destination folder and copies the
-  source PNG bytes with `std::fs::copy` (appending `.png` only when the chosen
-  filename has no extension); cancelling does nothing. `PButton` has a `danger`
-  (red) style used by History and Schedules `Delete` buttons.
+- **Stack**: Tauri 2 on Microsoft Edge WebView2, hosting a static,
+  framework-free HTML5/CSS3/ES-module frontend. The Rust side
+  (`crates/wallpaper-gui/src/main.rs`) is a thin bridge: it never renders UI
+  and keeps no business state. All views, state, polling, form validation and
+  localization live in `crates/wallpaper-gui/webui/`; all business logic lives
+  in the service. `tauri.conf.json` (`frontendDist: "webui"`,
+  `withGlobalTauri: true`, identifier `ai.wallpaper.desktop`) and
+  `capabilities/default.json` (`core:default` only) require no Node.js,
+  bundler, CDN or network access at build or run time. The assets are embedded
+  into the binary by Tauri's `custom-protocol` feature, enabled by default in
+  `crates/wallpaper-gui/Cargo.toml`, so a plain `cargo build --workspace`
+  produces a self-contained executable (Tauri 2 requires Rust 1.92 or newer).
+- **Rust bridge commands** (`#[tauri::command]`, called from JS through
+  `window.__TAURI__.core.invoke`): `ipc` (forwards one JSON `Request` frame
+  over `\\.\pipe\WallpaperAI` with a clamped timeout and returns the `Response`
+  frame), `bootstrap`, `app_ready`, `quit_app`, `set_close_to_tray`,
+  `window_action` (minimize / maximize / close / start_drag / state),
+  `service_state`, `start_service`, `ensure_agent`, `pick_file`, `save_image`,
+  `copy_text`, `copy_image`, `open_path`. Errors are returned as
+  `unavailable|timeout|service:<msg>|invalid:<msg>|protocol:<msg>`. Native
+  file dialogs use `rfd`, the clipboard uses `arboard`, revealing files uses
+  Explorer. The Tauri event system and JS window API are not exposed.
+- **Images**: a custom `wallpaper` URI protocol serves validated local files
+  to the webview as `http://wallpaper.localhost/<hex-encoded UTF-8 path>`
+  (the CSP `img-src` allows only `'self'`, `data:`, `blob:` and that origin).
+  `?w=<64..2048>` returns a cached JPEG thumbnail (aspect preserved, longest
+  side `w`, `Cache-Control: public, max-age=86400`) generated with
+  `image::open().thumbnail().write_to(JPEG)`; full images are sent `no-cache`
+  and errors `no-store`. Image previews never load remote resources.
+- **Window and chrome**: single frameless, resizable window (1440×900 initial,
+  560×360 minimum) with a custom HTML title bar (brand, current page name,
+  service status pill, command palette button, minimize / maximize / close).
+  The icon is `crates/wallpaper-gui/icons/icon.ico`. Closing the window hides
+  it to the tray when `close_to_tray` is enabled; the service keeps working
+  either way. `--autostart`, `--minimized` and `--hidden` start the window
+  hidden until the tray's show event or a second launch.
+- **Single instance**: named mutex `Local\WallpaperAI.Gui`; a second launch
+  signals `Local\WallpaperAI.GuiShow` and exits; `Local\WallpaperAI.GuiQuit`
+  asks the running instance to leave the tray and exit.
+- **Frontend layout** (`crates/wallpaper-gui/webui/`): `index.html` + classic
+  `boot.js` fallback + module `js/app.js`. Core modules: `api.js` (invoke
+  wrapper and error humanization), `store.js` (single state object,
+  `subscribe`, events, `localStorage` UI preferences under
+  `wallpaperai.ui.v2`, `sessionStorage` helpers), `router.js` (7 pages),
+  `actions.js` (polling, settings, wallpaper apply, save helpers), `ui.js`
+  (toasts, modals, drawers, confirm dialogs, menus, tooltips, clipboard and
+  folder helpers), `components.js` (searchable select, tabs, segmented
+  control, switches, range fill), `i18n.js`, `format.js`, `icons.js` (inline
+  SVG sprite generated from `icons.svg`, 270 symbols). Each page is a
+  self-contained module in `js/pages/` with optional styles in
+  `styles/pages/`: `studio`, `history`, `schedules`, `settings`, `activity`,
+  `setup`, `weather`. The design system lives in `styles/tokens.css` (warm
+  paper light / deep ink dark themes, ember accent `#ff5c2b`, iris `#7557f0`),
+  `base.css`, `components.css` and `shell.css`.
+- **Pages**:
+  - **Studio** — the generation workspace: model selector (default from
+    Settings or a specific ready model), live job status with progress and
+    ETA, large Generate button (`Ctrl+Enter`), 16:9 stage with the latest or
+    selected preview, corner tools (fullscreen lightbox, details, reveal in
+    folder), caption with prompt and tags, action bar (Set as wallpaper, Save
+    a copy, copy image, copy prompt, details, folder, Generate again),
+    auto-growing prompt composer with optional negative prompt and idea chips,
+    collapsible parameter inspector (Size presets / width / height / swap,
+    Steps, CFG, Seed, Sampler, Scheduler, backend, detected devices, LoRA
+    selection up to 16 with weights, Quiet mode, Fit to desktop, Allow
+    upscaling) and a Recent strip. Client-side validation mirrors
+    `GenerationParams::validate` (prompt required, 8000 UTF-8 bytes per
+    prompt, 64–8192 multiples of 8, 4096×4096 area cap, 1–150 steps, CFG
+    0–30, LoRA weight −4..4, at most 16 LoRAs) and shows inline errors.
+  - **History** — gallery of generated wallpapers with debounced text search,
+    period and backend filters, adjustable thumbnail size, hover actions,
+    details panel and a full-window lightbox with previous/next navigation,
+    apply, save, copy, reveal, delete and a "Use parameters in Studio"
+    hand-off. Deletion goes through `DELETE_HISTORY`.
+  - **Schedules** — list of schedules with enable switch, next/last run,
+    pause/resume all, run now, and a right-side drawer editor covering all six
+    modes (`once`, `daily`, `weekly`, `seasonal`, `random`, `interval`) with
+    date, time and weekday controls, prompt / negative prompt, parameter
+    overrides, model/backend/LoRA overrides and launch conditions (idle, lock,
+    CPU/RAM thresholds, quiet mode, apply wallpaper).
+  - **Activity** — Overview (service, worker, scheduler and agent status, job
+    counters, system and app resource monitors), Queue (running and queued
+    jobs with progress, cancel, retry and remove actions) and Logs (live-tail
+    console with follow mode, copy, refresh and open-folder actions).
+  - **Settings** — 11 categories (General, Appearance, Models, LoRA,
+    Generation, Wallpaper, Performance, Background, Storage, Advanced, About)
+    with collapsible advanced groups, dirty tracking and a sticky save bar,
+    live theme preview, model import/probe/removal, LoRA import/removal and
+    restart onboarding.
+  - **Setup** — three-step onboarding (language, model import, parameters)
+    shown while `first_run_done` is false; **Weather** — an explicit,
+    non-interactive placeholder for planned weather scenes.
+- **State and polling**: the frontend owns all UI state. A global 1.2 s tick
+  calls `GET_STATUS` + `GET_JOBS`; every 5th tick refreshes schedules,
+  monitors, logs, system/app metrics and the Windows service state; every
+  15th tick refreshes models, LoRAs and history. Job completion and failure
+  are derived from the polled status/jobs and surface as toasts, previews and
+  history updates. Service and agent reconnection retries are throttled
+  (15 s / 8 s). When the service is unreachable the UI stays interactive,
+  shows an offline banner and disables service-dependent actions, resuming
+  automatically on the next successful response.
+- **Localization and themes**: `i18n.js` registers a `common` namespace plus
+  one namespace per page, each with complete English and Russian bundles
+  (navigation, validation, toasts, dialogs and empty states).
+  `Settings.language` (`auto`, `en`, `ru`) resolves `auto` through
+  `api.systemLanguage()`; switching language re-renders the current page
+  without a restart and updates `<html lang>`. Dates and numbers are formatted
+  with `Intl` for the active locale. `Settings.theme` (`system`, `light`,
+  `dark`) is applied through `<html data-theme>`; `system` follows Windows
+  `AppsUseLightTheme` from the periodic settings/status refreshes, so toggling
+  Windows dark mode updates the window without a restart.
+- **Save image / delete**: "Save a copy" invokes the bridge `save_image`
+  command (`rfd` native save dialog with a PNG filter, creating the target
+  folder and appending `.png` only when the chosen name has no extension);
+  confirm dialogs guard destructive actions (history and schedule deletion);
+  toasts report success or the humanized error.
 - **History retention**: `Settings.history_limit` (default 100, `0` =
   unlimited, sanitized to `0..=100000`) caps retained history.
   `Db::prune_history(keep)` removes rows beyond the newest `keep` ordered by
@@ -391,11 +410,8 @@ inference, or cloud API is part of the product.
   `AppState::enforce_history_limit()` deletes their files only when the stored
   path is under `images_dir()` and logs the count. It runs at service startup,
   in `update_settings`, and after `runner::complete_job` writes a history
-  record. Saving/reloading settings makes the GUI refresh History and clear the
-  preview if its image file was removed.
-- Preview images and history thumbnails are decoded to raw RGBA on a worker and
-  converted to Slint images on the UI thread; only validated local file paths
-  cross the pipe. Image preview panes never load remote resources.
+  record; the GUI refreshes History on the next poll and falls back to a newer
+  preview if the shown image was removed.
 
 ## Scheduler
 

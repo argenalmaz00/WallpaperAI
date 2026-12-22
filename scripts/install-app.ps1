@@ -23,6 +23,11 @@
     Running clients are stopped before files are replaced. User data
     (%LocalAppData%\WallpaperAI) and logs are kept across upgrades.
 
+    The GUI (WallpaperAI.exe) is a Tauri 2 application and needs the Microsoft
+    Edge WebView2 Runtime. If the runtime is missing, the script runs the
+    Evergreen bootstrapper (redist\MicrosoftEdgeWebView2Setup.exe) with
+    /silent /install; the runtime is never removed on uninstall.
+
 .PARAMETER SourceDir
     Prepared distribution folder. Defaults to <repo>\dist\WallpaperAI.
 
@@ -86,6 +91,38 @@ if ($srcFull -ieq $dstFull) { throw 'SourceDir and InstallDir must be different 
 Write-Host "Installing Wallpaper AI from: $srcFull"
 Write-Host "Install folder: $dstFull"
 
+# ---- Microsoft Edge WebView2 Runtime (required by the Tauri 2 GUI) ----
+function Test-WebView2Installed {
+    $guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    $keys = @(
+        "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid",
+        "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$guid"
+    )
+    foreach ($key in $keys) {
+        $pv = (Get-ItemProperty -Path $key -Name 'pv' -ErrorAction SilentlyContinue).pv
+        if ($pv -and $pv -ne '0.0.0.0') { return $true }
+    }
+    return $false
+}
+if (-not (Test-WebView2Installed)) {
+    $bootstrappers = @(
+        (Join-Path $srcFull 'redist\MicrosoftEdgeWebView2Setup.exe'),
+        (Join-Path $Root 'installer\redist\MicrosoftEdgeWebView2Setup.exe')
+    )
+    $bootstrapper = $bootstrappers | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($bootstrapper) {
+        Write-Host "WebView2 Runtime is missing; installing from $bootstrapper ..."
+        Start-Process -FilePath $bootstrapper -ArgumentList '/silent', '/install' -Wait -WindowStyle Hidden
+    }
+    if (-not (Test-WebView2Installed)) {
+        throw 'Microsoft Edge WebView2 Runtime is required. Install the Evergreen WebView2 Runtime from Microsoft (or place MicrosoftEdgeWebView2Setup.exe in redist\) and run install-app.ps1 again.'
+    }
+    Write-Host 'WebView2 Runtime installed.'
+} else {
+    Write-Host 'WebView2 Runtime: already installed.'
+}
+
 # ---- Stop running backend/clients so files can be replaced ----
 & sc.exe stop WallpaperAIService 2>$null | Out-Null
 for ($i = 0; $i -lt 40; $i++) {
@@ -110,7 +147,7 @@ New-Item -ItemType Directory -Force -Path $dstFull | Out-Null
 foreach ($exe in @('WallpaperAI.exe', 'WallpaperAIService.exe', 'WallpaperAIUserAgent.exe', 'WallpaperAIInferenceWorker.exe')) {
     Copy-Item (Join-Path $srcFull $exe) (Join-Path $dstFull $exe) -Force
 }
-foreach ($dir in @('engines', 'tools')) {
+foreach ($dir in @('engines', 'tools', 'redist')) {
     $from = Join-Path $srcFull $dir
     if (Test-Path $from) {
         # Replace the directory instead of Copy-Item into an existing target:

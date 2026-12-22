@@ -274,12 +274,13 @@ claims of failure or success.
   while a user is signed in. Battery policy (`Pause schedules on battery`)
   still postpones schedules by 10 minutes. A condition that remains false is
   never bypassed.
-- **Schedule dialog**: creating and editing a schedule happens in an in-window
-  Slint modal overlay, not in a separate OS window (it cannot be moved outside
-  the main window). Time and date are plain text fields; there are no native
-  time-picker/date-picker controls. Dialog layout at the supported sizes and
-  languages (1120×664 and 1000×600, RU/EN) is checked manually rather than by
-  automated layout assertions.
+- **Schedule drawer**: creating and editing a schedule happens in an in-app
+  right-side drawer rendered by the GUI webview, not in a separate OS window.
+  Date, time and weekday controls are HTML form inputs inside the drawer, so
+  nothing depends on OS picker dialogs. Layouts were checked with automated
+  mock-browser sweeps at 1280×720–3840×2160 and 100–200% scaling in RU/EN and
+  both themes; the packaged Tauri build on a real DPI-scaled desktop was not
+  exercised in this environment.
 - **Lock-triggered background generation** (`Generate when the desktop gets
   locked`) fires from a real unlocked→locked transition reported by the
   presence snapshot, after the same pre-checks as idle generation (user signed
@@ -313,26 +314,28 @@ claims of failure or success.
   with mouse clicks and window screenshots (including the tray icon bitmap,
   left-click show and the three-item context menu where the session allowed
   automation; see `docs/TEST_RESULTS.md`).
-- The GUI is a Slint desktop window; it relies on the OS for window chrome and
-  DPI scaling. The main window is resizable (initial client size 1120×664,
-  minimum 1000×600; Win32 window style includes `WS_THICKFRAME` and the
-  maximize/minimize boxes) and lays out its content responsively; the Backend
-  monitor strip is always visible and expanded (no collapse/hide toggle) and
-  its metrics line wraps. Resizing was verified programmatically (1320×700)
-  and the minimum size with a simulated mouse drag to 800×500 stopping at
-  1016×639 window size (1000×600 client); per-monitor DPI scaling and
-  high-contrast themes were not exercised. Accessibility (screen readers) and
-  keyboard navigation were not tested.
-- All five executables (GUI, service, agent, worker, installer) embed the
-  application icon as a Win32 icon resource (multi-size ICO 16–256 px) and the
-  GUI also uses the 256 px PNG as its Slint window icon; title-bar and
-  extracted-resource icons were verified on the installed build. Windows may
-  cache stale taskbar/Explorer icons for the same path after an upgrade, in
-  which case Explorer or the icon cache needs a refresh.
-- Theme support covers standard light/dark Windows modes and the DWM accent
-  color. Windows Contrast Themes (high contrast) and "Show accent color on
-  title bars" are not specifically handled; the window title bar stays on the
-  renderer/OS default while the client area follows the theme.
+- The GUI is a Tauri 2 window hosted by the Microsoft Edge WebView2 Runtime
+  with a frameless window and a custom HTML titlebar. The main window is
+  resizable (initial 1440×900, minimum 560×360) and lays out its pages
+  responsively. WebView2 is a hard runtime dependency: the Inno Setup installer
+  checks for the Evergreen Runtime and installs it from the staged
+  `redist\MicrosoftEdgeWebview2Setup.exe` when missing (otherwise it aborts
+  with instructions); without WebView2 the app cannot open its window. The UI
+  was exercised in a mock-browser harness (Playwright Chromium) at 1280×720,
+  1366×768, 1920×1080, 2560×1440, 3840×2160 and at 150%/200% equivalent
+  viewports (1092×614, 960×540) in RU/EN and light/dark: no horizontal
+  overflow, clipped text or console errors were found. The packaged Tauri
+  binary, real per-monitor DPI scaling, Windows Contrast Themes and
+  screen-reader accessibility were not exercised here.
+- All application executables (GUI, service, agent, worker, installer) embed
+  the application icon as a Win32 icon resource (multi-size ICO 16–256 px);
+  the Tauri window/taskbar icon uses `crates\wallpaper-gui\icons\icon.ico`.
+  Windows may cache stale taskbar/Explorer icons for the same path after an
+  upgrade, in which case Explorer or the icon cache needs a refresh.
+- Theme support covers the in-app System / Light / Dark setting (System
+  follows the Windows `AppsUseLightTheme` value). Windows Contrast Themes
+  (high contrast) and the DWM accent color on title bars are not specifically
+  handled; the custom HTML titlebar follows the in-app theme tokens.
 - The GUI follows the Windows "app mode" (`AppsUseLightTheme`), not the
   separate "Windows mode" (`SystemUsesLightTheme`) setting.
 
@@ -389,23 +392,26 @@ claims of failure or success.
 ## Localization, Save image and history retention
 
 - **GUI localization (`Settings.language`, default `auto`)** ships only
-  English and Russian. `auto` reads `GetUserDefaultUILanguage` at GUI startup
-  and when settings are loaded/saved, mapping only the Russian primary language
-  id `0x19` to Russian; every other Windows display language falls back to
+  English and Russian. `auto` resolves the Windows display language through the
+  GUI bridge (`api.systemLanguage()`) when the app loads or language settings
+  change, mapping Russian (`ru`) to Russian and every other language to
   English. Changing the Windows display language while the GUI is running is
-  not picked up until the GUI restarts or settings are reloaded. Russian
-  coverage is the bundled Slint catalogue (229 entries) plus the Rust string
-  table (`i18n.rs`) for GUI-generated toasts/validation/status text; unknown
-  Rust strings fall back to English, and placeholder substitution uses simple
-  `{name}` replacement without plural or grammatical rules. The agent's tray
-  menu and native Windows toast titles/statuses, service logs and CLI output,
-  engine errors received verbatim, and the Inno Setup installer remain
-  English-only. Native Windows file dialogs follow the OS display language,
-  not the in-app language selector. Only Russian and English were exercised;
-  other Windows UI languages, mixed language packs and translated layouts were
-  not tested. Native toast end-to-end notes are in the section above.
-- **Save image** copies the source PNG bytes with `std::fs::copy` to the path
-  chosen in the native save dialog; it does not transcode. Selecting the JPEG
+  not picked up until the app restarts or settings are reloaded. Russian
+  coverage comes from hand-written `en`/`ru` bundles in
+  `crates\wallpaper-gui\webui\js\` (`common` plus one namespace per page, in
+  `i18n.js` and `js\pages\*.js`) covering navigation, pages, dialogs, toasts,
+  validation and empty states; unknown keys fall back to English, and
+  placeholder substitution is simple `{name}` replacement without plural or
+  grammatical rules. Switching the language re-renders the current page
+  without a restart. The agent's tray menu and native Windows toast
+  titles/statuses, service logs and CLI output, engine errors received
+  verbatim, and the Inno Setup installer remain English-only. Native Windows
+  file dialogs follow the OS display language, not the in-app language
+  selector. Only Russian and English were exercised; other Windows UI
+  languages, mixed language packs and translated layouts were not tested.
+- **Save image** calls the GUI bridge's `save_image` command, which copies the
+  source PNG bytes with `std::fs::copy` to the path chosen in the native save
+  dialog (`rfd`); it does not transcode. Selecting the JPEG
   filter only changes the suggested/destination extension — the resulting file
   still contains PNG bytes. If the chosen filename has no extension `.png` is
   appended; the destination folder is created if needed, and overwrite
@@ -524,8 +530,11 @@ claims of failure or success.
   `installer\WallpaperAI.iss` (`skipifsourcedoesntexist`), so a build without a
   staged CUDA engine installs only the engines present in `dist\WallpaperAI`.
 - A `LICENSE.txt` for the application itself is not provided; third-party
-  licenses (stable-diffusion.cpp, ggml, Rust crates, Slint, Inno Setup) apply to
-  their respective components.
+  licenses (stable-diffusion.cpp, ggml, Rust crates, Tauri, Inno Setup) apply to
+  their respective components. The Microsoft Edge WebView2 Runtime is a
+  separate Microsoft prerequisite and is not redistributed with the app; the
+  installer only runs Microsoft's Evergreen bootstrapper (staged in
+  `dist\WallpaperAI\redist`) when the runtime is missing.
 
 ## UI defects found by the isolated click-through UI test (20.12.2026) — fixed and verified
 

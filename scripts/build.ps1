@@ -9,10 +9,15 @@
       1. Verify build tools (Rust/Cargo, CMake/Ninja or MSVC, Python, Inno Setup).
       2. Detect available inference backends (CPU / CUDA / Vulkan).
       3. Build or stage the C++ engine(s) into engines\<backend>\.
-      4. Build the Rust workspace in release mode (service, worker, agent, GUI, CLI).
+      4. Build the Rust workspace in release mode (service, worker, agent, Tauri 2
+         GUI, CLI). The GUI is a Tauri 2 + WebView2 application whose HTML/CSS/JS
+         frontend (crates\wallpaper-gui\webui) is embedded into WallpaperAI.exe;
+         no Node.js or bundler is needed. Tauri 2 requires Rust 1.92 or newer.
       5. Run Rust unit tests and the integration smoke test script.
       6. Stage dist\WallpaperAI and compile installer\WallpaperAI.iss into
-         dist\WallpaperAI-Setup.exe.
+         dist\WallpaperAI-Setup.exe. If installer\redist\MicrosoftEdgeWebView2Setup.exe
+         (the Evergreen WebView2 bootstrapper) is present it is staged into
+         redist\ so the installer can add the WebView2 Runtime when missing.
 
     CUDA/Vulkan are optional: a CPU-only build never requires the CUDA Toolkit
     or the Vulkan SDK.
@@ -97,7 +102,16 @@ $cargo = Get-Command cargo -ErrorAction SilentlyContinue
 if (-not $cargo) { throw 'cargo was not found in PATH. Install Rust (https://rustup.rs) with the MSVC toolchain.' }
 $rustc = Get-Command rustc -ErrorAction SilentlyContinue
 Write-Ok ("cargo: " + (& cargo --version 2>$null))
-if ($rustc) { Write-Ok ("rustc: " + (& rustc --version 2>$null)) }
+if ($rustc) {
+    $rv = (& rustc --version 2>$null)
+    Write-Ok ("rustc: " + $rv)
+    if ("$rv" -match 'rustc (\d+)\.(\d+)') {
+        $rMajor = [int]$Matches[1]; $rMinor = [int]$Matches[2]
+        if ($rMajor -lt 1 -or ($rMajor -eq 1 -and $rMinor -lt 92)) {
+            Write-Warn2 'Tauri 2 requires Rust 1.92 or newer; run: rustup update stable'
+        }
+    }
+}
 
 $git = Get-Command git -ErrorAction SilentlyContinue
 if ($git) { Write-Ok ("git: " + (& git --version 2>$null)) } else { Write-Warn2 'git not found (only needed to re-clone stable-diffusion.cpp)' }
@@ -231,6 +245,17 @@ foreach ($doc in @('README.md', 'LICENSE.txt')) {
     $srcDoc = Join-Path $Root "docs\$doc"
     if ($doc -eq 'LICENSE.txt') { $srcDoc = Join-Path $Root 'LICENSE.txt' }
     if (Test-Path $srcDoc) { Copy-Item $srcDoc (Join-Path $dist $doc) -Force }
+}
+# WebView2 Evergreen bootstrapper (optional): lets the Inno Setup installer add
+# the Microsoft Edge WebView2 Runtime on machines where it is missing.
+$wv2Bootstrapper = Join-Path $Root 'installer\redist\MicrosoftEdgeWebView2Setup.exe'
+if (Test-Path $wv2Bootstrapper) {
+    $redistDir = Join-Path $dist 'redist'
+    New-Item -ItemType Directory -Force -Path $redistDir | Out-Null
+    Copy-Item $wv2Bootstrapper (Join-Path $redistDir 'MicrosoftEdgeWebView2Setup.exe') -Force
+    Write-Ok 'Staged WebView2 Evergreen bootstrapper (redist\MicrosoftEdgeWebView2Setup.exe)'
+} else {
+    Write-Warn2 'installer\redist\MicrosoftEdgeWebView2Setup.exe not found: the installer will require the WebView2 Runtime to be already present. Place the Evergreen bootstrapper there to bundle it.'
 }
 Write-Ok "dist\WallpaperAI staged ($((Get-ChildItem $dist -Recurse -File | Measure-Object).Count) files)"
 
