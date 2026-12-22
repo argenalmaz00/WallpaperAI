@@ -16,6 +16,8 @@ pub struct AppState {
     pub inner: Mutex<Inner>,
     pub job_tx: mpsc::UnboundedSender<JobCommand>,
     pub user_data: PathBuf,
+    /// Folder where generated images are written (`Pictures\Wallpaper AI`).
+    pub images_dir: PathBuf,
     pub sys: Mutex<sysinfo::SystemSampler>,
     pub app_metrics: Mutex<crate::appmetrics::AppMetricsSampler>,
     pub probe_cache: crate::winsession::ProbeCache,
@@ -123,6 +125,13 @@ impl AppState {
         for d in ["models", "loras", "images", "logs", "tmp"] {
             let _ = std::fs::create_dir_all(user_data.join(d));
         }
+        let images_dir = paths::images_dir();
+        if let Err(e) = std::fs::create_dir_all(&images_dir) {
+            tracing::warn!(
+                "Could not create images folder {}: {e}",
+                images_dir.display()
+            );
+        }
         let settings_path = user_data.join("settings.json");
         let mut store = if settings_path.exists() {
             SettingsStore::load_from(settings_path)
@@ -144,6 +153,7 @@ impl AppState {
             inner: Mutex::new(Inner::default()),
             job_tx,
             user_data: user_data.clone(),
+            images_dir,
             sys: Mutex::new(sysinfo::SystemSampler::new()),
             app_metrics: Mutex::new(app_metrics),
             probe_cache: Mutex::new(std::collections::HashMap::new()),
@@ -282,7 +292,33 @@ impl AppState {
     }
 
     pub fn images_dir(&self) -> PathBuf {
-        self.user_data.join("images")
+        self.images_dir.clone()
+    }
+
+    /// Scan the current models and LoRAs folders for files added outside the
+    /// Import flow (for example copied in with Explorer). New entries are
+    /// registered as `unverified`; the first model also becomes the default
+    /// when none is selected yet. Returns `(new_models, new_loras)`.
+    pub fn rescan_library(&self) -> (usize, usize) {
+        let before_models = self.db.list_models().len();
+        let before_loras = self.db.list_loras().len();
+        self.scan_models_dir(&self.models_dir());
+        self.scan_loras_dir(&self.loras_dir());
+        let after_models = self.db.list_models().len();
+        let after_loras = self.db.list_loras().len();
+        let new_models = after_models.saturating_sub(before_models);
+        let new_loras = after_loras.saturating_sub(before_loras);
+        if new_models > 0 {
+            let mut store = self.settings.lock().unwrap().clone();
+            self.ensure_default_model(&mut store);
+        }
+        if new_models > 0 || new_loras > 0 {
+            self.refresh_summaries();
+            tracing::info!(
+                "Library folder scan found {new_models} new model(s) and {new_loras} new LoRA(s)"
+            );
+        }
+        (new_models, new_loras)
     }
 
     pub fn logs_dir(&self) -> PathBuf {

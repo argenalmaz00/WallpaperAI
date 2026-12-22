@@ -779,9 +779,14 @@ async fn run_job(
     );
 
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let output_path: PathBuf = state
-        .images_dir()
-        .join(format!("wallpaper-{stamp}-{}.png", short_id()));
+    let output_dir = state.images_dir();
+    if let Err(e) = std::fs::create_dir_all(&output_dir) {
+        tracing::warn!(
+            "Could not create output folder {}: {e}",
+            output_dir.display()
+        );
+    }
+    let output_path: PathBuf = output_dir.join(format!("wallpaper-{stamp}-{}.png", short_id()));
 
     set_worker_status(state, |s| {
         s.stage = "loading".into();

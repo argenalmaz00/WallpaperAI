@@ -163,8 +163,37 @@ pub fn loras_dir() -> PathBuf {
     user_data_dir().join("loras")
 }
 
+/// Default folder for generated wallpapers:
+/// `C:\Users\<user>\Pictures\Wallpaper AI`.
+///
+/// The service resolves the interactive user's profile when it runs in
+/// session 0, so both the service and the GUI agree on the same folder.
+/// `WALLPAPER_AI_DATA_DIR` (tests, isolated profiles) keeps generated images
+/// under `<override>\images` so automated runs never touch the real Pictures
+/// folder.
 pub fn images_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("WALLPAPER_AI_DATA_DIR") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p).join("images");
+        }
+    }
+    if let Some(pictures) = user_pictures_dir() {
+        return pictures.join("Wallpaper AI");
+    }
     user_data_dir().join("images")
+}
+
+/// The current user's `Pictures` folder (`%USERPROFILE%\Pictures`).
+fn user_pictures_dir() -> Option<PathBuf> {
+    if is_session_zero() {
+        return unsafe { console_user_profile() }.map(|profile| profile.join("Pictures"));
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        if !profile.trim().is_empty() {
+            return Some(PathBuf::from(profile).join("Pictures"));
+        }
+    }
+    None
 }
 
 pub fn user_logs_dir() -> PathBuf {

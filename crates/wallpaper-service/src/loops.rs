@@ -27,6 +27,7 @@ const LOCK_COOLDOWN_SECS: u64 = 5 * 60;
 
 pub async fn run_background_loops(state: Arc<AppState>) {
     let mut last_sched_tick = Instant::now() - Duration::from_secs(60);
+    let mut last_library_scan = Instant::now();
     let mut rotation_anchor = Instant::now();
     let mut idle_since: Option<Instant> = None;
     let mut idle_next_allowed = Instant::now();
@@ -51,6 +52,14 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         let metrics = tokio::task::spawn_blocking(move || sys_state.sys.lock().unwrap().sample())
             .await
             .unwrap_or_default();
+        // ---- models / LoRAs folder auto-discovery ----
+        // Files copied into the library folders with Explorer show up without
+        // going through Import (GET_MODELS/GET_LORAS also rescan on demand).
+        if last_library_scan.elapsed() >= Duration::from_secs(10) {
+            last_library_scan = Instant::now();
+            let scan_state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || scan_state.rescan_library()).await;
+        }
         let (paused, busy) = {
             let inner = state.inner.lock().unwrap();
             (inner.scheduler_paused, inner.active.is_some() || !inner.queue.is_empty())

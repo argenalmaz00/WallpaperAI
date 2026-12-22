@@ -69,9 +69,10 @@ Name: "{commonappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
 ; Per-user data directories for the installing user. Never removed on uninstall.
 Name: "{localappdata}\WallpaperAI"; Flags: uninsneveruninstall
 Name: "{localappdata}\WallpaperAI\models"; Flags: uninsneveruninstall
-Name: "{localappdata}\WallpaperAI\images"; Flags: uninsneveruninstall
 Name: "{localappdata}\WallpaperAI\logs"; Flags: uninsneveruninstall
 Name: "{localappdata}\WallpaperAI\tmp"; Flags: uninsneveruninstall
+; Default generated-image folder (C:\Users\<user>\Pictures\Wallpaper AI).
+Name: "{%USERPROFILE}\Pictures\Wallpaper AI"; Flags: uninsneveruninstall
 
 [Icons]
 ; The Start Menu shortcut carries System.AppUserModel.ID; Windows requires

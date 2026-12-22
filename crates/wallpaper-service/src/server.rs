@@ -92,10 +92,16 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
                 Err(e) => Response::error("metrics", format!("App metrics failed: {e}")),
             }
         }
-        Request::GetModels => Response::Models {
-            models: state.db.list_models(),
-            models_dir: state.models_dir().to_string_lossy().to_string(),
-        },
+        Request::GetModels => {
+            // Pick up model files dropped into the models folder outside the
+            // Import flow before answering every catalog refresh.
+            let scan_state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || scan_state.rescan_library()).await;
+            Response::Models {
+                models: state.db.list_models(),
+                models_dir: state.models_dir().to_string_lossy().to_string(),
+            }
+        }
         Request::ImportModel { path, copy_to_library } => {
             import_model(state, &path, copy_to_library).await
         }
@@ -357,6 +363,9 @@ fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monit
 }
 
 fn loras_response(state: &Arc<AppState>) -> Response {
+    // LoRA files copied into the loras folder outside Import are discovered
+    // on every list request.
+    state.rescan_library();
     Response::Loras {
         loras: state.db.list_loras(),
         loras_dir: state.loras_dir().to_string_lossy().to_string(),

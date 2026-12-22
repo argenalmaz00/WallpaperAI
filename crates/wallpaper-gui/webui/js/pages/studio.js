@@ -50,6 +50,7 @@ register('studio', {
     'stage.missing': 'Image file not found',
     'stage.missingHint': 'It may have been moved or deleted from the images folder.',
     'stage.rendering': 'Rendering',
+    'stage.magicTitle': 'Weaving magic…',
     'stage.starting': 'Starting the worker…',
     'stage.loading': 'Loading the model…',
     'stage.sampling': 'Sampling step {step} of {total}',
@@ -230,6 +231,7 @@ register('studio', {
     'stage.missing': 'Файл изображения не найден',
     'stage.missingHint': 'Возможно, его переместили или удалили из папки с изображениями.',
     'stage.rendering': 'Рендеринг',
+    'stage.magicTitle': 'Творим магию…',
     'stage.starting': 'Запуск воркера…',
     'stage.loading': 'Загрузка модели…',
     'stage.sampling': 'Шаг {step} из {total}',
@@ -659,14 +661,40 @@ function missingStageHtml() {
     </div>`;
 }
 
+const MAGIC_SPARKS = [
+  [8, 22, 0, 3.4, 1.15], [17, 68, -0.8, 2.8, 0.8], [27, 14, -1.6, 3.8, 0.9],
+  [76, 18, -0.4, 3.1, 1.1], [88, 40, -1.2, 4.0, 0.75], [91, 74, -2.0, 2.9, 1.0],
+  [70, 84, -0.6, 3.5, 0.7], [24, 86, -1.4, 3.3, 0.85], [48, 8, -2.4, 4.2, 0.65],
+  [62, 30, -1.0, 2.6, 0.6],
+];
+const MAGIC_MOTES = [
+  [12, 0, 7, 5], [24, 2.2, 9, 6], [37, 4.1, 8, -4], [51, 1.4, 10, 7],
+  [64, 3.2, 7.5, -6], [78, 0.6, 9.5, 5], [88, 4.6, 8.2, -3], [44, 5.2, 7.8, 4],
+];
+
 function generatingStageHtml(active) {
   const info = jobProgress(active);
   const prompt = String((active.params && active.params.prompt) || form.prompt || '').trim();
+  const sparks = MAGIC_SPARKS.map(([x, y, d, t, s]) => `<i style="--x:${x}%;--y:${y}%;--d:${d}s;--t:${t}s;--s:${s}"></i>`).join('');
+  const motes = MAGIC_MOTES.map(([x, d, t, dx]) => `<i style="--x:${x}%;--d:${d}s;--t:${t}s;--dx:${dx}px"></i>`).join('');
   return `
     <div class="studio-stage is-generating" data-stage="generating">
+      <div class="studio-magic" aria-hidden="true">
+        <div class="studio-magic-aurora"><i></i><i></i><i></i><i></i></div>
+        <div class="studio-magic-stars"></div>
+        <div class="studio-magic-rays"></div>
+        <div class="studio-magic-sparks">${sparks}</div>
+        <div class="studio-magic-motes">${motes}</div>
+        <div class="studio-magic-veil"></div>
+      </div>
       <div class="studio-gen">
-        <div class="studio-orb" aria-hidden="true"><i></i><i></i><i></i>${icon('sparkles', 28)}</div>
-        <div class="studio-gen-title">${esc(t('studio.stage.rendering'))}</div>
+        <div class="studio-magic-portal" aria-hidden="true">
+          <i class="studio-magic-ring studio-magic-ring-a"></i>
+          <i class="studio-magic-ring studio-magic-ring-b"></i>
+          <i class="studio-magic-ring studio-magic-ring-c"></i>
+          <span class="studio-magic-core">${icon('wand-sparkles', 26)}</span>
+        </div>
+        <div class="studio-gen-title">${esc(t('studio.stage.magicTitle'))}</div>
         <div class="studio-gen-sub" data-gen="label">${esc(info.label)}</div>
         ${prompt ? `<div class="studio-gen-prompt">${esc(prompt)}</div>` : ''}
         <div class="bar studio-gen-bar ${info.determinate ? '' : 'bar-indeterminate'}"><i data-gen="bar" style="width:${info.pct.toFixed(1)}%"></i></div>
@@ -682,16 +710,13 @@ function generatingStageHtml(active) {
 
 function stageHtml() {
   const { active, queuedCount } = activeProgress();
+  if (active) return generatingStageHtml(active);
   if (preview && preview.path) {
     if (stageBrokenFor === preview.path) return missingStageHtml();
     const url = imageUrl(preview.path);
     const record = preview.record;
     let pill = '';
-    if (active) {
-      const info = jobProgress(active);
-      const pillText = info.determinate ? t('studio.stage.stepPill', { step: info.step, total: info.total }) : t('studio.stage.activeBadge');
-      pill = `<div class="studio-stage-pill" data-stage-pill>${ui.spinner(13)}<span data-pill="text">${esc(pillText)}</span></div>`;
-    } else if (queuedCount > 0) {
+    if (queuedCount > 0) {
       pill = `<div class="studio-stage-pill is-queued" data-stage-pill>${icon('clock', 13)}<span data-pill="text">${esc(t('studio.stage.queuedBadge', { count: queuedCount }))}</span></div>`;
     }
     return `
@@ -707,16 +732,15 @@ function stageHtml() {
         ${pill}
       </div>`;
   }
-  if (active) return generatingStageHtml(active);
   return emptyStageHtml();
 }
 
 function stageKey() {
   const { active, queuedCount } = activeProgress();
-  if (preview && preview.path) {
-    return `img|${preview.path}|${stageBrokenFor === preview.path ? 'broken' : 'ok'}|${active ? active.id : (queuedCount > 0 ? 'q' : '')}|${getLang()}`;
-  }
   if (active) return `gen|${active.id}|${getLang()}`;
+  if (preview && preview.path) {
+    return `img|${preview.path}|${stageBrokenFor === preview.path ? 'broken' : 'ok'}|${queuedCount > 0 ? 'q' : ''}|${getLang()}`;
+  }
   return `empty|${readyModels().length > 0 ? 1 : 0}|${getLang()}`;
 }
 
@@ -1184,9 +1208,10 @@ function renderStage(P) {
 }
 
 function updatePreviewDependent(P) {
-  P.refs.caption.innerHTML = captionHtml();
-  P.refs.actions.innerHTML = actionBarHtml();
-  P.previewSig = preview && preview.path ? preview.path : '';
+  const { active } = activeProgress();
+  P.refs.caption.innerHTML = active ? '' : captionHtml();
+  P.refs.actions.innerHTML = active ? '' : actionBarHtml();
+  P.previewSig = `${preview && preview.path ? preview.path : ''}|${active ? active.id : ''}`;
 }
 
 function setPreview(P, path, record) {
@@ -1838,6 +1863,9 @@ function mountSelects(P) {
 function syncStage(P) {
   const key = stageKey();
   if (key !== P.stageSig) renderStage(P);
+  const { active } = activeProgress();
+  const sig = `${preview && preview.path ? preview.path : ''}|${active ? active.id : ''}`;
+  if (sig !== P.previewSig) updatePreviewDependent(P);
 }
 
 function initPreview(P) {
