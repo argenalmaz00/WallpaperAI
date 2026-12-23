@@ -10,8 +10,9 @@
 //!
 //! All business logic — generation queue, scheduler, history, settings,
 //! models, LoRA adapters — stays in `WallpaperAIService` and is reached over
-//! the local named pipe `\\.\pipe\WallpaperAI`. Closing or crashing this
-//! window never interrupts generation.
+//! the local named pipe `\\.\pipe\WallpaperAI`. Closing or hiding this window
+//! asks the service to release the inference model from memory (an active
+//! generation is cancelled first); the service itself keeps running.
 
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
@@ -34,6 +35,11 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DEFAULT_IPC_TIMEOUT_MS: u64 = 25_000;
 const SHOW_FALLBACK_DELAY: Duration = Duration::from_secs(8);
+/// Upper bound for the ReleaseMemory IPC when the window hides or the GUI
+/// exits. The service acknowledges the queued command immediately and unloads
+/// the model asynchronously, so a few seconds is plenty and an unresponsive
+/// service never blocks closing the window.
+const RELEASE_MEMORY_TIMEOUT: Duration = Duration::from_secs(4);
 
 // ===========================================================================
 // Shared state
@@ -124,6 +130,24 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// Ask the service to unload the cached inference model from memory. The
+/// request is best-effort: when the service is unavailable nothing needs to be
+/// freed by it, and `timeout` only bounds the IPC round-trip.
+async fn release_memory(timeout: Duration) {
+    if let Err(error) =
+        wallpaper_ipc::request_timeout(&Request::ReleaseMemory, timeout).await
+    {
+        tracing::debug!("ReleaseMemory request failed: {error}");
+    }
+}
+
+/// Fire-and-forget model release for window hides where the GUI keeps running.
+fn release_memory_background() {
+    tauri::async_runtime::spawn(async {
+        release_memory(RELEASE_MEMORY_TIMEOUT).await;
+    });
+}
+
 /// Listen for "show" / "quit" requests sent by the tray agent or a second launch.
 fn spawn_activation_listener(app: AppHandle) {
     // SAFETY: auto-reset events created for this session; kept open while the
@@ -153,7 +177,13 @@ fn spawn_activation_listener(app: AppHandle) {
                         if let Some(state) = app.try_state::<AppState>() {
                             state.quitting.store(true, Ordering::SeqCst);
                         }
-                        app.exit(0);
+                        // Quit requested from the tray/agent: release the model
+                        // memory before the GUI process exits.
+                        let exit_app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            release_memory(RELEASE_MEMORY_TIMEOUT).await;
+                            exit_app.exit(0);
+                        });
                         break;
                     } else {
                         break;
@@ -227,8 +257,14 @@ fn app_ready(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn quit_app(app: AppHandle, state: State<'_, AppState>) {
-    state.quitting.store(true, Ordering::SeqCst);
+async fn quit_app(app: AppHandle) {
+    // Tauri async commands with borrowed `State` must return a Result; fetch
+    // the managed state from the handle instead.
+    if let Some(state) = app.try_state::<AppState>() {
+        state.quitting.store(true, Ordering::SeqCst);
+    }
+    // Closing the GUI frees the inference model memory before exiting.
+    release_memory(RELEASE_MEMORY_TIMEOUT).await;
     app.exit(0);
 }
 
@@ -252,13 +288,24 @@ fn window_action(app: AppHandle, action: String) -> Result<serde_json::Value, St
             }
         }
         "start_drag" => window.start_dragging().map_err(|e| e.to_string())?,
-        "hide" => window.hide().map_err(|e| e.to_string())?,
+        "hide" => {
+            window.hide().map_err(|e| e.to_string())?;
+            // The window is hidden/closed from the UI: free the model memory.
+            release_memory_background();
+        }
         "show" => {
             window.show().map_err(|e| e.to_string())?;
             let _ = window.unminimize();
             let _ = window.set_focus();
         }
-        "close" => window.close().map_err(|e| e.to_string())?,
+        "close" => {
+            // `window.close()` emits CloseRequested, which handles hide-to-tray
+            // vs. real exit and also releases the model memory. Start the
+            // release here as well so it is already on its way even if the
+            // close handler decides to exit immediately.
+            release_memory_background();
+            window.close().map_err(|e| e.to_string())?;
+        }
         "state" => {}
         other => return Err(format!("unknown window action: {other}")),
     }
@@ -653,13 +700,32 @@ fn main() {
                 if window.label() != "main" {
                     return;
                 }
-                if let Some(state) = window.app_handle().try_state::<AppState>() {
-                    let hide = state.close_to_tray.load(Ordering::SeqCst)
-                        && !state.quitting.load(Ordering::SeqCst);
-                    if hide {
-                        api.prevent_close();
-                        let _ = window.hide();
+                let Some(state) = window.app_handle().try_state::<AppState>() else {
+                    return;
+                };
+                let hide = state.close_to_tray.load(Ordering::SeqCst)
+                    && !state.quitting.load(Ordering::SeqCst);
+                if hide {
+                    // Close-to-tray: hide the window (the GUI keeps running),
+                    // but still unload the inference model immediately.
+                    api.prevent_close();
+                    let _ = window.hide();
+                    release_memory_background();
+                } else {
+                    // Real close: keep the event loop alive just long enough to
+                    // deliver ReleaseMemory to the service, then exit. The
+                    // `quitting` flag guard prevents a close loop if another
+                    // close request arrives while the release is in flight.
+                    api.prevent_close();
+                    if state.quitting.swap(true, Ordering::SeqCst) {
+                        return;
                     }
+                    let _ = window.hide();
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        release_memory(RELEASE_MEMORY_TIMEOUT).await;
+                        app.exit(0);
+                    });
                 }
             }
         });

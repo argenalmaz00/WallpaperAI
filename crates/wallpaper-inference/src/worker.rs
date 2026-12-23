@@ -14,6 +14,17 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use wallpaper_core::GenerationParams;
 
+/// Idle models are unloaded after this long without a generation or probe.
+pub const IDLE_UNLOAD_AFTER: Duration = Duration::from_secs(60);
+/// How often the worker-side memory monitor checks idle time and free VRAM.
+const MEMORY_MONITOR_INTERVAL: Duration = Duration::from_secs(2);
+/// Unload a cached GPU model when the device reports less free VRAM than this
+/// while no generation is running. Below 768 MB free the model leaves too
+/// little headroom for the desktop, browser and compositor (and a following
+/// job would fail its own VRAM pre-flight), so the model memory is returned
+/// immediately.
+pub const LOW_VRAM_FREE_MB: u64 = 768;
+
 #[cfg(windows)]
 mod prio {
     use std::ffi::c_void;
@@ -114,6 +125,11 @@ pub enum WorkerRequest {
         #[serde(default)]
         vae_path: Option<String>,
     },
+    /// Drop the cached engine if no generation is running so its memory
+    /// (VRAM/RAM) is returned to the OS. Acknowledged with
+    /// `WorkerEvent::Unloaded`; when a generation is in progress the worker
+    /// answers `ok: false` and keeps the engine loaded.
+    Unload,
     Ping,
     Shutdown,
 }
@@ -142,6 +158,16 @@ pub enum WorkerEvent {
         supported: bool,
         message: String,
     },
+    /// Answer to `WorkerRequest::Unload`, or an asynchronous notification from
+    /// the idle/VRAM monitor that the cached model was dropped. `reason` is
+    /// one of `requested`, `idle`, `low_vram` or `busy`.
+    Unloaded {
+        ok: bool,
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        message: String,
+    },
     Pong,
     Bye,
 }
@@ -164,13 +190,18 @@ struct CachedEngine {
 struct Running {
     job_id: String,
     cancelled: Arc<AtomicBool>,
-    engine: Arc<Engine>,
+    /// Set once the engine finished loading (and registered right when the
+    /// Generate request is accepted as `None`, so the worker counts as busy
+    /// during model loading too). Used for cross-thread cancellation.
+    engine: Option<Arc<Engine>>,
 }
 
 pub struct Worker {
     sink: EventSink,
     cache: Mutex<Option<CachedEngine>>,
     running: Mutex<Option<Running>>,
+    /// Last time the cached model was loaded or a generation/probe finished.
+    last_activity: Mutex<Instant>,
 }
 
 impl Worker {
@@ -179,11 +210,18 @@ impl Worker {
             sink,
             cache: Mutex::new(None),
             running: Mutex::new(None),
+            last_activity: Mutex::new(Instant::now()),
         }
     }
 
     fn emit(&self, ev: WorkerEvent) {
         (self.sink)(ev);
+    }
+
+    fn touch_activity(&self) {
+        if let Ok(mut t) = self.last_activity.lock() {
+            *t = Instant::now();
+        }
     }
 
     pub fn busy(&self) -> bool {
@@ -214,9 +252,42 @@ impl Worker {
                     if let Some(r) = guard.as_ref() {
                         if r.job_id == job_id || job_id.is_empty() {
                             r.cancelled.store(true, Ordering::SeqCst);
-                            r.engine.cancel();
+                            if let Some(engine) = r.engine.as_ref() {
+                                engine.cancel();
+                            }
                         }
                     }
+                }
+            }
+            WorkerRequest::Unload => {
+                if self.busy() {
+                    self.emit(WorkerEvent::Unloaded {
+                        ok: false,
+                        reason: "busy".into(),
+                        message: "Worker is busy generating an image; the model was not unloaded"
+                            .into(),
+                    });
+                } else {
+                    let removed = {
+                        let taken = self.cache.lock().ok().and_then(|mut g| g.take());
+                        let had = taken.is_some();
+                        // Drop the last cached reference (and with it the engine
+                        // context / sd_ctx_free) before acknowledging.
+                        drop(taken);
+                        had
+                    };
+                    if removed {
+                        tracing::info!("Model unloaded from memory on request");
+                    }
+                    self.emit(WorkerEvent::Unloaded {
+                        ok: true,
+                        reason: "requested".into(),
+                        message: if removed {
+                            "Model unloaded from memory".into()
+                        } else {
+                            "No model was loaded".into()
+                        },
+                    });
                 }
             }
             WorkerRequest::ProbeModel {
@@ -251,6 +322,8 @@ impl Worker {
                     vae_path.as_deref().unwrap_or(""),
                     None,
                 );
+                // Start the idle countdown when the probe completes.
+                self.touch_activity();
                 let ev = match res {
                     Ok(e) => {
                         tracing::info!(
@@ -311,7 +384,29 @@ impl Worker {
                     });
                     return true;
                 }
+                // Register the running job before spawning the thread so the
+                // worker already counts as busy while the model loads and a
+                // Cancel/Unload that arrives during loading is handled safely.
+                let cancelled = Arc::new(AtomicBool::new(false));
+                match self.running.lock() {
+                    Ok(mut run) => {
+                        *run = Some(Running {
+                            job_id: job_id.clone(),
+                            cancelled: cancelled.clone(),
+                            engine: None,
+                        });
+                    }
+                    Err(_) => {
+                        self.emit(WorkerEvent::Error {
+                            job_id,
+                            message: "Worker state lock is poisoned".into(),
+                            cancelled: false,
+                        });
+                        return true;
+                    }
+                }
                 let worker = self.clone();
+                let spawn_job_id = job_id.clone();
                 let spawned = std::thread::Builder::new()
                     .name("sd-generate".into())
                     .spawn(move || {
@@ -328,11 +423,15 @@ impl Worker {
                             affinity_mask,
                             vram_limit_mb,
                             output_path,
+                            cancelled,
                         );
                     });
                 if let Err(e) = spawned {
+                    if let Ok(mut run) = self.running.lock() {
+                        *run = None;
+                    }
                     self.emit(WorkerEvent::Error {
-                        job_id: String::new(),
+                        job_id: spawn_job_id,
                         message: format!("Failed to start generation thread: {e}"),
                         cancelled: false,
                     });
@@ -356,6 +455,8 @@ impl Worker {
         vae_path: &str,
         vram_limit_mb: Option<u32>,
     ) -> Result<Arc<Engine>, String> {
+        // Opening a job/probe resets the idle countdown immediately.
+        self.touch_activity();
         let device = device.unwrap_or("").trim().to_string();
         let vae_path = vae_path.trim().to_string();
         let vram_limit_mb = if quiet && backend != "cpu" { vram_limit_mb } else { None };
@@ -414,6 +515,8 @@ impl Worker {
                 engine: arc.clone(),
             });
         }
+        // The idle countdown starts when loading finished, not when it began.
+        self.touch_activity();
         Ok(arc)
     }
 
@@ -432,11 +535,11 @@ impl Worker {
         affinity_mask: u64,
         vram_limit_mb: Option<u32>,
         output_path: String,
+        cancelled: Arc<AtomicBool>,
     ) {
         let started = Instant::now();
         let backend = backend_from_engine_dir(&engine_dir);
         let threads = if threads == 0 { 4 } else { threads };
-        let cancelled = Arc::new(AtomicBool::new(false));
 
         if low_priority {
             prio::set_priority(prio::BELOW_NORMAL_PRIORITY_CLASS);
@@ -461,6 +564,9 @@ impl Worker {
         if let Ok(mut g) = self.running.lock() {
             *g = None;
         }
+        // The job is finished: the idle countdown to the automatic unload
+        // starts now.
+        self.touch_activity();
         prio::restore_affinity(prev_affinity);
         if low_priority {
             prio::set_priority(prio::NORMAL_PRIORITY_CLASS);
@@ -525,13 +631,33 @@ impl Worker {
             vram_limit_mb,
         )?;
 
+        // A Cancel that arrived while the model was loading is honoured before
+        // any sampling starts (nothing is running yet, so this returns promptly).
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Generation cancelled".into());
+        }
         {
             let mut run = self.running.lock().map_err(|_| "lock poisoned".to_string())?;
-            *run = Some(Running {
-                job_id: job_id.to_string(),
-                cancelled: cancelled.clone(),
-                engine: engine.clone(),
-            });
+            match run.as_mut() {
+                Some(r) => {
+                    if r.cancelled.load(Ordering::SeqCst) {
+                        return Err("Generation cancelled".into());
+                    }
+                    r.engine = Some(engine.clone());
+                }
+                None => {
+                    // Defensive fallback: normally `handle(Generate)` already
+                    // registered the Running entry before spawning this thread.
+                    *run = Some(Running {
+                        job_id: job_id.to_string(),
+                        cancelled: cancelled.clone(),
+                        engine: Some(engine.clone()),
+                    });
+                }
+            }
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Generation cancelled".into());
         }
 
         let sink = self.sink.clone();
@@ -551,6 +677,110 @@ impl Worker {
 
         let generated = engine.generate(params, &mut progress);
         generated.map(|img| (img, engine.model_name.clone()))
+    }
+
+    /// One pass of the idle/VRAM memory monitor. Never touches a model that is
+    /// in use: only the cached engine is dropped, and only while no generation
+    /// is running. A generation that already holds an `Arc<Engine>` keeps it
+    /// alive safely until it finishes.
+    fn monitor_tick(self: &Arc<Self>) {
+        if self.busy() {
+            return;
+        }
+        // Inspect the cached engine without holding the cache lock during the
+        // VRAM query.
+        let (engine, idle_for) = {
+            let Ok(cache) = self.cache.lock() else { return };
+            let Some(c) = cache.as_ref() else { return };
+            let idle_for = self
+                .last_activity
+                .lock()
+                .map(|t| t.elapsed())
+                .unwrap_or_default();
+            (c.engine.clone(), idle_for)
+        };
+
+        let mut trigger: Option<(&'static str, String)> = None;
+        // GPU models: free VRAM below the reserve means the model is evicted
+        // immediately, without waiting for the idle countdown. CPU models
+        // report `None` here and only use the time-based unload.
+        if let Some((free_bytes, total_bytes)) = engine.device_memory() {
+            let free_mb = free_bytes / (1024 * 1024);
+            let total_mb = total_bytes / (1024 * 1024);
+            if free_mb < LOW_VRAM_FREE_MB {
+                trigger = Some((
+                    "low_vram",
+                    format!(
+                        "Unloaded {} from memory: GPU free VRAM is {free_mb}/{total_mb} MB (below the {LOW_VRAM_FREE_MB} MB reserve)",
+                        engine.model_name
+                    ),
+                ));
+            }
+        }
+        if trigger.is_none() && idle_for >= IDLE_UNLOAD_AFTER {
+            trigger = Some((
+                "idle",
+                format!(
+                    "Unloaded {} from memory after {}s idle (limit {}s)",
+                    engine.model_name,
+                    idle_for.as_secs(),
+                    IDLE_UNLOAD_AFTER.as_secs()
+                ),
+            ));
+        }
+        let Some((reason, message)) = trigger else { return };
+
+        // Re-check under the cache lock and drop only the exact engine we
+        // inspected: a new generation may have started meanwhile (possibly
+        // with a freshly loaded engine at the same cache slot).
+        if self.busy() {
+            return;
+        }
+        let removed = {
+            let Ok(mut cache) = self.cache.lock() else { return };
+            let same = cache
+                .as_ref()
+                .map(|c| Arc::ptr_eq(&c.engine, &engine))
+                .unwrap_or(false);
+            if same && !self.busy() {
+                let taken = cache.take();
+                // Free the engine context (sd_ctx_free) before acknowledging.
+                drop(taken);
+                true
+            } else {
+                false
+            }
+        };
+        if removed {
+            // Release our temporary Arc before emitting so the VRAM is already
+            // returned when the service receives the notification.
+            drop(engine);
+            tracing::info!("{message}");
+            self.emit(WorkerEvent::Unloaded {
+                ok: true,
+                reason: reason.to_string(),
+                message,
+            });
+        }
+    }
+}
+
+/// Start the worker-side memory monitor. It only holds a `Weak<Worker>`, so it
+/// exits automatically once the worker is dropped (shutdown / stdin EOF).
+fn spawn_memory_monitor(worker: &Arc<Worker>) {
+    let weak = Arc::downgrade(worker);
+    let spawned = std::thread::Builder::new()
+        .name("worker-memory-monitor".into())
+        .spawn(move || loop {
+            std::thread::sleep(MEMORY_MONITOR_INTERVAL);
+            let Some(w) = weak.upgrade() else { break };
+            w.monitor_tick();
+            // Release the strong reference before sleeping again so the
+            // worker can be dropped promptly when `run_stdio` exits.
+            drop(w);
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("Failed to start the worker memory monitor: {e}");
     }
 }
 
@@ -587,6 +817,7 @@ pub fn run_stdio() -> i32 {
     });
 
     let worker = Arc::new(Worker::new(sink));
+    spawn_memory_monitor(&worker);
     let _ = tx.send(
         WorkerEvent::Ready {
             version: wallpaper_core::VERSION.to_string(),

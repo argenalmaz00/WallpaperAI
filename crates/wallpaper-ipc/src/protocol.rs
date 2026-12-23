@@ -63,6 +63,9 @@ pub enum Request {
     },
     RestorePreviousWallpaper,
     RestartWorker,
+    /// Unload the inference model from memory immediately (used when the GUI
+    /// window closes/hides; an active generation is cancelled first).
+    ReleaseMemory,
     /// Resource usage of the backend processes (service + worker) for the
     /// bottom monitor bar; not whole-PC metrics.
     GetAppMetrics,

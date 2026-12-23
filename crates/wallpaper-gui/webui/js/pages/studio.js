@@ -682,18 +682,11 @@ function generatingStageHtml(active) {
       <div class="studio-magic" aria-hidden="true">
         <div class="studio-magic-aurora"><i></i><i></i><i></i><i></i></div>
         <div class="studio-magic-stars"></div>
-        <div class="studio-magic-rays"></div>
         <div class="studio-magic-sparks">${sparks}</div>
         <div class="studio-magic-motes">${motes}</div>
         <div class="studio-magic-veil"></div>
       </div>
       <div class="studio-gen">
-        <div class="studio-magic-portal" aria-hidden="true">
-          <i class="studio-magic-ring studio-magic-ring-a"></i>
-          <i class="studio-magic-ring studio-magic-ring-b"></i>
-          <i class="studio-magic-ring studio-magic-ring-c"></i>
-          <span class="studio-magic-core">${icon('wand-sparkles', 26)}</span>
-        </div>
         <div class="studio-gen-title">${esc(t('studio.stage.magicTitle'))}</div>
         <div class="studio-gen-sub" data-gen="label">${esc(info.label)}</div>
         ${prompt ? `<div class="studio-gen-prompt">${esc(prompt)}</div>` : ''}

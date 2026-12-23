@@ -512,6 +512,39 @@ impl Engine {
     pub fn api(&self) -> &Arc<SdApi> {
         &self.api
     }
+
+    /// Free/total bytes of the GPU device this engine runs on, queried through
+    /// the already-loaded engine library (`sd_list_devices` /
+    /// `sd_device_memory`), so idle monitoring needs no separate process or
+    /// session probe. Returns `None` for the CPU backend or when the device
+    /// memory cannot be determined.
+    pub fn device_memory(&self) -> Option<(u64, u64)> {
+        if self.backend.eq_ignore_ascii_case("cpu") {
+            return None;
+        }
+        let devices = list_devices(&self.api);
+        let wanted = self.device.trim();
+        let backend_lower = self.backend.to_ascii_lowercase();
+        // Prefer an exact device match; otherwise take the first device that
+        // belongs to this engine's backend (never the CPU entry a GPU engine
+        // also lists).
+        let pick = if !wanted.is_empty() {
+            devices
+                .iter()
+                .find(|(name, ..)| name.eq_ignore_ascii_case(wanted))
+                .or_else(|| {
+                    devices
+                        .iter()
+                        .find(|(name, ..)| name.to_ascii_lowercase().starts_with(&backend_lower))
+                })
+        } else {
+            devices
+                .iter()
+                .find(|(name, ..)| name.to_ascii_lowercase().starts_with(&backend_lower))
+        };
+        pick.filter(|(_, _, _, total)| *total > 0)
+            .map(|(_, _, free, total)| (*free, *total))
+    }
 }
 
 impl Drop for Engine {

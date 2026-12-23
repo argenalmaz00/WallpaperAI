@@ -4,7 +4,7 @@
 use crate::state::{new_id, short_id, AppState};
 use serde_json::json;
 use std::io::BufRead as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,11 +19,23 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Safety reserves used by the pre-flight memory checks.
 const RAM_MARGIN_MB: u64 = 256;
 const VRAM_MARGIN_MB: u64 = 256;
+/// How long the service waits for the worker to confirm a model unload in the
+/// idle runner loop before terminating the worker to free the memory.
+const UNLOAD_ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Shorter unload wait while a running job is being interrupted (window close):
+/// cancel first, then release the model or kill the worker.
+const UNLOAD_ACK_TIMEOUT_ACTIVE: Duration = Duration::from_secs(3);
+/// How long an active job gets to stop after Cancel before the worker is
+/// asked to unload / is terminated.
+const CANCEL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub enum JobCommand {
     Run,
     Cancel { job_id: String },
     RestartWorker,
+    /// Drop the cached inference model from memory now; an active generation
+    /// is cancelled first. Sent when the GUI window closes or hides.
+    ReleaseMemory,
     Shutdown,
     Probe {
         model_id: String,
@@ -260,6 +272,214 @@ fn set_worker_status(state: &Arc<AppState>, f: impl FnOnce(&mut WorkerStatus)) {
     f(&mut inner.worker);
 }
 
+/// Ask the worker to drop its cached engine and wait for the acknowledgement.
+/// Returns `true` only when the worker confirmed that no model is loaded.
+/// Other queued events (for example leftovers from a finished job/probe) are
+/// skipped and never treated as an unload answer.
+async fn request_worker_unload(worker: &mut WorkerProc, timeout: Duration) -> bool {
+    if worker.send(&json!({"type": "Unload"})).await.is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match tokio::time::timeout(left, worker.events.recv()).await {
+            Ok(Some(WorkerEvent::Unloaded { ok, .. })) => return ok,
+            Ok(Some(WorkerEvent::Bye)) | Ok(None) => {
+                worker.alive = false;
+                return false;
+            }
+            Ok(Some(_)) => continue,
+            Err(_) => return false,
+        }
+    }
+}
+
+/// Release the worker's cached model while no job is active (window closed/
+/// hidden). If the worker does not confirm the unload, terminate it and clear
+/// the handle so the memory is guaranteed to be freed; the next job or probe
+/// respawns a fresh worker.
+async fn release_worker_memory(
+    state: &Arc<AppState>,
+    worker: &mut Option<WorkerProc>,
+    reason: &str,
+) {
+    let Some(w) = worker.as_mut() else {
+        set_worker_status(state, |s| {
+            s.loaded_model = None;
+            s.engine_dir = None;
+        });
+        return;
+    };
+    let pid = w.pid;
+    if request_worker_unload(w, UNLOAD_ACK_TIMEOUT).await {
+        set_worker_status(state, |s| {
+            s.loaded_model = None;
+            s.engine_dir = None;
+            s.stage = "idle".into();
+        });
+        tracing::info!(
+            "Released the inference model from memory ({reason}); worker pid {pid} remains ready"
+        );
+        return;
+    }
+    tracing::warn!(
+        "Inference worker pid {pid} did not confirm the model unload ({reason}); terminating it to free memory"
+    );
+    if let Some(mut w) = worker.take() {
+        w.kill().await;
+    }
+    set_worker_status(state, |s| {
+        s.alive = false;
+        s.pid = None;
+        s.session_id = None;
+        s.loaded_model = None;
+        s.engine_dir = None;
+        s.stage = "idle".into();
+        s.last_error = Some("Inference worker was stopped to release model memory".into());
+    });
+}
+
+/// Consume events the worker emits while no job is running (notably
+/// `Unloaded` from the worker-side idle/VRAM memory monitor) and mirror them
+/// into `WorkerStatus` so the UI does not keep showing a stale loaded model.
+fn drain_idle_worker_events(state: &Arc<AppState>, worker: &mut Option<WorkerProc>) {
+    let Some(w) = worker.as_mut() else { return };
+    while let Ok(ev) = w.events.try_recv() {
+        if let WorkerEvent::Unloaded {
+            ok,
+            reason,
+            message,
+        } = ev
+        {
+            if ok {
+                tracing::info!("Inference worker unloaded the model ({reason}): {message}");
+                set_worker_status(state, |s| {
+                    s.loaded_model = None;
+                    s.engine_dir = None;
+                    if s.stage == "loading" || s.stage == "sampling" {
+                        s.stage = "idle".into();
+                    }
+                });
+            } else {
+                tracing::debug!(
+                    "Inference worker did not unload the model ({reason}): {message}"
+                );
+            }
+        }
+        // Leftover responses from finished jobs/probes and monitor noise are
+        // ignored here; they are not job outcomes.
+    }
+}
+
+/// Whether a worker error message looks like a GPU memory/allocation failure
+/// that a retry on the CPU backend can overcome.
+fn is_gpu_memory_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    const PATTERNS: [&str; 7] = [
+        "out of memory",
+        "outofmemory",
+        "bad_alloc",
+        "failed to allocate",
+        "unable to allocate",
+        "not enough memory",
+        "insufficient memory",
+    ];
+    if PATTERNS.iter().any(|p| m.contains(p)) {
+        return true;
+    }
+    // Some GPU backends only report a generic allocation failure naming the
+    // device/backend.
+    m.contains("alloc")
+        && (m.contains("gpu") || m.contains("vulkan") || m.contains("cuda") || m.contains("device"))
+}
+
+/// Result of the GPU pre-flight checks for one job attempt.
+struct GpuPreflight {
+    vram_limit_mb: Option<u32>,
+    vram_note: String,
+}
+
+/// Query free VRAM of the selected GPU device before loading the model.
+/// Returns `Err(reason)` when the GPU cannot be used for this job; the caller
+/// then switches the job to the CPU backend instead of failing it.
+#[allow(clippy::too_many_arguments)]
+fn check_gpu_preflight(
+    state: &Arc<AppState>,
+    settings: &Settings,
+    job: &Job,
+    model: &ModelRecord,
+    presence: &crate::state::Presence,
+    backend_key: &str,
+    engine_dir: &Path,
+    device: &str,
+    quiet: bool,
+) -> Result<GpuPreflight, String> {
+    let devices = state
+        .probe_engine_fresh_in(engine_dir, backend_key, presence.session_id)
+        .map_err(|e| format!("Cannot query {backend_key} GPU devices: {e}"))?;
+    // Ignore the CPU entry a GPU engine build also lists: a device whose
+    // `backend` is not the selected GPU backend must never pass the VRAM
+    // check (in session 0 it reported host RAM as "free VRAM").
+    let gpu_devices: Vec<_> = devices
+        .iter()
+        .filter(|d| d.backend.eq_ignore_ascii_case(backend_key))
+        .cloned()
+        .collect();
+    if gpu_devices.is_empty() {
+        let seen = if devices.is_empty() {
+            "no devices".to_string()
+        } else {
+            devices
+                .iter()
+                .map(|d| format!("{} [{}]", d.name, d.backend))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(format!(
+            "No {backend_key} GPU device is available in the session where the worker runs (engine exposes: {seen})"
+        ));
+    }
+    let dev = if device.is_empty() {
+        gpu_devices.iter().find(|d| d.total_bytes > 0).cloned()
+    } else {
+        gpu_devices
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(device) || d.id.eq_ignore_ascii_case(device))
+            .cloned()
+    };
+    let mut out = GpuPreflight {
+        vram_limit_mb: None,
+        vram_note: String::new(),
+    };
+    if let Some(d) = dev.filter(|d| d.total_bytes > 0) {
+        let free_mb = d.free_bytes / (1024 * 1024);
+        let total_mb = d.total_bytes / (1024 * 1024);
+        if let Some(msg) = vram_shortage_message(&d.name, free_mb, total_mb) {
+            return Err(msg);
+        }
+        let estimate_mb = job.params.estimated_total_memory_mb(model.size_bytes, true);
+        if free_mb < estimate_mb {
+            tracing::info!(
+                "Job {}: {} MB free VRAM on {} is below the conservative {} MB estimate for {}x{}; relying on engine auto-fit and the VAE tiling retry",
+                job.id, free_mb, d.name, estimate_mb, job.params.width, job.params.height
+            );
+        }
+        out.vram_note = format!("{free_mb}/{total_mb} MB free VRAM");
+        if quiet && settings.quiet_gpu_limit_mb > 0 {
+            let cap = (settings.quiet_gpu_limit_mb as u64)
+                .min(free_mb.saturating_sub(VRAM_MARGIN_MB)) as u32;
+            if cap > 0 {
+                out.vram_limit_mb = Some(cap);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Restart the worker when the interactive user session it was launched in
 /// is no longer live (for example the user signed out, switched sessions or
 /// reconnected with RDP into a new session) or when a worker running in the
@@ -329,10 +549,20 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
     // The first tick completes immediately; consume it so the first check
     // happens after five seconds or when a command arrives.
     session_tick.tick().await;
+    // Frequent tick while idle so asynchronous worker notifications (the
+    // worker-side idle/VRAM monitor's `Unloaded` event) update WorkerStatus
+    // promptly.
+    let mut status_tick = tokio::time::interval(Duration::from_secs(2));
+    status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    status_tick.tick().await;
 
     loop {
         let cmd = tokio::select! {
             cmd = rx.recv() => cmd,
+            _ = status_tick.tick() => {
+                drain_idle_worker_events(&state, &mut worker);
+                continue;
+            }
             _ = session_tick.tick() => {
                 ensure_live_worker_session(&state, &mut worker, &mut restarts).await;
                 continue;
@@ -361,6 +591,12 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                 if let Some(w) = worker.as_mut() {
                     let _ = w.send(&json!({"type":"Cancel","job_id":job_id})).await;
                 }
+            }
+            JobCommand::ReleaseMemory => {
+                // Window closed/hid while the runner was idle: unload the cached
+                // model from the worker right away (or terminate an
+                // unresponsive worker so its memory is freed regardless).
+                release_worker_memory(&state, &mut worker, "window closed").await;
             }
             JobCommand::RestartWorker => {
                 if let Some(mut w) = worker.take() {
@@ -577,6 +813,17 @@ async fn probe_with_worker(
                     };
                 }
             }
+            Ok(Some(WorkerEvent::Unloaded { ok, reason, message })) => {
+                // Asynchronous unload notification; never a probe result.
+                tracing::debug!("Worker unload event during probe: ok={ok}, reason={reason}, message={message}");
+                if ok {
+                    set_worker_status(state, |s| {
+                        s.loaded_model = None;
+                        s.engine_dir = None;
+                    });
+                }
+                continue;
+            }
             Ok(Some(_)) => continue,
             Ok(None) => {
                 w.alive = false;
@@ -600,7 +847,7 @@ fn vram_shortage_message(device: &str, free_mb: u64, total_mb: u64) -> Option<St
         return None;
     }
     Some(format!(
-        "Not enough free GPU memory: {device} reports only {free_mb} MB free of {total_mb} MB, and a {VRAM_MARGIN_MB} MB reserve is required before starting the engine. Close GPU-heavy applications or select the CPU backend in Settings."
+        "Not enough free GPU memory: {device} reports only {free_mb} MB free of {total_mb} MB, and a {VRAM_MARGIN_MB} MB reserve is required before starting the engine"
     ))
 }
 
@@ -633,15 +880,8 @@ async fn run_job(
         }
     };
     let backend_override = job.params.backend.as_deref();
-    let (backend_key, engine_dir) = state.resolve_backend(&settings, backend_override);
-    let device = match state.resolve_device(&settings, job.params.device.as_deref(), &backend_key) {
-        Ok(d) => d,
-        Err(e) => {
-            fail_job(state, job, e);
-            return false;
-        }
-    };
-    let on_gpu = backend_key != "cpu";
+    let (initial_backend, initial_engine_dir) =
+        state.resolve_backend(&settings, backend_override);
 
     // ---- Presence / power policy ----
     // Quiet jobs save CPU, GPU and memory while the user is active. When the
@@ -668,93 +908,7 @@ async fn run_job(
     };
     let low_priority = (quiet && settings.quiet_low_priority) || settings.low_priority;
 
-    // ---- Pre-flight resource checks (always enforced) ----
-    // 1. Host memory.
-    let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
-    let ram_need_mb = job.params.estimated_runtime_memory_mb(on_gpu) + RAM_MARGIN_MB;
-    if avail_ram_mb > 0 && avail_ram_mb < ram_need_mb {
-        let msg = format!(
-            "Not enough free memory to start: {avail_ram_mb} MB RAM available, but about {ram_need_mb} MB is required for {}x{} on the {backend_key} backend (includes a {RAM_MARGIN_MB} MB reserve). Close memory-heavy applications or lower the resolution.",
-            job.params.width, job.params.height
-        );
-        fail_job(state, job, msg);
-        return false;
-    }
-    // 2. GPU memory: query the free VRAM of the selected device before loading.
-    let mut vram_limit_mb: Option<u32> = None;
-    let mut vram_note = String::new();
-    if on_gpu {
-        let devices = match state.probe_engine_fresh_in(&engine_dir, &backend_key, presence.session_id) {
-            Ok(v) => v,
-            Err(e) => {
-                fail_job(
-                    state,
-                    job,
-                    format!("Cannot query {backend_key} GPU devices: {e}"),
-                );
-                return false;
-            }
-        };
-        // Ignore the CPU entry a GPU engine build also lists: a device whose
-        // `backend` is not the selected GPU backend must never pass the VRAM
-        // check (in session 0 it reported host RAM as "free VRAM").
-        let gpu_devices: Vec<_> = devices
-            .iter()
-            .filter(|d| d.backend.eq_ignore_ascii_case(&backend_key))
-            .cloned()
-            .collect();
-        if gpu_devices.is_empty() {
-            let seen = if devices.is_empty() {
-                "no devices".to_string()
-            } else {
-                devices
-                    .iter()
-                    .map(|d| format!("{} [{}]", d.name, d.backend))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            fail_job(
-                state,
-                job,
-                format!(
-                    "No {backend_key} GPU device is available in the session where the worker runs (engine exposes: {seen}). GPU generation requires an interactive desktop session; sign in to Windows and retry, or select the CPU backend in Settings."
-                ),
-            );
-            return false;
-        }
-        let dev = if device.is_empty() {
-            gpu_devices.iter().find(|d| d.total_bytes > 0).cloned()
-        } else {
-            gpu_devices
-                .iter()
-                .find(|d| d.name.eq_ignore_ascii_case(&device) || d.id.eq_ignore_ascii_case(&device))
-                .cloned()
-        };
-        if let Some(d) = dev.filter(|d| d.total_bytes > 0) {
-            let free_mb = d.free_bytes / (1024 * 1024);
-            let total_mb = d.total_bytes / (1024 * 1024);
-            if let Some(msg) = vram_shortage_message(&d.name, free_mb, total_mb) {
-                fail_job(state, job, msg);
-                return false;
-            }
-            let estimate_mb = job.params.estimated_total_memory_mb(model.size_bytes, true);
-            if free_mb < estimate_mb {
-                tracing::info!(
-                    "Job {}: {} MB free VRAM on {} is below the conservative {} MB estimate for {}x{}; relying on engine auto-fit and the VAE tiling retry",
-                    job.id, free_mb, d.name, estimate_mb, job.params.width, job.params.height
-                );
-            }
-            vram_note = format!("{free_mb}/{total_mb} MB free VRAM");
-            if quiet && settings.quiet_gpu_limit_mb > 0 {
-                let cap = (settings.quiet_gpu_limit_mb as u64)
-                    .min(free_mb.saturating_sub(VRAM_MARGIN_MB)) as u32;
-                if cap > 0 {
-                    vram_limit_mb = Some(cap);
-                }
-            }
-        }
-    }
-    // 3. Battery policy for background jobs.
+    // Battery policy for background jobs (checked once before any attempt).
     if job.params.is_background() && settings.pause_on_battery && sysinfo::is_on_battery() {
         fail_job(
             state,
@@ -763,20 +917,6 @@ async fn run_job(
         );
         return false;
     }
-    tracing::info!(
-        "Job {} policy: mode={} ({}{}), threads={}, cores=0x{:x}, vram_limit={:?} MB, ram_avail={} MB (need {} MB), {}{}",
-        job.id,
-        if quiet { "quiet" } else { "full" },
-        if boosted { "boosted: " } else { "" },
-        presence.detail,
-        threads,
-        affinity_mask,
-        vram_limit_mb,
-        avail_ram_mb,
-        ram_need_mb,
-        if vram_note.is_empty() { String::new() } else { format!("{vram_note}, ") },
-        format!("low_priority={low_priority}")
-    );
 
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let output_dir = state.images_dir();
@@ -788,6 +928,131 @@ async fn run_job(
     }
     let output_path: PathBuf = output_dir.join(format!("wallpaper-{stamp}-{}.png", short_id()));
 
+    let mut backend_key = initial_backend;
+    let mut engine_dir = initial_engine_dir;
+    let mut device = String::new();
+    let mut preflight_fallback: Option<String> = None;
+    if backend_key == "cpu" {
+        match state.resolve_device(&settings, job.params.device.as_deref(), "cpu") {
+            Ok(d) => device = d,
+            Err(e) => {
+                fail_job(state, job, e);
+                return false;
+            }
+        }
+    } else {
+        match state.resolve_device(&settings, job.params.device.as_deref(), &backend_key) {
+            Ok(d) => device = d,
+            Err(e) => {
+                // An unavailable GPU device must not fail the job: fall back
+                // to the CPU backend during pre-flight.
+                tracing::warn!(
+                    "Job {}: GPU device for backend '{backend_key}' is unavailable ({e}); trying the CPU backend",
+                    job.id
+                );
+                preflight_fallback =
+                    Some(format!("The selected {backend_key} device is unavailable: {e}"));
+            }
+        }
+    }
+    let mut cpu_retry_available = backend_key != "cpu";
+
+    'attempt: loop {
+        // Pre-flight may switch a GPU job to the CPU backend: low/free VRAM,
+        // an unavailable GPU device or a failed device probe all fall back to
+        // the installed CPU engine instead of failing the job outright.
+        if let Some(reason) = preflight_fallback.take() {
+            let cpu_dir = state.app_home.join("engines").join("cpu");
+            let cpu_dll = cpu_dir.join("stable-diffusion.dll");
+            if !cpu_dll.is_file() {
+                fail_job(
+                    state,
+                    job,
+                    format!(
+                        "{reason} The CPU fallback backend is unavailable: the CPU inference engine is not installed ({} is missing).",
+                        cpu_dll.display()
+                    ),
+                );
+                return false;
+            }
+            tracing::warn!(
+                "Job {}: {reason} -> switching generation to the CPU backend",
+                job.id
+            );
+            backend_key = "cpu".to_string();
+            engine_dir = cpu_dir;
+            device.clear();
+            // History records the actual backend/device; drop the GPU device
+            // so a fallback completion is not labelled with a GPU device.
+            job.params.device = None;
+        }
+        if !engine_dir.join("stable-diffusion.dll").is_file() {
+            fail_job(
+                state,
+                job,
+                format!(
+                    "The {backend_key} inference engine is not installed (missing {})",
+                    engine_dir.join("stable-diffusion.dll").display()
+                ),
+            );
+            return false;
+        }
+        // GPU memory: query the free VRAM of the selected device before
+        // loading. Any GPU problem switches to the CPU backend on the next
+        // iteration instead of failing the job.
+        let mut vram_limit_mb: Option<u32> = None;
+        let mut vram_note = String::new();
+        if backend_key != "cpu" {
+            match check_gpu_preflight(
+                state,
+                &settings,
+                &job,
+                &model,
+                &presence,
+                &backend_key,
+                &engine_dir,
+                &device,
+                quiet,
+            ) {
+                Ok(gpu) => {
+                    vram_limit_mb = gpu.vram_limit_mb;
+                    vram_note = gpu.vram_note;
+                }
+                Err(reason) => {
+                    preflight_fallback = Some(reason);
+                    continue 'attempt;
+                }
+            }
+        }
+        let on_gpu = backend_key != "cpu";
+
+        // Host memory check for the backend actually chosen for this attempt.
+        let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
+        let ram_need_mb = job.params.estimated_runtime_memory_mb(on_gpu) + RAM_MARGIN_MB;
+        if avail_ram_mb > 0 && avail_ram_mb < ram_need_mb {
+            let msg = format!(
+                "Not enough free memory to start: {avail_ram_mb} MB RAM available, but about {ram_need_mb} MB is required for {}x{} on the {backend_key} backend (includes a {RAM_MARGIN_MB} MB reserve). Close memory-heavy applications or lower the resolution.",
+                job.params.width, job.params.height
+            );
+            fail_job(state, job, msg);
+            return false;
+        }
+        tracing::info!(
+            "Job {} policy: mode={} ({}{}), backend={}, threads={}, cores=0x{:x}, vram_limit={:?} MB, ram_avail={} MB (need {} MB), {}{}",
+            job.id,
+            if quiet { "quiet" } else { "full" },
+            if boosted { "boosted: " } else { "" },
+            presence.detail,
+            backend_key,
+            threads,
+            affinity_mask,
+            vram_limit_mb,
+            avail_ram_mb,
+            ram_need_mb,
+            if vram_note.is_empty() { String::new() } else { format!("{vram_note}, ") },
+            format!("low_priority={low_priority}")
+        );
+
     set_worker_status(state, |s| {
         s.stage = "loading".into();
         s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
@@ -797,6 +1062,8 @@ async fn run_job(
         let mut inner = state.inner.lock().unwrap();
         if let Some(a) = inner.active.as_mut() {
             a.stage = "loading".into();
+            a.progress_step = 0;
+            a.progress_total = 0;
             a.worker_pid = Some(worker.pid);
         }
     }
@@ -812,7 +1079,7 @@ async fn run_job(
         "low_priority": low_priority,
         "affinity_mask": affinity_mask,
         "vram_limit_mb": vram_limit_mb,
-        "device": if device.is_empty() { None } else { Some(device) },
+        "device": if device.is_empty() { None } else { Some(device.clone()) },
         "vae_path": if settings.vae_path.trim().is_empty() { None } else { Some(settings.vae_path.trim().to_string()) },
         "output_path": output_path.to_string_lossy(),
     });
@@ -826,7 +1093,29 @@ async fn run_job(
         tokio::select! {
             ev = worker.events.recv() => {
                 match ev {
-                    Some(WorkerEvent::Loading { .. }) => {
+                    Some(WorkerEvent::Unloaded { ok, reason, message }) => {
+                        // Asynchronous unload notification (idle/VRAM monitor
+                        // or an earlier request). It is never an outcome of the
+                        // current job; keep the status accurate and move on.
+                        tracing::debug!(
+                            "Worker unload event during job {}: ok={ok}, reason={reason}, message={message}",
+                            job.id
+                        );
+                        if ok {
+                            set_worker_status(state, |s| s.loaded_model = None);
+                        }
+                    }
+                    Some(WorkerEvent::Loading { backend, .. }) => {
+                        set_worker_status(state, |s| {
+                            s.stage = "loading".into();
+                            s.loaded_model = Some(model.file_name.clone());
+                            s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                        });
+                        tracing::info!(
+                            "Job {}: worker loading model on backend '{}'",
+                            job.id,
+                            backend
+                        );
                         update_progress(state, &job.id, "loading", 0, 0, started);
                     }
                     Some(WorkerEvent::Progress { job_id, stage, step, total }) => {
@@ -839,12 +1128,63 @@ async fn run_job(
                     Some(WorkerEvent::Done { job_id, output_path: out, width, height, seed, model_name, backend, duration_ms }) => {
                         if job_id != job.id { continue; }
                         complete_job(state, &settings, &mut job, &out, width, height, seed, &model_name, &backend, duration_ms);
-                        set_worker_status(state, |s| s.stage = "idle".into());
+                        set_worker_status(state, |s| {
+                            s.stage = "idle".into();
+                            s.loaded_model = Some(model.file_name.clone());
+                            s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                        });
                         return false;
                     }
                     Some(WorkerEvent::Error { job_id, message, cancelled }) => {
                         if job_id != job.id && !job_id.is_empty() { continue; }
-                        finish_with_error(state, job, message, cancelled || cancel_requested, started);
+                        let was_cancelled = cancelled || cancel_requested;
+                        if !was_cancelled && backend_key != "cpu" && cpu_retry_available && is_gpu_memory_error(&message) {
+                            // GPU load/generation ran out of memory: unload the
+                            // GPU engine and retry the same job once on the CPU
+                            // backend (never more than once).
+                            cpu_retry_available = false;
+                            tracing::warn!(
+                                "Job {}: GPU backend '{backend_key}' failed with a memory allocation error ({message}); unloading the GPU model and retrying on the CPU backend",
+                                job.id
+                            );
+                            if request_worker_unload(worker, UNLOAD_ACK_TIMEOUT).await {
+                                set_worker_status(state, |s| {
+                                    s.loaded_model = None;
+                                    s.engine_dir = None;
+                                });
+                            } else {
+                                tracing::warn!(
+                                    "Job {}: inference worker did not confirm the GPU model unload; the CPU retry replaces the cached model (or the worker is restarted if it stopped responding)",
+                                    job.id
+                                );
+                            }
+                            if !worker.alive {
+                                mark_interrupted(state, &mut job, "Inference worker exited after a GPU out-of-memory error; the job was marked interrupted".into());
+                                return false;
+                            }
+                            let cpu_dir = state.app_home.join("engines").join("cpu");
+                            let cpu_dll = cpu_dir.join("stable-diffusion.dll");
+                            if !cpu_dll.is_file() {
+                                let msg = format!(
+                                    "{message} The CPU fallback backend is unavailable: the CPU inference engine is not installed ({} is missing).",
+                                    cpu_dll.display()
+                                );
+                                finish_with_error(state, job, msg, false, started);
+                                set_worker_status(state, |s| {
+                                    s.stage = "idle".into();
+                                    s.last_error = Some("see job error".into());
+                                });
+                                return false;
+                            }
+                            backend_key = "cpu".to_string();
+                            engine_dir = cpu_dir;
+                            device.clear();
+                            job.params.device = None;
+                            preflight_fallback = None;
+                            tracing::warn!("Job {}: retrying generation on the CPU backend", job.id);
+                            continue 'attempt;
+                        }
+                        finish_with_error(state, job, message, was_cancelled, started);
                         set_worker_status(state, |s| { s.stage = "idle".into(); s.last_error = Some("see job error".into()); });
                         return false;
                     }
@@ -885,6 +1225,66 @@ async fn run_job(
                         mark_interrupted(state, &mut job, "Inference worker was restarted while the job was running".into());
                         return false;
                     }
+                    Some(JobCommand::ReleaseMemory) => {
+                        // Window closed/hid while this job was running: cancel
+                        // generation, mark the job interrupted with a clear
+                        // message and free the model memory immediately (unload
+                        // confirmed by the worker, otherwise terminate it).
+                        tracing::info!(
+                            "Job {}: window closed; cancelling generation and releasing model memory",
+                            job.id
+                        );
+                        let _ = worker.send(&json!({"type":"Cancel","job_id":job.id})).await;
+                        let deadline = Instant::now() + CANCEL_STOP_TIMEOUT;
+                        loop {
+                            let left = deadline.saturating_duration_since(Instant::now());
+                            if left.is_zero() {
+                                break;
+                            }
+                            match tokio::time::timeout(left, worker.events.recv()).await {
+                                Ok(Some(WorkerEvent::Done { .. }))
+                                | Ok(Some(WorkerEvent::Error { .. })) => break,
+                                Ok(Some(WorkerEvent::Bye)) | Ok(None) => {
+                                    worker.alive = false;
+                                    break;
+                                }
+                                Ok(Some(_)) => continue,
+                                Err(_) => break,
+                            }
+                        }
+                        let unloaded = worker.alive
+                            && request_worker_unload(worker, UNLOAD_ACK_TIMEOUT_ACTIVE).await;
+                        if worker.alive && !unloaded {
+                            tracing::warn!(
+                                "Job {}: inference worker did not confirm the unload after cancellation; terminating it to free memory",
+                                job.id
+                            );
+                            worker.kill().await;
+                        }
+                        let still_alive = worker.alive && unloaded;
+                        let pid = worker.pid;
+                        let session = worker.session;
+                        mark_interrupted(
+                            state,
+                            &mut job,
+                            "Generation was stopped because the Wallpaper AI window was closed; the model was unloaded from memory".into(),
+                        );
+                        set_worker_status(state, |s| {
+                            s.alive = still_alive;
+                            s.loaded_model = None;
+                            s.engine_dir = None;
+                            s.stage = "idle".into();
+                            if still_alive {
+                                s.pid = Some(pid);
+                                s.session_id = session;
+                                s.last_error = None;
+                            } else {
+                                s.pid = None;
+                                s.session_id = None;
+                            }
+                        });
+                        return false;
+                    }
                     Some(JobCommand::Probe { respond, .. }) => {
                         let _ = respond.send(Err("The inference worker is busy generating an image".into()));
                     }
@@ -897,6 +1297,7 @@ async fn run_job(
                 }
             }
         }
+    }
     }
 }
 

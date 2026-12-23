@@ -294,6 +294,10 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             let _ = state.job_tx.send(JobCommand::RestartWorker);
             Response::Ok
         }
+        Request::ReleaseMemory => {
+            let _ = state.job_tx.send(JobCommand::ReleaseMemory);
+            Response::Ok
+        }
         Request::AgentPoll { poll } => {
             let actions = state.agent_take_actions(&poll);
             let paused = state.inner.lock().unwrap().scheduler_paused;

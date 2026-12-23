@@ -1474,27 +1474,6 @@
   from { opacity: 0.32; }
   to { opacity: 0.85; }
 }
-.studio-magic-rays {
-  position: absolute;
-  left: 50%;
-  top: 32%;
-  width: max(680px, 120%);
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: conic-gradient(from 0deg,
-    transparent 0deg 14deg, rgba(255, 190, 130, 0.16) 18deg 22deg, transparent 26deg 52deg,
-    rgba(190, 130, 255, 0.16) 56deg 60deg, transparent 64deg 98deg,
-    rgba(120, 200, 255, 0.12) 102deg 106deg, transparent 110deg 150deg,
-    rgba(255, 160, 190, 0.13) 154deg 158deg, transparent 162deg 200deg,
-    rgba(255, 190, 130, 0.12) 204deg 208deg, transparent 212deg 252deg,
-    rgba(190, 130, 255, 0.13) 256deg 260deg, transparent 264deg 300deg,
-    rgba(120, 200, 255, 0.11) 304deg 308deg, transparent 312deg 360deg);
-  -webkit-mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, 0.75) 22%, transparent 62%);
-  mask-image: radial-gradient(circle, #000 0%, rgba(0, 0, 0, 0.75) 22%, transparent 62%);
-  animation: studioMagicSpin 32s linear infinite;
-  opacity: 0.9;
-}
 .studio-magic-sparks i {
   position: absolute;
   left: var(--x);
@@ -1538,73 +1517,6 @@
     linear-gradient(to bottom, rgba(5, 4, 12, 0.25), transparent 25%, transparent 75%, rgba(5, 4, 12, 0.45));
 }
 .studio-gen { z-index: 2; }
-.studio-magic-portal {
-  position: relative;
-  width: 92px;
-  height: 92px;
-  margin-bottom: 4px;
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-.studio-magic-portal::before {
-  content: "";
-  position: absolute;
-  inset: 8px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 170, 90, 0.55), rgba(179, 60, 255, 0.28) 55%, transparent 72%);
-  filter: blur(12px);
-  animation: studioCorePulse 3.2s ease-in-out infinite;
-}
-.studio-magic-ring {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.studio-magic-ring-a {
-  inset: 0;
-  background: conic-gradient(from 0deg, transparent 0deg 40deg, #ff9a52 90deg, #ff4d8d 150deg, #b866ff 220deg, #4fc3ff 290deg, transparent 340deg 360deg);
-  -webkit-mask: radial-gradient(circle, transparent 62%, #000 64%, #000 73%, transparent 75%);
-  mask: radial-gradient(circle, transparent 62%, #000 64%, #000 73%, transparent 75%);
-  filter: drop-shadow(0 0 8px rgba(255, 140, 80, 0.6));
-  animation: studioMagicSpin 6.5s linear infinite;
-}
-.studio-magic-ring-b {
-  inset: -9px;
-  background: conic-gradient(from 180deg, transparent 0deg 30deg, rgba(255, 190, 130, 0.8) 80deg, transparent 130deg 200deg, rgba(180, 120, 255, 0.8) 260deg, transparent 310deg 360deg);
-  -webkit-mask: radial-gradient(circle, transparent 70%, #000 72%, #000 75%, transparent 77%);
-  mask: radial-gradient(circle, transparent 70%, #000 72%, #000 75%, transparent 77%);
-  animation: studioMagicSpin 11s linear infinite reverse;
-}
-.studio-magic-ring-c {
-  inset: 12px;
-  background: repeating-conic-gradient(from 0deg, rgba(255, 255, 255, 0.7) 0deg 4deg, transparent 4deg 24deg);
-  -webkit-mask: radial-gradient(circle, transparent 56%, #000 58%, #000 62%, transparent 64%);
-  mask: radial-gradient(circle, transparent 56%, #000 58%, #000 62%, transparent 64%);
-  opacity: 0.55;
-  animation: studioMagicSpin 16s linear infinite reverse;
-}
-.studio-magic-core {
-  position: relative;
-  z-index: 1;
-  width: 52px;
-  height: 52px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  color: #fff;
-  background:
-    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.85), transparent 40%),
-    conic-gradient(from 210deg, #ff8a3d, #ff4d8d 36%, #a855f7 72%, #ff8a3d);
-  box-shadow: 0 0 26px rgba(255, 130, 70, 0.6), 0 0 54px rgba(168, 85, 247, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.35);
-  animation: studioCorePulse 2.8s ease-in-out infinite;
-}
-.studio-magic-core .icon { filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35)); }
-@keyframes studioMagicSpin { to { transform: rotate(360deg); } }
-@keyframes studioCorePulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
-}
 .studio-gen-title {
   background: linear-gradient(100deg, #ffffff 8%, #ffd9b0 32%, #f0c8ff 55%, #bfe4ff 72%, #ffffff 92%);
   background-size: 220% 100%;
@@ -1866,7 +1778,6 @@
   .studio-stage-host { flex: 0 0 auto; }
   .studio-stage-host > .studio-stage { aspect-ratio: 16 / 9; height: auto; min-height: 220px; }
   .studio-gen .studio-orb { width: 76px; height: 76px; }
-  .studio-magic-portal { width: 84px; height: 84px; }
 }
 
 @media (max-width: 640px) {
@@ -1881,12 +1792,8 @@
   .studio-magic-aurora i,
   .studio-magic-stars,
   .studio-magic-stars::after,
-  .studio-magic-rays,
   .studio-magic-sparks i,
   .studio-magic-motes i,
-  .studio-magic-portal::before,
-  .studio-magic-ring,
-  .studio-magic-core,
   .studio-gen-title,
   .studio-gen-bar > i::after {
     animation: none !important;
