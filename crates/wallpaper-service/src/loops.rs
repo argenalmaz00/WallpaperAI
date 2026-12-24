@@ -352,6 +352,8 @@ fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
         source: source.to_string(),
         schedule_id: None,
         loras: settings.default_loras.clone(),
+        // Background jobs inherit the LoRAs bound to the model in use.
+        use_model_loras: true,
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,

@@ -113,6 +113,24 @@ register('settings', {
     importedStatus: '“{name}” imported — {status}',
     importedGeneric: 'Model imported',
     importFailed: 'Model import failed',
+    inheritLoras: 'Inherit LoRA',
+    modelLorasTitle: 'Inherit LoRA for model',
+    modelLorasSub: 'LoRA adapters selected here are inherited by this model and automatically offered and enabled in Studio whenever this model is chosen.',
+    modelLorasHint: 'Choose up to {max} adapters. Weight ranges from −4 to 4; leave it empty for 1.0.',
+    modelLorasListAria: 'LoRA adapters available for this model',
+    modelLorasEmptyTitle: 'No LoRA adapters in the library yet',
+    modelLorasEmptyText: 'Import a LoRA file first — then you can inherit it for this model.',
+    modelLorasGoLoras: 'Go to LoRA adapters',
+    modelLorasWeight: 'Weight',
+    modelLorasNotInLibrary: 'Not in the library — kept from saved bindings',
+    modelLorasMaxReached: 'A model can inherit at most {max} LoRA adapters',
+    modelLorasWeightInvalid: '“{name}”: weight must be a number between −4 and 4, or empty for 1.0.',
+    modelLorasBrokenHint: 'Unavailable — cannot be selected',
+    modelLorasSaving: 'Saving…',
+    modelLorasSaved: 'LoRA adapters for “{name}” saved',
+    modelLorasSaveFailed: 'Could not save the LoRA adapters',
+    modelLorasSummary: 'LoRA',
+    modelLorasSummaryAria: 'LoRA adapters inherited by this model: {list}',
 
     // LoRA adapters
     loraDefaultTitle: 'Default LoRA adapters',
@@ -241,6 +259,24 @@ register('settings', {
     importedStatus: 'Модель «{name}» импортирована — {status}',
     importedGeneric: 'Модель импортирована',
     importFailed: 'Не удалось импортировать модель',
+    inheritLoras: 'Наследовать LoRA',
+    modelLorasTitle: 'Наследовать LoRA для модели',
+    modelLorasSub: 'Выбранные здесь LoRA-адаптеры наследуются этой моделью и автоматически предлагаются и включаются в Студии, когда выбрана эта модель.',
+    modelLorasHint: 'Выберите до {max} адаптеров. Вес — от −4 до 4; пустое поле означает 1.0.',
+    modelLorasListAria: 'LoRA-адаптеры, доступные для этой модели',
+    modelLorasEmptyTitle: 'В библиотеке пока нет LoRA-адаптеров',
+    modelLorasEmptyText: 'Сначала импортируйте LoRA-файл, а затем его можно будет наследовать для этой модели.',
+    modelLorasGoLoras: 'Перейти к LoRA-адаптерам',
+    modelLorasWeight: 'Вес',
+    modelLorasNotInLibrary: 'Нет в библиотеке — сохранено из прежних привязок',
+    modelLorasMaxReached: 'Модель может наследовать не больше {max} LoRA-адаптеров',
+    modelLorasWeightInvalid: '«{name}»: вес должен быть числом от −4 до 4 или пустым для 1.0.',
+    modelLorasBrokenHint: 'Недоступен — нельзя выбрать',
+    modelLorasSaving: 'Сохранение…',
+    modelLorasSaved: 'LoRA-адаптеры для модели «{name}» сохранены',
+    modelLorasSaveFailed: 'Не удалось сохранить LoRA-адаптеры',
+    modelLorasSummary: 'LoRA',
+    modelLorasSummaryAria: 'LoRA-адаптеры, наследуемые моделью: {list}',
 
     // LoRA adapters
     loraDefaultTitle: 'LoRA-адаптеры по умолчанию',
@@ -1262,7 +1298,10 @@ function computeMeta(f) {
 
 /* ------------------------------ Change signatures ------------------------- */
 function modelsSig() {
-  return JSON.stringify((getState().models || []).map((m) => [m.id, m.file_name, m.path, m.size_bytes, m.family, m.status, m.message]));
+  return JSON.stringify((getState().models || []).map((m) => [
+    m.id, m.file_name, m.path, m.size_bytes, m.family, m.status, m.message,
+    (Array.isArray(m.loras) ? m.loras : []).map((l) => [l && l.lora_id, l && l.weight]),
+  ]));
 }
 function lorasSig() {
   return JSON.stringify((getState().loras || []).map((l) => [l.id, l.name, l.file_name, l.path, l.size_bytes, l.status, l.message]));
@@ -1304,6 +1343,7 @@ export default {
     let importModelBusy = false;
     let probeBusyId = null;
     let removeModelBusyId = null;
+    let modelLorasHandle = null;
     let importLoraBusy = false;
     let removeLoraBusyId = null;
     let selectRefs = {};
@@ -1837,6 +1877,10 @@ export default {
       if (destroyed) return;
       destroyed = true;
       try { unsub?.(); } catch { /* ignore */ }
+      if (modelLorasHandle && modelLorasHandle.isOpen) {
+        try { modelLorasHandle.close(); } catch { /* ignore */ }
+      }
+      modelLorasHandle = null;
       window.removeEventListener('keydown', onGlobalKeydown, true);
       window.removeEventListener('resize', onWindowResize);
       if (navEl) {
@@ -2352,6 +2396,28 @@ export default {
       });
     }
 
+    function modelLorasSummaryHtml(m) {
+      const bound = (Array.isArray(m && m.loras) ? m.loras : []).filter((b) => b && (b.lora_id || b.path));
+      if (!bound.length) return '';
+      const loras = getState().loras || [];
+      const chips = [];
+      const plain = [];
+      for (const b of bound) {
+        const inLib = Boolean(b.lora_id && loras.some((l) => l.id === b.lora_id));
+        const name = loraDisplayName(b);
+        const w = Number(b.weight);
+        const wText = fmtWeightInput(Number.isFinite(w) ? w : 1.0);
+        plain.push(`${name} (${wText})`);
+        chips.push(`<span class="set-mloras-chip${inLib ? '' : ' is-missing'}"><span class="set-mloras-chip-name">${esc(name)}</span><span class="set-mloras-chip-w">${esc(wText)}</span></span>`);
+      }
+      const list = plain.join(', ');
+      return `
+        <div class="set-mloras-summary" role="group" aria-label="${esc(t('settings.modelLorasSummaryAria', { list }))}" title="${esc(`${t('settings.modelLorasSummary')}: ${list}`)}">
+          <span class="set-mloras-summary-label">${icon('layers', 12)}<span>${esc(t('settings.modelLorasSummary'))}</span></span>
+          <span class="set-mloras-chips">${chips.join('')}</span>
+        </div>`;
+    }
+
     function modelRowHtml(m, models, anyOpBusy) {
       const isReady = m.status === 'ready';
       const firstReady = models.find((x) => x.status === 'ready');
@@ -2380,9 +2446,11 @@ export default {
             </div>
             <div class="set-lib-file" title="${esc(m.path || '')}">${esc(m.path || name)}</div>
             <div class="set-lib-meta">${meta.join('<span class="sep">·</span>')}</div>
+            ${modelLorasSummaryHtml(m)}
             ${m.message ? `<div class="set-lib-msg${msgClass}">${esc(m.message)}</div>` : ''}
           </div>
           <div class="set-lib-row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-act="inherit-loras" data-id="${esc(m.id)}"${disabledAttr}>${icon('git-branch', 14)}<span>${esc(t('settings.inheritLoras'))}</span></button>
             <button type="button" class="btn btn-secondary btn-sm" data-act="validate-model" data-id="${esc(m.id)}"${disabledAttr}>${busyProbe ? `${ui.spinner(13)}<span>${esc(t('settings.validating'))}</span>` : `${icon('shield-check', 14)}<span>${esc(t('settings.validate'))}</span>`}</button>
             ${explicit ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-act="make-default" data-id="${esc(m.id)}"${disabledAttr}>${icon('star', 14)}<span>${esc(t('settings.makeDefault'))}</span></button>`}
             <button type="button" class="btn btn-ghost btn-sm btn-danger-soft" data-act="remove-model" data-id="${esc(m.id)}"${disabledAttr}>${busyRemove ? ui.spinner(13) : icon('trash-2', 14)}<span>${esc(t('common.action.remove'))}</span></button>
@@ -2515,6 +2583,322 @@ export default {
           afterChange();
         }
       }
+    }
+
+    /* ---------------------- Model LoRA inheritance modal -------------------- */
+    function openModelLorasModal(modelId) {
+      if (destroyed || saving || importModelBusy || probeBusyId || removeModelBusyId) return;
+      if (modelLorasHandle && modelLorasHandle.isOpen) return;
+      const model = (getState().models || []).find((x) => x.id === modelId);
+      if (!model) return;
+      const modelName = model.file_name || model.id;
+      const lib = getState().loras || [];
+      const boundById = new Map();
+      for (const b of (Array.isArray(model.loras) ? model.loras : [])) {
+        if (b && b.lora_id && !boundById.has(b.lora_id)) boundById.set(b.lora_id, b);
+      }
+
+      // Draft rows: library adapters first, then bound adapters that left the library.
+      const rows = [];
+      const seen = new Set();
+      const addRow = (id, record) => {
+        const b = boundById.get(id) || null;
+        const status = record ? String(record.status || '') : '';
+        const broken = !record || status === 'missing' || status === 'unsupported' || status === 'unavailable';
+        const w = Number(b && b.weight);
+        rows.push({
+          id,
+          record,
+          broken,
+          name: record ? (record.name || record.file_name || record.id) : t('settings.loraUnknownItem', { id }),
+          badge: record && broken ? statusLabel(status) : '',
+          badgeTone: record ? statusTone(status) : 'badge-outline',
+          checked: Boolean(b),
+          weight: b ? fmtWeightInput(Number.isFinite(w) ? w : 1.0) : '1.0',
+          el: null,
+          cb: null,
+          input: null,
+          weightWrap: null,
+        });
+      };
+      for (const l of lib) {
+        if (!l || !l.id || seen.has(l.id)) continue;
+        seen.add(l.id);
+        addRow(l.id, l);
+      }
+      for (const id of boundById.keys()) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        addRow(id, null);
+      }
+      // Bound adapters on top; the order inside each group stays as listed.
+      rows.sort((a, b) => Number(b.checked) - Number(a.checked));
+
+      let busy = false;
+      let errorText = '';
+      let listEl = null;
+      let errEl = null;
+      let saveBtn = null;
+      let cancelBtn = null;
+
+      // `selectable` tells whether an unchecked row may be ticked right now.
+      const rowHtml = (row, selectable) => {
+        const subParts = [];
+        let titlePath = '';
+        if (row.record) {
+          titlePath = row.record.path || '';
+          if (row.record.file_name) subParts.push(row.record.file_name);
+          if (row.record.size_bytes) subParts.push(fmtBytes(row.record.size_bytes));
+          if (row.broken && !row.checked) subParts.push(t('settings.modelLorasBrokenHint'));
+        } else {
+          subParts.push(t('settings.modelLorasNotInLibrary'));
+        }
+        const weightBad = row.checked && Boolean(loraWeightIssue({ weight: row.weight }));
+        const enabled = row.checked || selectable;
+        return `
+          <div class="set-lora-item${row.checked ? ' is-selected' : ''}${enabled ? '' : ' is-disabled'}" data-ml-row>
+            <label class="check">
+              <input type="checkbox" data-ml-check${row.checked ? ' checked' : ''}${enabled ? '' : ' disabled'} aria-label="${esc(t('settings.loraAttachAria', { name: row.name }))}">
+              <span class="check-box" aria-hidden="true"></span>
+            </label>
+            <div class="set-lora-info">
+              <span class="set-lora-name">${esc(row.name)}${row.badge ? ` <span class="badge ${row.badgeTone}">${esc(row.badge)}</span>` : ''}</span>
+              <span class="set-lora-sub" title="${esc(titlePath)}">${esc(subParts.filter(Boolean).join(' · '))}</span>
+            </div>
+            <label class="set-lora-weight${weightBad ? ' is-invalid' : ''}">
+              <span>${esc(t('settings.modelLorasWeight'))}</span>
+              <input class="input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="1.0" data-ml-weight value="${esc(row.weight)}" aria-label="${esc(t('settings.loraWeightAria', { name: row.name }))}"${row.checked ? '' : ' disabled'}>
+            </label>
+          </div>`;
+      };
+
+      const bindRows = () => {
+        if (!listEl) return;
+        const els = listEl.querySelectorAll('[data-ml-row]');
+        rows.forEach((row, i) => {
+          const el = els[i] || null;
+          row.el = el;
+          row.cb = el ? el.querySelector('[data-ml-check]') : null;
+          row.input = el ? el.querySelector('[data-ml-weight]') : null;
+          row.weightWrap = el ? el.querySelector('.set-lora-weight') : null;
+        });
+      };
+
+      const renderList = () => {
+        if (!listEl) return;
+        const parts = [];
+        if (!lib.length) {
+          parts.push(`
+            <div class="set-mloras-empty">
+              <div class="set-mloras-empty-icon">${icon('layers', 22)}</div>
+              <div class="set-mloras-empty-text"><div class="set-mloras-empty-title">${esc(t('settings.modelLorasEmptyTitle'))}</div>${esc(t('settings.modelLorasEmptyText'))}</div>
+              <button type="button" class="btn btn-secondary btn-sm" data-mloras="go-loras" data-autofocus>${icon('layers', 14)}<span>${esc(t('settings.modelLorasGoLoras'))}</span></button>
+            </div>`);
+        }
+        if (rows.length) {
+          const full = rows.filter((r) => r.checked).length >= MAX_LORAS;
+          parts.push(`<div class="set-mloras-list" role="group" aria-label="${esc(t('settings.modelLorasListAria'))}">${rows.map((r) => rowHtml(r, !r.broken && !full)).join('')}</div>`);
+        }
+        listEl.innerHTML = parts.join('');
+        bindRows();
+      };
+
+      const setError = (msg) => {
+        errorText = String(msg || '');
+        if (!errEl) return;
+        errEl.innerHTML = errorText
+          ? `<div class="set-note is-warn">${icon('triangle-alert', 14)}<div>${esc(errorText)}</div></div>`
+          : '';
+      };
+
+      const syncRows = () => {
+        const full = rows.filter((r) => r.checked).length >= MAX_LORAS;
+        for (const row of rows) {
+          if (!row.el) continue;
+          const locked = !row.checked && (row.broken || full);
+          row.el.classList.toggle('is-selected', row.checked);
+          row.el.classList.toggle('is-disabled', locked);
+          if (row.cb) {
+            row.cb.checked = row.checked;
+            row.cb.disabled = busy || locked;
+          }
+          if (row.input) {
+            row.input.disabled = busy || !row.checked;
+            if (!row.checked) row.input.value = '1.0';
+            const bad = row.checked && Boolean(loraWeightIssue({ weight: row.weight }));
+            if (row.weightWrap) row.weightWrap.classList.toggle('is-invalid', bad);
+            if (bad) row.input.setAttribute('aria-invalid', 'true');
+            else row.input.removeAttribute('aria-invalid');
+          }
+        }
+      };
+
+      const setChecked = (row, on) => {
+        if (busy) { syncRows(); return; }
+        const next = Boolean(on);
+        if (next && !row.checked) {
+          if (row.broken) { syncRows(); return; }
+          if (rows.filter((r) => r.checked).length >= MAX_LORAS) {
+            syncRows();
+            ui.toast.warning(t('settings.modelLorasMaxReached', { max: MAX_LORAS }));
+            return;
+          }
+        }
+        row.checked = next;
+        if (!next) row.weight = '1.0';
+        if (errorText) setError('');
+        syncRows();
+      };
+
+      const updateFooter = () => {
+        if (saveBtn) {
+          saveBtn.disabled = busy;
+          saveBtn.innerHTML = busy
+            ? `${ui.spinner(15)}<span>${esc(t('settings.modelLorasSaving'))}</span>`
+            : `${icon('check', 15)}<span>${esc(t('common.action.save'))}</span>`;
+        }
+        if (cancelBtn) cancelBtn.disabled = busy;
+        if (modal && typeof modal.setDismissible === 'function') modal.setDismissible(!busy);
+        syncRows();
+      };
+
+      const save = async () => {
+        if (busy || destroyed) return;
+        const picked = rows.filter((r) => r.checked);
+        if (picked.length > MAX_LORAS) {
+          setError(t('settings.modelLorasMaxReached', { max: MAX_LORAS }));
+          return;
+        }
+        const list = [];
+        let firstBad = null;
+        for (const row of picked) {
+          const raw = String(row.weight ?? '').trim();
+          let weight = 1.0;
+          if (raw !== '') {
+            const n = parseNum(raw);
+            if (!Number.isFinite(n) || n < -4 || n > 4) {
+              if (!firstBad) firstBad = row;
+              continue;
+            }
+            weight = n;
+          }
+          list.push({ lora_id: row.id, weight });
+        }
+        if (firstBad) {
+          busy = false;
+          setError(t('settings.modelLorasWeightInvalid', { name: firstBad.name }));
+          for (const row of picked) {
+            const bad = Boolean(loraWeightIssue({ weight: row.weight }));
+            if (row.weightWrap) row.weightWrap.classList.toggle('is-invalid', bad);
+            if (row.input) {
+              if (bad) row.input.setAttribute('aria-invalid', 'true');
+              else row.input.removeAttribute('aria-invalid');
+            }
+          }
+          updateFooter();
+          try { (firstBad.input || firstBad.cb)?.focus({ preventScroll: false }); } catch { /* ignore */ }
+          return;
+        }
+        busy = true;
+        setError('');
+        updateFooter();
+        try {
+          await actions.setModelLoras(model.id, list);
+          if (destroyed) return;
+          busy = false;
+          ui.toast.success(t('settings.modelLorasSaved', { name: modelName }));
+          modal.close(true);
+          renderModelsLib();
+        } catch (err) {
+          if (destroyed) return;
+          busy = false;
+          updateFooter();
+          setError(`${t('settings.modelLorasSaveFailed')}: ${api.humanError(err)}`);
+        }
+      };
+
+      const modal = ui.showModal({
+        title: t('settings.modelLorasTitle'),
+        subtitle: modelName,
+        size: 'lg',
+        className: 'set-mloras-modal',
+        body: `
+          <div class="set-mloras">
+            <div class="set-note">${icon('info', 14)}<div><div>${esc(t('settings.modelLorasSub'))}</div><div class="set-mloras-hint">${esc(t('settings.modelLorasHint', { max: MAX_LORAS }))}</div></div></div>
+            <div class="set-mloras-err" data-mloras-err role="alert"></div>
+            <div data-mloras-list></div>
+          </div>`,
+        footer: `
+          <button type="button" class="btn btn-ghost" data-mloras="cancel">${esc(t('common.action.cancel'))}</button>
+          <button type="button" class="btn btn-primary" data-mloras="save">${icon('check', 15)}<span>${esc(t('common.action.save'))}</span></button>`,
+        onClose() {
+          if (modelLorasHandle === modal) modelLorasHandle = null;
+        },
+        onMount(h) {
+          listEl = h.body.querySelector('[data-mloras-list]');
+          errEl = h.body.querySelector('[data-mloras-err]');
+          saveBtn = h.foot.querySelector('[data-mloras="save"]');
+          cancelBtn = h.foot.querySelector('[data-mloras="cancel"]');
+          renderList();
+
+          const onFootClick = (ev) => {
+            const btn = ev.target instanceof Element ? ev.target.closest('[data-mloras]') : null;
+            if (!btn || btn.disabled) return;
+            if (btn.dataset.mloras === 'cancel') {
+              if (!busy) h.close(false);
+            } else if (btn.dataset.mloras === 'save') {
+              save();
+            }
+          };
+          const onBodyClick = (ev) => {
+            const target = ev.target instanceof Element ? ev.target : null;
+            if (!target) return;
+            const go = target.closest('[data-mloras="go-loras"]');
+            if (go) {
+              if (busy) return;
+              h.close(false);
+              switchTab('loras');
+              return;
+            }
+            const rowEl = target.closest('[data-ml-row]');
+            if (!rowEl || target.closest('input, label, button')) return;
+            const row = rows.find((r) => r.el === rowEl);
+            if (row) setChecked(row, !row.checked);
+          };
+          const onBodyChange = (ev) => {
+            const el = ev.target;
+            if (!(el instanceof HTMLInputElement) || !el.matches('[data-ml-check]')) return;
+            const row = rows.find((r) => r.cb === el);
+            if (row) setChecked(row, el.checked);
+          };
+          const onBodyInput = (ev) => {
+            const el = ev.target;
+            if (!(el instanceof HTMLInputElement) || !el.matches('[data-ml-weight]')) return;
+            const row = rows.find((r) => r.input === el);
+            if (!row) return;
+            row.weight = el.value;
+            const bad = row.checked && Boolean(loraWeightIssue({ weight: el.value }));
+            if (row.weightWrap) row.weightWrap.classList.toggle('is-invalid', bad);
+            if (bad) el.setAttribute('aria-invalid', 'true');
+            else el.removeAttribute('aria-invalid');
+            if (errorText) setError('');
+          };
+          const onBodyKeydown = (ev) => {
+            if (ev.key !== 'Enter' || ev.isComposing || busy) return;
+            const el = ev.target;
+            if (el instanceof HTMLInputElement && el.matches('[data-ml-weight], [data-ml-check]')) {
+              ev.preventDefault();
+              save();
+            }
+          };
+          h.foot.addEventListener('click', onFootClick);
+          h.body.addEventListener('click', onBodyClick);
+          h.body.addEventListener('change', onBodyChange);
+          h.body.addEventListener('input', onBodyInput);
+          h.body.addEventListener('keydown', onBodyKeydown);
+        },
+      });
+      modelLorasHandle = modal;
     }
 
     /* ---------------------------- LoRA library ------------------------------ */
@@ -3166,6 +3550,8 @@ export default {
         makeDefault(actEl.dataset.id);
       } else if (act === 'remove-model') {
         removeModel(actEl.dataset.id);
+      } else if (act === 'inherit-loras') {
+        openModelLorasModal(actEl.dataset.id);
       } else if (act === 'open-loras-folder') {
         openLorasFolder();
       } else if (act === 'import-lora') {

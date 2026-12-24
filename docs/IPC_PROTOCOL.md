@@ -61,6 +61,7 @@ Two local-only protocols exist. Neither binds a network socket.
 | `GET_LORAS` | — | `LORAS { loras, loras_dir }` |
 | `IMPORT_LORA` | `path` (local file ≥ 4 KB, `.safetensors`/`.ckpt`/`.pt`/`.pth`/`.gguf`/`.bin`) | `LORAS` (copied into the library) or `ERROR` |
 | `REMOVE_LORA` | `lora_id` | `LORAS` or `ERROR` (`busy` when a running/queued job uses it) |
+| `SET_MODEL_LORAS` | `model_id`, `loras: [{ lora_id, weight }]` (empty list clears) | `MODELS { models, models_dir }` or `ERROR` |
 
 Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 `invalid_request`, `not_found`, `busy`, `model_error`.
@@ -69,7 +70,18 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 
 - Extension fields (all optional/serde-defaulted so older payloads stay
   valid): `GenerationParams` adds `loras: Vec<LoraRef { lora_id, path, weight }>`,
+  `use_model_loras: bool` (default `false`; when `true` the service merges the
+  LoRAs inherited by the resolved model in front of `loras`, explicit entries
+  win for the same adapter, then stores the resolved list with the flag reset),
   `fit_to_desktop`, `allow_upscale`, `target_width`, `target_height`;
+  `ModelRecord` adds `loras: Vec<LoraRef>` (adapters inherited by the model,
+  `path` empty, up to 16, weight −4..4). Bindings live in the SQLite table
+  `model_loras (model_id, lora_id, weight, position)`; `SET_MODEL_LORAS`
+  replaces them (only adapters present in the library and not `missing` /
+  `unsupported` are accepted; deleting a LoRA or a model removes its bindings).
+  Schedules with `loras: None` inherit model LoRAs on top of
+  `settings.default_loras`; tray/idle/lock background jobs do the same. The
+  Studio always sends its explicit list with `use_model_loras: false`;
   `ScheduleParams` adds `backend: Option<String>` (`None` = global setting,
   `"auto"` = installed-engine preference, or `cpu`/`vulkan`/`cuda`; an explicit
   `cuda` falls back to the next installed engine — Vulkan, then CPU — when no
@@ -162,9 +174,11 @@ separate whole-PC sampler used on the Status page.
 ```text
 wai-cli ping | status | settings | models | devices | jobs | history | schedules | logs | metrics | monitors | loras
 wai-cli import-lora <path> | remove-lora <lora_id>
+wai-cli set-model-loras <model_id> [lora_id[:weight] ...]   (no adapters clears the bindings)
 wai-cli create-schedule <schedule.json> | update-schedule <schedule.json>
 wai-cli generate "<prompt>" [--negative "..."] [--width N --height N --steps N --cfg F --seed N --quiet --backend auto|cpu|cuda|vulkan]
-           [--model <model_id>] [--lora <lora_id[:weight]> ...] [--fit [--upscale] [--target-width N --target-height N]]
+           [--model <model_id>] [--lora <lora_id[:weight]> ...] [--model-loras]
+           [--fit [--upscale] [--target-width N --target-height N]]
 wai-cli cancel <job_id> | retry <job_id> | remove-job <job_id>
 wai-cli apply <image_path> | restore | pause <true|false>
 wai-cli import-model <path> | probe-model <model_id> | remove-model <model_id>

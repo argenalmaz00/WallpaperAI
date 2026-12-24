@@ -116,6 +116,13 @@ export async function refreshLoras() {
   return res.loras || [];
 }
 
+/** Replaces the LoRA adapters inherited by a model; resolves with the refreshed model list. */
+export async function setModelLoras(modelId, loras) {
+  const res = await api.request({ cmd: 'SET_MODEL_LORAS', model_id: modelId, loras: Array.isArray(loras) ? loras : [] });
+  setState({ models: res.models || [], modelsDir: res.models_dir || '' });
+  return res.models || [];
+}
+
 export async function refreshDevices() {
   const res = await api.request({ cmd: 'GET_DEVICES' }, 60_000);
   setState({ devices: res.devices || [] });

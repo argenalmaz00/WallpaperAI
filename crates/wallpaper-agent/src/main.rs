@@ -382,6 +382,8 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         source: "tray".into(),
         schedule_id: None,
         loras: settings.default_loras.clone(),
+        // The service merges the LoRAs bound to the resolved model.
+        use_model_loras: true,
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,

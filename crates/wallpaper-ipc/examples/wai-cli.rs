@@ -13,6 +13,7 @@
 //!           apply <path> | restore | pause <true|false>
 //!           import-model <path> [--in-place] | probe-model <model_id> | remove-model <id>
 //!           import-lora <path> [--in-place] | remove-lora <id>
+//!           set-model-loras <model_id> [lora_id[:weight] ...]
 //!           create-schedule <file.json> | update-schedule <file.json>
 //!           run-schedule <id> | delete-schedule <id> | delete-history <id>
 //!           restart-worker | raw <request.json>
@@ -57,6 +58,22 @@ async fn main() {
             copy_to_library: !has("--in-place"),
         },
         "remove-lora" => Request::RemoveLora { lora_id: args.get(1).cloned().unwrap_or_default() },
+        // `set-model-loras <model_id> [lora_id[:weight] ...]` — no adapters clears the bindings.
+        "set-model-loras" => {
+            let model_id = args.get(1).cloned().unwrap_or_default();
+            let loras = args
+                .iter()
+                .skip(2)
+                .filter(|a| !a.starts_with("--"))
+                .map(|raw| match raw.rsplit_once(':') {
+                    Some((id, w)) if w.parse::<f32>().is_ok() => {
+                        LoraRef::new(id.to_string(), w.parse::<f32>().unwrap())
+                    }
+                    _ => LoraRef::new(raw.clone(), 1.0),
+                })
+                .collect();
+            Request::SetModelLoras { model_id, loras }
+        }
         "create-schedule" => Request::CreateSchedule { schedule: read_schedule_file(&args) },
         "update-schedule" => Request::UpdateSchedule { schedule: read_schedule_file(&args) },
         "generate" => {
@@ -102,6 +119,8 @@ async fn main() {
                 source: "cli".into(),
                 schedule_id: None,
                 loras,
+                // `--model-loras` inherits the LoRAs bound to the selected model.
+                use_model_loras: has("--model-loras"),
                 fit_to_desktop: has("--fit"),
                 allow_upscale: has("--upscale"),
                 target_width: get("--target-width").and_then(|v| v.parse().ok()).unwrap_or(0),

@@ -85,7 +85,23 @@ fn map_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelRecord> {
         message: row.get(6)?,
         added_at: row.get(7)?,
         is_default: false,
+        loras: Vec::new(),
     })
+}
+
+/// LoRA adapters bound to a model, in their stored order (caller holds the lock).
+fn read_model_loras(conn: &Connection, model_id: &str) -> Vec<LoraRef> {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT lora_id, weight FROM model_loras WHERE model_id=?1 ORDER BY position ASC, lora_id ASC",
+    ) else {
+        return Vec::new()
+    };
+    let Ok(rows) = stmt.query_map(params![model_id], |r| {
+        Ok(LoraRef { lora_id: r.get(0)?, path: String::new(), weight: r.get(1)? })
+    }) else {
+        return Vec::new()
+    };
+    rows.filter_map(|r| r.ok()).collect()
 }
 
 fn map_lora(row: &rusqlite::Row<'_>) -> rusqlite::Result<LoraRecord> {
@@ -161,6 +177,11 @@ impl Db {
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, file_name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL, added_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS model_loras (
+                model_id TEXT NOT NULL, lora_id TEXT NOT NULL, weight REAL NOT NULL,
+                position INTEGER NOT NULL, PRIMARY KEY (model_id, lora_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_model_loras_lora ON model_loras(lora_id);
             CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             "#,
         )?;
@@ -371,28 +392,76 @@ impl Db {
         let sql = format!("SELECT {MODEL_COLS} FROM models ORDER BY added_at ASC");
         let Ok(mut stmt) = conn.prepare(&sql) else { return Vec::new() };
         let Ok(rows) = stmt.query_map([], map_model) else { return Vec::new() };
-        rows.filter_map(|r| r.ok()).collect()
+        let mut models: Vec<ModelRecord> = rows.filter_map(|r| r.ok()).collect();
+        for m in &mut models {
+            m.loras = read_model_loras(&conn, &m.id);
+        }
+        models
     }
 
     pub fn get_model(&self, id: &str) -> Option<ModelRecord> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE id=?1"), params![id], map_model)
+        let mut m: ModelRecord = conn
+            .query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE id=?1"), params![id], map_model)
             .optional()
             .ok()
-            .flatten()
+            .flatten()?;
+        m.loras = read_model_loras(&conn, &m.id);
+        Some(m)
     }
 
     pub fn get_model_by_path(&self, path: &str) -> Option<ModelRecord> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE path=?1"), params![path], map_model)
+        let mut m: ModelRecord = conn
+            .query_row(&format!("SELECT {MODEL_COLS} FROM models WHERE path=?1"), params![path], map_model)
             .optional()
             .ok()
-            .flatten()
+            .flatten()?;
+        m.loras = read_model_loras(&conn, &m.id);
+        Some(m)
     }
 
     pub fn delete_model(&self, id: &str) {
         let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM model_loras WHERE model_id=?1", params![id]);
         let _ = conn.execute("DELETE FROM models WHERE id=?1", params![id]);
+    }
+
+    /// LoRA adapters inherited by a model, ordered as stored.
+    pub fn model_loras(&self, model_id: &str) -> Vec<LoraRef> {
+        let conn = self.conn.lock().unwrap();
+        read_model_loras(&conn, model_id)
+    }
+
+    /// Replace the LoRA adapters bound to a model. Blank ids are skipped,
+    /// duplicates keep the first occurrence, at most 16 are stored and weights
+    /// are clamped into the valid range.
+    pub fn set_model_loras(&self, model_id: &str, loras: &[LoraRef]) -> rusqlite::Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let cleaned: Vec<(&str, f32)> = loras
+            .iter()
+            .filter_map(|l| {
+                let id = l.lora_id.trim();
+                if id.is_empty() || !seen.insert(id.to_string()) {
+                    return None;
+                }
+                let w = if l.weight.is_finite() { l.weight.clamp(-4.0, 4.0) } else { 1.0 };
+                Some((id, w))
+            })
+            .take(16)
+            .collect();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM model_loras WHERE model_id=?1", params![model_id])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO model_loras (model_id, lora_id, weight, position) VALUES (?1,?2,?3,?4)",
+            )?;
+            for (pos, (lora_id, weight)) in cleaned.iter().enumerate() {
+                stmt.execute(params![model_id, lora_id, weight, pos as i64])?;
+            }
+        }
+        tx.commit()
     }
 
     // ---------------- loras ----------------
@@ -443,6 +512,7 @@ impl Db {
 
     pub fn delete_lora(&self, id: &str) {
         let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM model_loras WHERE lora_id=?1", params![id]);
         let _ = conn.execute("DELETE FROM loras WHERE id=?1", params![id]);
     }
 
@@ -599,6 +669,54 @@ mod tests {
         assert_eq!(db.get_lora("l1").unwrap().status, "ready");
         db.delete_lora("l1");
         assert!(db.list_loras().is_empty());
+    }
+
+    #[test]
+    fn model_loras_roundtrip_and_cleanup() {
+        let db = Db::open_in_memory().unwrap();
+        let m = ModelRecord {
+            id: "m1".into(),
+            file_name: "m.gguf".into(),
+            path: "C:/data/m.gguf".into(),
+            size_bytes: 2048,
+            family: "SD 1.x".into(),
+            status: "ready".into(),
+            message: String::new(),
+            added_at: now_rfc3339(),
+            is_default: false,
+            loras: Vec::new(),
+        };
+        db.upsert_model(&m).unwrap();
+        assert!(db.get_model("m1").unwrap().loras.is_empty());
+
+        db.set_model_loras(
+            "m1",
+            &[
+                LoraRef::new("l1", 0.8),
+                LoraRef::new("l2", 9.0),
+                LoraRef::new("l1", 0.1),
+                LoraRef::new("  ", 1.0),
+            ],
+        )
+        .unwrap();
+        let got = db.get_model("m1").unwrap();
+        assert_eq!(got.loras, vec![LoraRef::new("l1", 0.8), LoraRef::new("l2", 4.0)]);
+        assert_eq!(db.list_models()[0].loras.len(), 2);
+        assert_eq!(db.model_loras("m1").len(), 2);
+
+        // Deleting a LoRA removes it from every model binding.
+        db.delete_lora("l1");
+        assert_eq!(db.get_model("m1").unwrap().loras, vec![LoraRef::new("l2", 4.0)]);
+
+        // Replacing with an empty list clears bindings.
+        db.set_model_loras("m1", &[]).unwrap();
+        assert!(db.get_model("m1").unwrap().loras.is_empty());
+
+        // Deleting the model drops its bindings.
+        db.set_model_loras("m1", &[LoraRef::new("l2", 1.0)]).unwrap();
+        db.delete_model("m1");
+        assert!(db.model_loras("m1").is_empty());
+        assert!(db.get_model("m1").is_none());
     }
 
     #[test]

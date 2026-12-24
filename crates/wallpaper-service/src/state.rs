@@ -374,6 +374,7 @@ impl AppState {
                     message: "Found in the models folder; will be validated on first use".into(),
                     added_at: now_rfc3339(),
                     is_default: false,
+                    loras: Vec::new(),
                 };
                 let _ = self.db.upsert_model(&rec);
             }
@@ -894,6 +895,44 @@ impl AppState {
         params.model_id = model.id.clone();
         if params.prompt.trim().is_empty() {
             params.prompt = settings.prompt.clone();
+        }
+        if params.use_model_loras {
+            // Merge the LoRAs inherited by the resolved model in front of the
+            // explicit list; an explicit entry for the same adapter wins
+            // (keeps its position from the model binding).
+            let mut merged: Vec<LoraRef> = model
+                .loras
+                .iter()
+                .filter(|l| !l.lora_id.trim().is_empty())
+                .cloned()
+                .collect();
+            for l in &params.loras {
+                let id = l.lora_id.trim();
+                let same = if id.is_empty() {
+                    None
+                } else {
+                    merged.iter().position(|m| m.lora_id == id)
+                };
+                match same {
+                    Some(pos) => merged[pos] = l.clone(),
+                    None => {
+                        let dup_path = !l.path.trim().is_empty()
+                            && merged.iter().any(|m| !m.path.trim().is_empty() && m.path == l.path);
+                        if !dup_path {
+                            merged.push(l.clone());
+                        }
+                    }
+                }
+            }
+            if merged.len() > 16 {
+                return Err(
+                    "At most 16 LoRA adapters can be attached to one generation (the model inherits several LoRAs on top of the selected ones)".into(),
+                );
+            }
+            params.loras = merged;
+            // The stored job keeps the fully resolved explicit list, so retries
+            // reproduce the same adapters even if model bindings change later.
+            params.use_model_loras = false;
         }
         params.loras = self.resolve_loras(&params.loras)?;
         if params.fit_to_desktop && (params.target_width < 64 || params.target_height < 64) {

@@ -273,6 +273,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             Ok(()) => loras_response(state),
             Err(e) => Response::error("lora", e),
         },
+        Request::SetModelLoras { model_id, loras } => set_model_loras(state, &model_id, &loras),
         Request::GetLogs { lines } => {
             // Reading/tailing the log file is synchronous disk I/O; do it on
             // the blocking pool so the pipe accept loop stays responsive.
@@ -522,6 +523,71 @@ fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Replace the LoRA adapters inherited by a model. Only adapters that exist in
+/// the library and can be used (not `missing` / `unsupported`) are accepted.
+fn set_model_loras(state: &Arc<AppState>, model_id: &str, loras: &[LoraRef]) -> Response {
+    let Some(model) = state.db.get_model(model_id) else {
+        return Response::error("not_found", "Model not found");
+    };
+    if loras.len() > 16 {
+        return Response::error(
+            "invalid_request",
+            "At most 16 LoRA adapters can be inherited by one model",
+        );
+    }
+    let library = state.db.list_loras();
+    let mut seen = std::collections::HashSet::new();
+    let mut clean: Vec<LoraRef> = Vec::with_capacity(loras.len());
+    for raw in loras {
+        let id = raw.lora_id.trim();
+        if id.is_empty() {
+            return Response::error("invalid_request", "LoRA reference has no adapter id");
+        }
+        let Some(rec) = library.iter().find(|l| l.id == id) else {
+            return Response::error(
+                "invalid_request",
+                format!("LoRA adapter '{id}' is not in the library"),
+            );
+        };
+        if rec.status == "missing" || rec.status == "unsupported" {
+            return Response::error(
+                "invalid_request",
+                format!(
+                    "LoRA adapter '{}' cannot be used ({})",
+                    rec.name,
+                    if rec.status == "missing" { "file is missing" } else { "unsupported format" }
+                ),
+            );
+        }
+        if let Err(e) = raw.validate() {
+            return Response::error("invalid_request", e);
+        }
+        if seen.insert(id.to_string()) {
+            clean.push(LoraRef::new(id, raw.weight));
+        }
+    }
+    match state.db.set_model_loras(&model.id, &clean) {
+        Ok(()) => {
+            tracing::info!(
+                "Model '{}' inherits {} LoRA adapter(s): {}",
+                model.file_name,
+                clean.len(),
+                clean
+                    .iter()
+                    .map(|l| format!("{}@{}", l.lora_id, l.weight))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            state.refresh_summaries();
+            Response::Models {
+                models: state.db.list_models(),
+                models_dir: state.models_dir().to_string_lossy().to_string(),
+            }
+        }
+        Err(e) => Response::error("storage", format!("Failed to save model LoRAs: {e}")),
+    }
+}
+
 async fn import_model(state: &Arc<AppState>, src_path: &str, copy_to_library: bool) -> Response {
     let src = Path::new(src_path);
     let Ok(meta) = std::fs::metadata(src) else {
@@ -603,6 +669,7 @@ async fn import_model(state: &Arc<AppState>, src_path: &str, copy_to_library: bo
             message: "Imported; validating...".into(),
             added_at: now_rfc3339(),
             is_default: false,
+            loras: Vec::new(),
         };
         if let Err(e) = state.db.upsert_model(&rec) {
             return Response::error("storage", format!("Failed to register model: {e}"));

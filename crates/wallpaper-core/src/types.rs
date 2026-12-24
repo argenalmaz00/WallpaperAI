@@ -106,6 +106,11 @@ pub struct GenerationParams {
     /// LoRA adapters applied to this generation (in order).
     #[serde(default)]
     pub loras: Vec<LoraRef>,
+    /// When true the service merges the LoRAs inherited by the resolved model
+    /// (model bindings) into `loras` before the job is queued. Explicit LoRA
+    /// entries in `loras` win when the same adapter is listed twice.
+    #[serde(default)]
+    pub use_model_loras: bool,
     /// Fit the generated image exactly to the desktop resolution (centre
     /// cover-crop + resize, never stretched). `target_width/height` are filled
     /// by the service from the primary monitor when left at 0.
@@ -298,6 +303,9 @@ pub struct ModelRecord {
     pub message: String,
     pub added_at: String,
     pub is_default: bool,
+    /// LoRA adapters inherited by this model (stored weights, `path` is empty).
+    #[serde(default)]
+    pub loras: Vec<LoraRef>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

@@ -89,6 +89,13 @@ pub enum Request {
         copy_to_library: bool,
     },
     RemoveLora { lora_id: String },
+    /// Replace the LoRA adapters inherited by a model (an empty list clears
+    /// them). Responds with the updated `Response::Models` catalog.
+    SetModelLoras {
+        model_id: String,
+        #[serde(default)]
+        loras: Vec<LoraRef>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -166,5 +173,36 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(l, Request::ImportLora { copy_to_library: false, .. }));
+    }
+
+    #[test]
+    fn set_model_loras_parses_and_defaults_weight() {
+        let r: Request = serde_json::from_str(
+            r#"{"cmd":"SET_MODEL_LORAS","model_id":"m1","loras":[{"lora_id":"l1","weight":0.8},{"lora_id":"l2"}]}"#,
+        )
+        .unwrap();
+        match r {
+            Request::SetModelLoras { model_id, loras } => {
+                assert_eq!(model_id, "m1");
+                assert_eq!(loras, vec![LoraRef::new("l1", 0.8), LoraRef::new("l2", 1.0)]);
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let cleared: Request =
+            serde_json::from_str(r#"{"cmd":"SET_MODEL_LORAS","model_id":"m1","loras":[]}"#).unwrap();
+        assert!(matches!(cleared, Request::SetModelLoras { loras, .. } if loras.is_empty()));
+        let omitted: Request =
+            serde_json::from_str(r#"{"cmd":"SET_MODEL_LORAS","model_id":"m1"}"#).unwrap();
+        assert!(matches!(omitted, Request::SetModelLoras { loras, .. } if loras.is_empty()));
+    }
+
+    #[test]
+    fn generation_params_use_model_loras_defaults_false() {
+        let p: GenerationParams = serde_json::from_str(
+            r#"{"prompt":"p","width":512,"height":512,"steps":8,"cfg_scale":7.0,"seed":-1}"#,
+        )
+        .unwrap();
+        assert!(!p.use_model_loras);
+        assert!(p.loras.is_empty());
     }
 }

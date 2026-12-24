@@ -104,16 +104,8 @@ register('studio', {
     'composer.negativePlaceholder': 'What to avoid: blurry, text, watermark…',
     'composer.negativeAria': 'Negative prompt',
     'composer.clear': 'Clear',
-    'composer.ideas': 'Need a start?',
-    'composer.ideasTip': 'Inserts an example you can edit',
     'composer.hint': 'Ctrl + Enter generates · Enter adds a new line',
     'composer.chars': '{count} / 8000',
-    'idea.0.label': 'Misty lake',
-    'idea.0': 'Misty mountain lake at dawn, soft golden light, pine forest, ultra detailed, cinematic composition',
-    'idea.1.label': 'Neon street',
-    'idea.1': 'Rain-soaked neon street at night, glowing reflections on asphalt, cinematic, shallow depth of field, 35mm',
-    'idea.2.label': 'Quiet dunes',
-    'idea.2': 'Minimal sand dunes under a pale sky, fine ripples in the sand, soft gradient light, editorial photography',
 
     'inspector.title': 'Parameters',
     'inspector.reset': 'Reset',
@@ -158,6 +150,8 @@ register('studio', {
     'lora.weightAria': 'Weight for {name}',
     'lora.limit': 'Max {count}',
     'lora.unverified': 'Unverified',
+    'lora.inherited': 'From model',
+    'lora.inheritedTip': 'This LoRA is bound to the selected model in Settings',
     'extra.quiet': 'Quiet mode',
     'extra.quietHint': 'Lets the model use only part of your hardware while you work at the PC.',
     'extra.fit': 'Fit to desktop',
@@ -285,16 +279,8 @@ register('studio', {
     'composer.negativePlaceholder': 'Чего избегать: размытость, текст, водяные знаки…',
     'composer.negativeAria': 'Негативный запрос',
     'composer.clear': 'Очистить',
-    'composer.ideas': 'Нужна идея?',
-    'composer.ideasTip': 'Подставит пример, который можно изменить',
     'composer.hint': 'Ctrl + Enter — сгенерировать · Enter — новая строка',
     'composer.chars': '{count} / 8000',
-    'idea.0.label': 'Туманное озеро',
-    'idea.0': 'Туманное горное озеро на рассвете, мягкий золотистый свет, сосновый лес, максимальная детализация, кинематографичная композиция',
-    'idea.1.label': 'Неоновая улица',
-    'idea.1': 'Улица в неоновых огнях после дождя, отражения на мокром асфальте, кинематографично, малая глубина резкости, 35 мм',
-    'idea.2.label': 'Тихие дюны',
-    'idea.2': 'Минималистичные песчаные дюны под бледным небом, тонкая рябь на песке, мягкий градиентный свет, журнальная фотография',
 
     'inspector.title': 'Параметры',
     'inspector.reset': 'Сбросить',
@@ -339,6 +325,8 @@ register('studio', {
     'lora.weightAria': 'Вес для {name}',
     'lora.limit': 'Не более {count}',
     'lora.unverified': 'Не проверено',
+    'lora.inherited': 'От модели',
+    'lora.inheritedTip': 'Этот LoRA привязан к выбранной модели в настройках',
     'extra.quiet': 'Тихий режим',
     'extra.quietHint': 'Модель использует лишь часть ресурсов, пока вы работаете за компьютером.',
     'extra.fit': 'Вписать в рабочий стол',
@@ -415,6 +403,7 @@ let stageBrokenFor = null;       // path that failed to load
 let lastCompletedHandled = null; // job id already surfaced as toast/preview
 let lastDefaults = null;         // snapshot of settings-derived defaults
 let lastDefaultModelId = null;
+let lastInheritedSig = null;     // effective model id + inherited LoRAs last applied to form.loras
 let submitting = false;
 let cancelRequestedAt = 0;
 let sections = { ...SECTION_DEFAULTS, ...(readSession('studioSections') || {}) };
@@ -468,9 +457,7 @@ function stateDefaults(s, monitors) {
     quiet: Boolean(s.quiet_mode),
     fit_desktop: Boolean(s.auto_fit_desktop),
     allow_upscale: Boolean(s.upscale_to_desktop),
-    loras: (Array.isArray(s.default_loras) ? s.default_loras : [])
-      .filter((l) => l && l.lora_id)
-      .map((l) => ({ lora_id: String(l.lora_id), weight: fmtWeight(Number(l.weight ?? 1)), enabled: true })),
+    loras: inheritedEntriesFor(defaultModelIdFor(s), s),
   };
 }
 
@@ -479,7 +466,7 @@ function ensureForm() {
   const st = getState();
   if (st.settings) {
     lastDefaults = stateDefaults(st.settings, st.monitors);
-    form = { ...lastDefaults, loras: lastDefaults.loras.map((l) => ({ ...l })) };
+    form = { ...lastDefaults, loras: [] };
     lastDefaultModelId = st.settings.default_model_id ?? null;
   } else {
     form = {
@@ -487,10 +474,92 @@ function ensureForm() {
       sampler: 'auto', scheduler: 'auto', backend: 'auto', quiet: false, fit_desktop: false, allow_upscale: false, loras: [],
     };
   }
+  applyModelInheritance();
 }
 
 function readyModels() {
   return (getState().models || []).filter((m) => m.status === 'ready');
+}
+
+/* ---- LoRA inheritance: a model brings its bound LoRAs, or the legacy default list ---- */
+
+function sanitizeWeight(raw, fallback = 1) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < -MAX_LORA_WEIGHT || n > MAX_LORA_WEIGHT) return fallback;
+  return n;
+}
+
+// Valid model/db LoRA lists: non-empty ids, finite weights in range, no duplicates, capped at MAX_LORAS.
+function sanitizeLoras(list) {
+  const out = [];
+  const seen = new Set();
+  for (const l of Array.isArray(list) ? list : []) {
+    const id = l && l.lora_id ? String(l.lora_id) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ lora_id: id, weight: sanitizeWeight(l.weight, 1) });
+    if (out.length >= MAX_LORAS) break;
+  }
+  return out;
+}
+
+function defaultModelIdFor(s) {
+  const models = readyModels();
+  const def = s && s.default_model_id;
+  if (def && models.some((m) => m.id === def)) return def;
+  return models.length ? models[0].id : '';
+}
+
+// Model that will actually run: the one picked in Studio → the default from Settings → first ready.
+function effectiveModelId() {
+  const models = readyModels();
+  if (pickedGenModelId && models.some((m) => m.id === pickedGenModelId)) return pickedGenModelId;
+  return defaultModelIdFor(getState().settings || {});
+}
+
+// LoRA adapters bound to the model record itself.
+function modelLorasFor(modelId) {
+  if (!modelId) return [];
+  const model = (getState().models || []).find((m) => m.id === modelId);
+  return sanitizeLoras(model && model.loras);
+}
+
+// What the model brings along: its own bindings, otherwise the legacy default LoRAs from Settings.
+function inheritedLorasFor(modelId, settings) {
+  const own = modelLorasFor(modelId);
+  if (own.length) return own;
+  const s = settings || getState().settings || {};
+  return sanitizeLoras(s.default_loras);
+}
+
+function inheritedEntriesFor(modelId, settings) {
+  return inheritedLorasFor(modelId, settings).map((l) => ({
+    lora_id: l.lora_id, weight: fmtWeight(l.weight), enabled: true, source: 'model',
+  }));
+}
+
+function inheritedSignature(modelId) {
+  const id = modelId === undefined ? effectiveModelId() : modelId;
+  return JSON.stringify([id, inheritedLorasFor(id)]);
+}
+
+// Rebuild inherited entries from the effective model; manual entries are kept, old inherited ones dropped.
+function applyModelInheritance() {
+  if (!form) return;
+  const modelId = effectiveModelId();
+  const inherited = inheritedEntriesFor(modelId);
+  lastInheritedSig = inheritedSignature(modelId);
+  const inheritedIds = new Set(inherited.map((l) => l.lora_id));
+  const manual = form.loras.filter((l) => l.source !== 'model' && !inheritedIds.has(l.lora_id));
+  form.loras = [...inherited, ...manual];
+}
+
+// Re-apply only when the effective model or its inherited list actually changed (keeps manual toggles otherwise).
+function syncInheritedLoras() {
+  if (!form) return false;
+  if (inheritedSignature() === lastInheritedSig) return false;
+  applyModelInheritance();
+  return true;
 }
 
 function loraLibrary() {
@@ -789,7 +858,6 @@ function composerHtml() {
   const promptBytes = byteLen(form.prompt);
   const negBytes = byteLen(form.negative_prompt);
   const negOpen = !!sections.negative;
-  const ideas = [0, 1, 2].map((i) => `<button type="button" class="chip studio-idea" data-act="idea" data-idea="${i}" title="${esc(t('studio.composer.ideasTip'))}">${icon('wand-sparkles', 13)}<span>${esc(t(`studio.idea.${i}.label`))}</span></button>`).join('');
   return `
     <section class="card studio-composer">
       <div class="studio-composer-head">
@@ -812,8 +880,6 @@ function composerHtml() {
         </div>
       </div>
       <div class="studio-composer-foot">
-        <span class="studio-ideas-label">${esc(t('studio.composer.ideas'))}</span>
-        <div class="studio-idea-chips">${ideas}</div>
         <span class="studio-actions-spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="clear-prompt" title="${esc(t('studio.composer.clear'))}" aria-label="${esc(t('studio.composer.clear'))}"${form.prompt || form.negative_prompt ? '' : ' disabled'}>${icon('x', 15)}</button>
         <button type="button" class="btn btn-primary studio-generate" data-act="generate" aria-keyshortcuts="Control+Enter" title="${esc(t('studio.generate'))} · Ctrl + Enter">${generateButtonHtml()}</button>
@@ -941,17 +1007,25 @@ function loraSectionBody() {
         <button type="button" class="btn btn-secondary btn-sm" data-act="open-loras">${icon('plus', 14)}<span>${esc(t('studio.lora.emptyCta'))}</span></button>
       </div>`;
   }
-  const rows = lib.map((l) => {
+  // LoRAs bound to the selected model are listed first and marked with a badge.
+  const bound = new Map(modelLorasFor(effectiveModelId()).map((l) => [l.lora_id, l.weight]));
+  const ordered = [...lib].sort((a, b) => Number(bound.has(b.id)) - Number(bound.has(a.id)));
+  const rows = ordered.map((l) => {
     const sel = form.loras.find((x) => x.lora_id === l.id);
     const on = !!sel && sel.enabled;
-    const weight = sel ? sel.weight : fmtWeight(1);
+    const inherited = bound.has(l.id);
+    const weight = sel ? sel.weight : fmtWeight(inherited ? bound.get(l.id) : 1);
     const name = loraDisplayName(l);
+    const badge = inherited
+      ? `<span class="studio-lora-badge" title="${esc(t('studio.lora.inheritedTip'))}">${esc(t('studio.lora.inherited'))}</span>`
+      : '';
     return `
-      <div class="studio-lora${on ? ' is-on' : ''}" data-lora="${esc(l.id)}">
+      <div class="studio-lora${on ? ' is-on' : ''}${inherited ? ' is-inherited' : ''}" data-lora="${esc(l.id)}">
         <label class="check studio-lora-check">
           <input type="checkbox" data-lora-toggle="${esc(l.id)}" ${on ? 'checked' : ''}>
           <span class="check-box" aria-hidden="true"></span>
           <span class="studio-lora-name" title="${esc(name)}">${esc(name)}</span>
+          ${badge}
         </label>
         <input class="input input-sm studio-lora-weight" type="number" inputmode="decimal" step="0.05" min="-${MAX_LORA_WEIGHT}" max="${MAX_LORA_WEIGHT}" data-lora-weight="${esc(l.id)}" value="${esc(weight)}" ${on ? '' : 'disabled'} aria-label="${esc(t('studio.lora.weightAria', { name }))}">
       </div>`;
@@ -1574,6 +1648,7 @@ function validateForm() {
     source: 'manual',
     schedule_id: null,
     loras,
+    use_model_loras: false,
     fit_to_desktop: !!form.fit_desktop,
     allow_upscale: !!(form.fit_desktop && form.allow_upscale),
     target_width: 0,
@@ -1672,20 +1747,6 @@ function toggleNegative(P) {
   }
 }
 
-function applyIdea(i, P) {
-  const text = t(`studio.idea.${i}`);
-  form.prompt = text;
-  if (P.refs.prompt) {
-    P.refs.prompt.value = text;
-    P.refs.prompt.classList.remove('is-invalid');
-    P.refs.prompt.focus();
-    try { P.refs.prompt.setSelectionRange(text.length, text.length); } catch { /* ignore */ }
-  }
-  updateCounters(P);
-  updateAutoGrow(P);
-  hideValidation(P);
-}
-
 function clearPrompt(P) {
   form.prompt = '';
   form.negative_prompt = '';
@@ -1744,19 +1805,27 @@ function applySettingsChange(P, s) {
   let changed = false;
   if (!prev) {
     changed = true;
-    for (const k of Object.keys(next)) form[k] = k === 'loras' ? next.loras.map((l) => ({ ...l })) : next[k];
+    for (const k of Object.keys(next)) if (k !== 'loras') form[k] = next[k];
   } else {
     for (const k of Object.keys(next)) {
-      const diff = k === 'loras' ? JSON.stringify(prev.loras) !== JSON.stringify(next.loras) : prev[k] !== next[k];
-      if (diff) {
-        form[k] = k === 'loras' ? next.loras.map((l) => ({ ...l })) : next[k];
+      if (k === 'loras') continue;
+      if (prev[k] !== next[k]) {
+        form[k] = next[k];
         changed = true;
       }
     }
   }
   lastDefaults = next;
+  // LoRA picks survive unrelated settings edits: only re-apply when the inherited set actually changed.
+  const lorasChanged = syncInheritedLoras();
   if (changed) syncAll(P);
-  else refreshModelSelect(P);
+  else {
+    refreshModelSelect(P);
+    if (lorasChanged) {
+      renderLoraList(P);
+      updateSummaries(P.page);
+    }
+  }
   hideValidation(P);
 }
 
@@ -1779,6 +1848,8 @@ function applyDraft(d) {
     sections.negative = true;
     persistSession('studioSections', sections);
   }
+  // The model from history may carry different bound LoRAs.
+  applyModelInheritance();
   return ok ? 'studio.toast.draft' : 'studio.toast.draftModel';
 }
 
@@ -1790,7 +1861,6 @@ function handleAction(kind, act, P) {
     case 'generate': submitGenerate(P); break;
     case 'cancel': cancelJob(); break;
     case 'toggle-neg': toggleNegative(P); break;
-    case 'idea': applyIdea(Number(act.dataset.idea), P); break;
     case 'clear-prompt': clearPrompt(P); break;
     case 'swap': swapDims(P); break;
     case 'preset': applyPreset(act.dataset.preset, P); break;
@@ -1809,8 +1879,10 @@ function resetToDefaults(P) {
   const s = getState().settings;
   if (!s) return;
   lastDefaults = stateDefaults(s, getState().monitors);
-  form = { ...lastDefaults, loras: lastDefaults.loras.map((l) => ({ ...l })) };
+  form = { ...lastDefaults, loras: [] };
   pickedGenModelId = '';
+  lastDefaultModelId = s.default_model_id ?? null;
+  applyModelInheritance();
   hideValidation(P);
   syncAll(P);
   updateLive(P);
@@ -1828,7 +1900,14 @@ function mountSelects(P) {
     emptyText: t('studio.model.empty'),
     ariaLabel: t('studio.model.label'),
     className: 'studio-model-select',
-    onChange: (v) => { pickedGenModelId = v || ''; hideValidation(P); },
+    onChange: (v) => {
+      pickedGenModelId = v || '';
+      if (syncInheritedLoras()) {
+        renderLoraList(P);
+        updateSummaries(page);
+      }
+      hideValidation(P);
+    },
   });
   page.querySelector('[data-select="model"]').appendChild(P.selects.model.el);
 
@@ -1887,12 +1966,14 @@ function handleLoraToggle(id, checked, input, P) {
     }
     let entry = form.loras.find((x) => x.lora_id === id);
     if (!entry) {
-      entry = { lora_id: id, weight: fmtWeight(1), enabled: true };
+      const bound = modelLorasFor(effectiveModelId()).find((l) => l.lora_id === id);
+      entry = { lora_id: id, weight: fmtWeight(bound ? bound.weight : 1), enabled: true, source: bound ? 'model' : 'manual' };
       form.loras.push(entry);
     } else {
       entry.enabled = true;
     }
   } else {
+    // Keep the entry when switching off so its weight is remembered until the model changes or Reset.
     const entry = form.loras.find((x) => x.lora_id === id);
     if (entry) entry.enabled = false;
   }
@@ -1926,6 +2007,8 @@ function focusPromptSoon(P, smooth) {
 
 function mount(root, params) {
   ensureForm();
+  // Models or their LoRA bindings may have changed while another page was open.
+  syncInheritedLoras();
   const P = { root, page: null, refs: {}, selects: {}, overlays: [], stageSig: '', previewSig: '' };
 
   let draftToast = null;
@@ -2077,7 +2160,15 @@ function mount(root, params) {
       renderLoraList(P);
       updateSummaries(page);
     }
-    if (changed.has('models')) refreshModelSelect(P);
+    if (changed.has('models')) {
+      refreshModelSelect(P);
+      // Model bindings may have changed: re-apply inheritance only if the inherited set differs.
+      if (syncInheritedLoras()) {
+        renderLoraList(P);
+        updateSummaries(page);
+        hideValidation(P);
+      }
+    }
     if (changed.has('history')) {
       const hist = state.history || [];
       const first = hist.find((r) => r && r.image_path);

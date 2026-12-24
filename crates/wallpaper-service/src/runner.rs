@@ -1483,9 +1483,12 @@ fn completion_notify(
 /// Shared helper used by the scheduler loops to build a job's params.
 pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String) -> GenerationParams {
     let p = &schedule.params;
-    let loras = match &p.loras {
-        Some(list) => list.clone(),
-        None => settings.default_loras.clone(),
+    // `None` = follow the global defaults and inherit the LoRAs bound to the
+    // model; `Some(list)` = explicit per-schedule override (an empty list
+    // disables LoRAs for this schedule entirely).
+    let (loras, use_model_loras) = match &p.loras {
+        Some(list) => (list.clone(), false),
+        None => (settings.default_loras.clone(), true),
     };
     GenerationParams {
         prompt,
@@ -1517,6 +1520,7 @@ pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String)
         source: format!("schedule:{}", schedule.id),
         schedule_id: Some(schedule.id.clone()),
         loras,
+        use_model_loras,
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,
