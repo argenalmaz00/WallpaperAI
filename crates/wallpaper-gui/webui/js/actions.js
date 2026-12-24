@@ -459,10 +459,11 @@ export async function cancelActiveJob() {
   }
 }
 
-export async function applyWallpaper(path) {
+export async function applyWallpaper(path, target = 'desktop') {
   if (!path) return false;
+  const dest = target === 'lock' || target === 'both' ? target : 'desktop';
   try {
-    await api.request({ cmd: 'APPLY_WALLPAPER', path, fit: null, monitor_id: null });
+    await api.request({ cmd: 'APPLY_WALLPAPER', path, fit: null, monitor_id: null, target: dest });
     toast.success(t('common.toast.applyRequested'));
     forceTick();
     return true;

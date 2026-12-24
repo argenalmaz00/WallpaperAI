@@ -64,6 +64,8 @@ register('schedules', {
     customCategory: 'Custom',
     flagApply: 'Apply',
     tipApply: 'The generated image is set as desktop wallpaper',
+    tipApplyLock: 'The generated image is set as the lock screen',
+    tipApplyBoth: 'The generated image is set as desktop wallpaper and lock screen',
     flagQuiet: 'Quiet',
     tipQuiet: 'Runs with fewer threads and low priority',
     emptyTitle: 'No schedules yet',
@@ -177,8 +179,16 @@ register('schedules', {
     unitMb: 'MB',
     fQuiet: 'Quiet mode',
     fQuietHint: 'Fewer threads and lower priority so the PC stays responsive.',
-    fApply: 'Apply as wallpaper',
-    fApplyHint: 'Automatically set the generated image as desktop wallpaper.',
+    fApply: 'Apply after generation',
+    fApplyHint: 'Set the generated image as wallpaper after the run.',
+    fApplyTarget: 'Destination',
+    fApplyTargetHint: 'Where the finished image is applied.',
+    targetDesktop: 'Desktop',
+    targetDesktopHint: 'Set as desktop wallpaper',
+    targetLock: 'Lock screen',
+    targetLockHint: 'Set as lock-screen image',
+    targetBoth: 'Desktop + lock screen',
+    targetBothHint: 'Set both desktop wallpaper and lock-screen image',
     notFound: 'This schedule no longer exists',
     optUnknown: 'Current value (not in the list)',
     errPromptRequired: 'Enter a prompt for this schedule',
@@ -253,6 +263,8 @@ register('schedules', {
     customCategory: 'Свой',
     flagApply: 'Обои',
     tipApply: 'Готовое изображение устанавливается на рабочий стол',
+    tipApplyLock: 'Готовое изображение устанавливается на экран блокировки',
+    tipApplyBoth: 'Готовое изображение устанавливается на рабочий стол и экран блокировки',
     flagQuiet: 'Тихий',
     tipQuiet: 'Запуск с меньшим числом потоков и низким приоритетом',
     emptyTitle: 'Расписаний пока нет',
@@ -366,8 +378,16 @@ register('schedules', {
     unitMb: 'МБ',
     fQuiet: 'Тихий режим',
     fQuietHint: 'Меньше потоков и низкий приоритет, чтобы компьютер оставался отзывчивым.',
-    fApply: 'Ставить на рабочий стол',
-    fApplyHint: 'Автоматически устанавливать готовое изображение как обои.',
+    fApply: 'Применять после генерации',
+    fApplyHint: 'Устанавливать готовое изображение как обои после запуска.',
+    fApplyTarget: 'Назначение',
+    fApplyTargetHint: 'Куда устанавливать готовое изображение.',
+    targetDesktop: 'Рабочий стол',
+    targetDesktopHint: 'Установить как обои рабочего стола',
+    targetLock: 'Экран блокировки',
+    targetLockHint: 'Установить как изображение экрана блокировки',
+    targetBoth: 'Рабочий стол + экран блокировки',
+    targetBothHint: 'Установить и на рабочий стол, и на экран блокировки',
     notFound: 'Это расписание больше не существует',
     optUnknown: 'Текущее значение (нет в списке)',
     errPromptRequired: 'Укажите промпт для расписания',
@@ -426,6 +446,13 @@ const MAX_PROMPT = 8000;
 const MAX_SIDE = 8192;
 const MAX_PIXELS = 4096 * 4096;
 const MAX_SEED = 9007199254740991;
+const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
+
+// Global destination from Settings, used as the starting point for new schedules.
+function defaultWallpaperTarget() {
+  const v = (getState().settings || {}).wallpaper_target;
+  return WALLPAPER_TARGETS.includes(v) ? v : 'desktop';
+}
 
 function langNow() {
   return getState().lang === 'ru' ? 'ru' : 'en';
@@ -733,7 +760,9 @@ export default {
 
       const flags = [];
       if (p.apply_wallpaper) {
-        flags.push(`<span class="sched-flag" data-tip="${esc(t('schedules.tipApply'))}">${icon('monitor', 12)}<span>${esc(t('schedules.flagApply'))}</span></span>`);
+        const target = WALLPAPER_TARGETS.includes(p.wallpaper_target) ? p.wallpaper_target : defaultWallpaperTarget();
+        const tipKey = target === 'lock' ? 'tipApplyLock' : target === 'both' ? 'tipApplyBoth' : 'tipApply';
+        flags.push(`<span class="sched-flag" data-tip="${esc(t('schedules.' + tipKey))}">${icon(target === 'lock' ? 'lock' : 'monitor', 12)}<span>${esc(t('schedules.flagApply'))}</span></span>`);
       }
       if (p.quiet) {
         flags.push(`<span class="sched-flag" data-tip="${esc(t('schedules.tipQuiet'))}">${icon('moon', 12)}<span>${esc(t('schedules.flagQuiet'))}</span></span>`);
@@ -1061,7 +1090,7 @@ export default {
         date: isoDate(1), time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7],
         season: 'auto', interval: '1440', origInterval: 1440, intervalTouched: false,
         categories: [], origCategories: [],
-        quiet: true, apply: true,
+        quiet: true, apply: true, applyTarget: defaultWallpaperTarget(),
         width: '', height: '', steps: '', seed: '', cfg: '',
         sampler: null, backend: null, modelId: null,
         useDefaultLoras: true, loras: [],
@@ -1112,6 +1141,7 @@ export default {
         origCategories: [...cats],
         quiet: Boolean(p.quiet),
         apply: Boolean(p.apply_wallpaper),
+        applyTarget: WALLPAPER_TARGETS.includes(p.wallpaper_target) ? p.wallpaper_target : defaultWallpaperTarget(),
         width: str(p.width),
         height: str(p.height),
         steps: str(p.steps),
@@ -1460,6 +1490,13 @@ export default {
                 </div>
                 ${switchHtml('apply', form.apply, t('schedules.fApply'))}
               </div>
+              <div class="sched-cond sched-cond-row sched-apply-target-row" data-apply-target-row ${form.apply ? '' : 'hidden'}>
+                <div class="sched-opt-text">
+                  <div class="sched-opt-title">${esc(t('schedules.fApplyTarget'))}</div>
+                  <div class="field-hint">${esc(t('schedules.fApplyTargetHint'))}</div>
+                </div>
+                <div class="sched-apply-target-sel" data-sel="applyTarget"></div>
+              </div>
               <div class="sched-cond sched-cond-row">
                 <div class="sched-opt-text">
                   <div class="sched-opt-title">${esc(t('schedules.fQuiet'))}</div>
@@ -1746,6 +1783,21 @@ export default {
         });
         samplerHost.appendChild(selects.sampler.el);
       }
+      const applyTargetHost = qs('[data-sel="applyTarget"]', body);
+      if (applyTargetHost) {
+        selects.applyTarget = createSelect({
+          options: [
+            { value: 'desktop', label: t('schedules.targetDesktop'), hint: t('schedules.targetDesktopHint'), icon: 'monitor' },
+            { value: 'lock', label: t('schedules.targetLock'), hint: t('schedules.targetLockHint'), icon: 'lock' },
+            { value: 'both', label: t('schedules.targetBoth'), hint: t('schedules.targetBothHint'), icon: 'layers' },
+          ],
+          value: WALLPAPER_TARGETS.includes(form.applyTarget) ? form.applyTarget : 'desktop',
+          ariaLabel: t('schedules.fApplyTarget'),
+          emptyText: t('schedules.noResults'),
+          onChange: (v) => { form.applyTarget = WALLPAPER_TARGETS.includes(v) ? v : 'desktop'; },
+        });
+        applyTargetHost.appendChild(selects.applyTarget.el);
+      }
 
       function clearSelectInvalid(key) {
         const sel = selects[key];
@@ -1867,6 +1919,10 @@ export default {
             break;
           case 'apply':
             form.apply = next;
+            {
+              const row = qs('[data-apply-target-row]', body);
+              if (row) row.hidden = !next;
+            }
             break;
           case 'quiet':
             form.quiet = next;
@@ -2249,6 +2305,7 @@ export default {
           ? [...form.categories]
           : [...(form.origCategories || [])];
         const modelId = form.modelId ? String(form.modelId) : null;
+        const applyTarget = WALLPAPER_TARGETS.includes(form.applyTarget) ? form.applyTarget : 'desktop';
 
         const params = {
           date: dateOut,
@@ -2259,6 +2316,7 @@ export default {
           categories: categoriesOut,
           quiet: Boolean(form.quiet),
           apply_wallpaper: Boolean(form.apply),
+          wallpaper_target: applyTarget,
           width,
           height,
           steps,

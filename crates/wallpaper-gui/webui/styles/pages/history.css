@@ -303,8 +303,10 @@
 }
 
 .history-gallery {
-  column-width: var(--thumb, 250px);
-  column-gap: var(--history-gap);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb, 250px), 100%), 1fr));
+  gap: var(--history-gap);
+  align-items: start;
   padding-bottom: 4px;
 }
 
@@ -312,9 +314,8 @@
   position: relative;
   display: block;
   width: 100%;
-  margin: 0 0 var(--history-gap);
-  break-inside: avoid;
-  -webkit-column-break-inside: avoid;
+  min-width: 0;
+  margin: 0;
   border: 1px solid var(--border-hairline);
   border-radius: 14px;
   background: var(--surface);
@@ -357,6 +358,7 @@
   position: relative;
   display: block;
   width: 100%;
+  min-width: 0;
   padding: 0;
   border-radius: inherit;
   text-align: left;

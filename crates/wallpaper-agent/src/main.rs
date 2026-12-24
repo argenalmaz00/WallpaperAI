@@ -312,6 +312,13 @@ fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {
                 }
             }
         }
+        WallpaperActionKind::ApplyLockScreen { path } => {
+            tracing::info!("Applying lock screen wallpaper {path}");
+            if let Err(e) = shell::apply_lock_screen(path) {
+                ack.ok = false;
+                ack.error = e;
+            }
+        }
         WallpaperActionKind::Restore { paths, fit } => {
             tracing::info!(
                 "Restoring previous wallpaper layout ({} entries)",
@@ -379,6 +386,7 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         // the user is away or the desktop is locked, after all checks).
         quiet: if quiet { true } else { settings.quiet_mode },
         auto_apply: settings.apply_after_manual,
+        wallpaper_target: settings.wallpaper_target.clone(),
         source: "tray".into(),
         schedule_id: None,
         loras: settings.default_loras.clone(),

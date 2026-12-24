@@ -1,7 +1,7 @@
 use crate::paths;
-use crate::types::{LoraRef, PromptPreset, RandomPrompt};
+use crate::types::{LoraRef, PromptPreset, RandomPrompt, WallpaperTarget};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const RANDOM_CATEGORIES: &[&str] = &[
     "Nature",
@@ -40,6 +40,14 @@ pub struct Settings {
     /// When false, imports register the original file path and are used in
     /// place without copying anything to the library drive.
     pub copy_imports_to_library: bool,
+    /// Optional absolute folder for models; empty = default
+    /// `<user_data>\models`.
+    #[serde(default)]
+    pub models_dir: String,
+    /// Optional absolute folder for LoRA adapters; empty = default
+    /// `<user_data>\loras`.
+    #[serde(default)]
+    pub loras_dir: String,
 
     // ---- Generation defaults ----
     pub width: u32,
@@ -88,6 +96,9 @@ pub struct Settings {
     // ---- Wallpaper ----
     /// `fill`, `fit`, `stretch`, `center`, `tile`, `span`
     pub wallpaper_fit: String,
+    /// Default apply destination: `desktop`, `lock` or `both`.
+    #[serde(default)]
+    pub wallpaper_target: String,
     /// Empty = all monitors, otherwise monitor device id.
     pub wallpaper_monitor: String,
     pub rotation_enabled: bool,
@@ -127,6 +138,8 @@ impl Default for Settings {
             low_priority: false,
             vae_path: String::new(),
             copy_imports_to_library: true,
+            models_dir: String::new(),
+            loras_dir: String::new(),
             width: 512,
             height: 512,
             steps: 20,
@@ -154,6 +167,7 @@ impl Default for Settings {
             idle_min_free_ram_mb: 1024,
             lock_generation_enabled: false,
             wallpaper_fit: "fill".into(),
+            wallpaper_target: "desktop".into(),
             wallpaper_monitor: String::new(),
             rotation_enabled: false,
             rotation_interval_minutes: 30,
@@ -229,6 +243,14 @@ impl Settings {
         ) {
             self.wallpaper_fit = "fill".into();
         }
+        // Custom library folders: empty = default location under user_data;
+        // non-empty must be an absolute path of reasonable length.
+        self.models_dir = sanitize_folder_setting(&self.models_dir);
+        self.loras_dir = sanitize_folder_setting(&self.loras_dir);
+        self.wallpaper_target = WallpaperTarget::parse(&self.wallpaper_target)
+            .unwrap_or_default()
+            .as_str()
+            .to_string();
         if !matches!(self.sampler.as_str(), "auto" | "euler" | "euler_a" | "heun" | "dpm2" | "dpm++2s_a" | "dpm++2m" | "dpm++2mv2" | "ipndm" | "ipndm_v" | "lcm" | "ddim_trailing" | "er_sde") {
             self.sampler = "auto".into();
         }
@@ -248,6 +270,20 @@ impl Settings {
         }
         self.http_api_enabled = false; // optional feature disabled in this build
     }
+}
+
+/// Normalize a folder setting: trimmed; empty stays empty (default folder);
+/// a non-empty value must be an absolute path of at most 1024 characters,
+/// otherwise it is cleared back to the default.
+fn sanitize_folder_setting(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.len() > 1024 || trimmed.contains('\0') || !Path::new(trimmed).is_absolute() {
+        return String::new();
+    }
+    trimmed.to_string()
 }
 
 /// Parse a CPU core selection such as `0,2-5` into a bitmask where bit `i`

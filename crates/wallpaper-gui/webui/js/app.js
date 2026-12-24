@@ -65,18 +65,7 @@ function activeJobOf(s) {
   return s.status?.active_job || (s.jobs || []).find((j) => j.status === 'running') || null;
 }
 
-function jobStageLabel(job) {
-  if (!job) return '';
-  if (job.status === 'running') {
-    if (job.progress_total > 0) {
-      return `${t('common.status.sampling')} ${job.progress_step || 0}/${job.progress_total}`;
-    }
-    if (job.stage === 'loading') return t('common.status.loading');
-    if (job.stage === 'starting') return t('common.status.starting');
-    return t('common.status.running');
-  }
-  return t(`common.status.${job.status}`);
-}
+
 
 /* ==========================================================================
    Shell rendering
@@ -113,53 +102,6 @@ function renderNav() {
   nav.innerHTML = html.join('');
 }
 
-function renderSideNow() {
-  const host = document.getElementById('side-now');
-  if (!host) return;
-  const s = getState();
-  const job = activeJobOf(s);
-  if (job) {
-    const running = job.status === 'running';
-    const total = Number(job.progress_total) || 0;
-    const step = Number(job.progress_step) || 0;
-    const pct = total > 0 ? Math.min(100, Math.round((step / total) * 100)) : 0;
-    const prompt = job.params?.prompt || '';
-    host.innerHTML = `
-      <div class="side-now">
-        <div class="side-now-head">
-          ${running ? `<span class="dot dot-accent dot-pulse"></span>` : icon('clock', 14)}
-          <span class="truncate">${esc(jobStageLabel(job))}</span>
-        </div>
-        <div class="side-now-title">${esc(prompt || t('common.side.nowGenerating'))}</div>
-        <div class="bar${running && total === 0 ? ' bar-indeterminate' : ''}"><i style="width:${pct}%"></i></div>
-        <div class="side-now-meta">
-          <span>${total > 0 ? `${step}/${total}` : (job.params ? `${job.params.width}×${job.params.height}` : '')}</span>
-          <span>${fmtDuration(job.elapsed_ms || 0)}</span>
-        </div>
-      </div>`;
-    return;
-  }
-  const active = (s.jobs || []).filter((j) => j.status === 'queued').length;
-  if (active > 0) {
-    host.innerHTML = `
-      <div class="side-now">
-        <div class="side-now-head">${icon('layers', 14)}<span>${esc(t('common.side.queued', { count: active }))}</span></div>
-        <div class="side-now-title">${esc(s.settings?.prompt || '')}</div>
-        <div class="bar"><i style="width:0%"></i></div>
-      </div>`;
-    return;
-  }
-  if (s.status?.scheduler_paused) {
-    host.innerHTML = `
-      <div class="side-now">
-        <div class="side-now-head">${icon('pause', 14)}<span>${esc(t('common.status.paused'))}</span></div>
-        <div class="side-now-title">${esc(t('common.service.paused'))}</div>
-      </div>`;
-    return;
-  }
-  host.innerHTML = '';
-}
-
 function renderSideBottom() {
   const host = document.getElementById('side-bottom');
   if (!host) return;
@@ -187,9 +129,342 @@ function renderSideBottom() {
   app.classList.toggle('side-collapsed', collapsed);
 }
 
+/* ==========================================================================
+   Titlebar status pill
+   ========================================================================== */
+let lastPillKey = '';
+
+function queuedJobsOf(s) {
+  const fromStatus = Array.isArray(s.status?.queued_jobs) ? s.status.queued_jobs.filter(Boolean) : [];
+  const fromJobs = (s.jobs || []).filter((j) => j && j.status === 'queued');
+  return fromStatus.length >= fromJobs.length ? fromStatus : fromJobs;
+}
+
+function isSamplingLabel(info) {
+  return Boolean(info && (info.stage === 'sampling' || (!info.stage && info.determinate)));
+}
+
+function jobProgressOf(job) {
+  const params = job?.params || {};
+  const total = Number(job?.progress_total) || Number(params.steps) || 0;
+  const rawStep = Math.max(0, Number(job?.progress_step) || 0);
+  const step = total > 0 ? Math.min(rawStep, total) : rawStep;
+  const stage = String(job?.stage || '');
+  const determinate = total > 0 && (stage === 'sampling' || rawStep > 0);
+  const pct = determinate ? Math.max(0, Math.min(100, (step / total) * 100)) : 0;
+  const elapsedMs = Math.max(0, Number(job?.elapsed_ms) || 0);
+  let etaMs = null;
+  if (determinate && total > step) {
+    const declared = Number(job?.eta_ms);
+    if (job?.eta_ms !== null && job?.eta_ms !== undefined && Number.isFinite(declared) && declared >= 0) {
+      etaMs = declared;
+    } else if (step > 0) {
+      etaMs = Math.round((elapsedMs / step) * (total - step));
+    }
+  }
+  return { params, total, rawStep, step, stage, determinate, pct, elapsedMs, etaMs };
+}
+
+function activeJobLabel(info) {
+  if (isSamplingLabel(info)) {
+    return info.total > 0
+      ? t('common.status.generatingStep', { step: info.step, total: info.total })
+      : t('common.status.generating');
+  }
+  if (info.stage === 'loading') return t('common.status.loadingModel');
+  if (info.stage === 'starting' || !info.stage) return t('common.status.startingWorker');
+  return t('common.status.generating');
+}
+
+function activeJobStageText(stage) {
+  if (stage === 'loading') return t('common.status.loading');
+  if (stage === 'sampling') return t('common.status.sampling');
+  if (stage === 'starting' || !stage) return t('common.status.starting');
+  return t('common.status.running');
+}
+
+function workerStageText(stage) {
+  const st = String(stage || '').trim();
+  if (!st || st === 'idle' || st === 'stopped') return t('common.service.workerIdle');
+  if (st === 'loading') return t('common.status.loading');
+  if (st === 'sampling') return t('common.status.sampling');
+  if (st === 'restarting') return t('common.status.restartingWorker');
+  return st;
+}
+
+function activeJobSub(info, queued) {
+  const parts = [];
+  if (info.determinate) parts.push(`${Math.round(info.pct)}%`);
+  parts.push(fmtDuration(info.elapsedMs));
+  if (info.etaMs != null) parts.push(t('common.status.etaLeft', { time: fmtDuration(info.etaMs) }));
+  if (queued > 0) parts.push(t('common.status.plusQueued', { count: queued }));
+  return parts.join(' · ');
+}
+
+function tooltipText(lines) {
+  return lines.filter((line) => line !== null && line !== undefined && String(line).trim() !== '').join('\n');
+}
+
+function deviceLines(s) {
+  const lines = [];
+  if (s.status?.device_summary) lines.push(t('common.status.tipDevice', { device: s.status.device_summary }));
+  if (s.status?.model_summary) lines.push(t('common.status.tipModel', { model: s.status.model_summary }));
+  return lines;
+}
+
+function activeJobTooltip(s, worker, info, queued, primary) {
+  const lines = [primary];
+  const prompt = String(info.params?.prompt || '').trim();
+  if (prompt) lines.push(t('common.status.tipPrompt', { prompt }));
+  if (isSamplingLabel(info) && info.total > 0) {
+    lines.push(t('common.status.tipStep', { step: info.step, total: info.total, percent: Math.round(info.pct) }));
+  } else {
+    lines.push(t('common.status.tipStage', { stage: activeJobStageText(info.stage) }));
+  }
+  if (info.params?.width && info.params?.height) {
+    lines.push(t('common.status.tipSize', { width: info.params.width, height: info.params.height }));
+  }
+  lines.push(t('common.status.tipElapsed', { time: fmtDuration(info.elapsedMs) }));
+  if (info.etaMs != null) lines.push(t('common.status.tipEta', { time: fmtDuration(info.etaMs) }));
+  if (queued > 0) lines.push(t('common.status.tipQueue', { count: queued }));
+  if (worker?.alive && worker.pid) lines.push(t('common.status.tipWorkerPid', { pid: worker.pid }));
+  lines.push(...deviceLines(s));
+  lines.push(t('common.status.tipOpenActivity'));
+  return tooltipText(lines);
+}
+
+function idleTooltip(s, worker, { paused = false, loadedModel = '', workerError = '' } = {}) {
+  const lines = [t('common.status.tipIdle')];
+  if (paused) lines.push(t('common.status.tipPaused'));
+  if (workerError) lines.push(t('common.status.tipWorkerError', { error: workerError }));
+  if (loadedModel) lines.push(t('common.status.tipModelInMemory', { model: loadedModel }));
+  else if (worker) lines.push(t('common.status.tipNoModel'));
+  if (worker) {
+    if (worker.alive) {
+      if (worker.pid) lines.push(t('common.status.tipWorkerPid', { pid: worker.pid }));
+      if (worker.stage) lines.push(t('common.status.tipWorkerStage', { stage: workerStageText(worker.stage) }));
+    } else {
+      const stage = String(worker.stage || '').trim();
+      if (stage && stage !== 'idle' && stage !== 'stopped') {
+        lines.push(t('common.status.tipWorkerStage', { stage: workerStageText(stage) }));
+      } else {
+        lines.push(t('common.status.tipWorkerStopped'));
+      }
+    }
+  }
+  lines.push(...deviceLines(s));
+  lines.push(t('common.status.tipOpenActivity'));
+  return tooltipText(lines);
+}
+
+function workerBusyTooltip(s, worker, primary, stageText) {
+  const lines = [primary, t('common.status.tipStage', { stage: stageText })];
+  if (worker?.alive && worker.pid) lines.push(t('common.status.tipWorkerPid', { pid: worker.pid }));
+  lines.push(...deviceLines(s));
+  lines.push(t('common.status.tipOpenActivity'));
+  return tooltipText(lines);
+}
+
+function statusPillView(s) {
+  if (!s.connected) {
+    if (s.everConnected) {
+      return {
+        text: t('common.service.offline'),
+        sub: '',
+        tip: tooltipText([t('common.service.offline'), t('common.offline.hint'), t('common.status.tipOpenActivity')]),
+        pillClass: 'is-offline',
+        dotClass: 'dot-warn',
+        bar: 'none',
+        pct: 0,
+      };
+    }
+    return {
+      text: t('common.service.connecting'),
+      sub: '',
+      tip: t('common.service.connecting'),
+      pillClass: '',
+      dotClass: 'dot-warn dot-pulse',
+      bar: 'none',
+      pct: 0,
+    };
+  }
+
+  const rawWorker = s.status?.worker;
+  const worker = rawWorker && typeof rawWorker === 'object' ? rawWorker : null;
+  const queuedJobs = queuedJobsOf(s);
+  const queued = queuedJobs.length;
+  const job = activeJobOf(s);
+
+  if (job) {
+    const info = jobProgressOf(job);
+    const text = activeJobLabel(info);
+    return {
+      text,
+      sub: activeJobSub(info, queued),
+      tip: activeJobTooltip(s, worker, info, queued, text),
+      pillClass: 'is-busy',
+      dotClass: 'dot-accent dot-pulse',
+      bar: info.determinate ? 'determinate' : 'indeterminate',
+      pct: info.pct,
+    };
+  }
+
+  if (queued > 0) {
+    const nextPrompt = String(queuedJobs[0]?.params?.prompt || '').trim();
+    const text = t('common.status.queuedCount', { count: queued });
+    const lines = [text];
+    if (nextPrompt) lines.push(t('common.status.tipNext', { prompt: nextPrompt }));
+    if (s.status?.scheduler_paused) lines.push(t('common.status.tipPaused'));
+    lines.push(...deviceLines(s));
+    lines.push(t('common.status.tipOpenActivity'));
+    return {
+      text,
+      sub: nextPrompt,
+      tip: tooltipText(lines),
+      pillClass: 'is-warn',
+      dotClass: 'dot-warn dot-pulse',
+      bar: 'indeterminate',
+      pct: 0,
+    };
+  }
+
+  const paused = Boolean(s.status?.scheduler_paused);
+  const workerError = String(worker?.last_error || '').trim();
+  const loadedModel = String(worker?.loaded_model || '').trim();
+  const stage = String(worker?.stage || '').trim();
+
+  if (paused) {
+    const sub = worker ? (loadedModel || t('common.status.noModelLoaded')) : '';
+    return {
+      text: t('common.service.paused'),
+      sub,
+      tip: idleTooltip(s, worker, { paused: true, loadedModel, workerError }),
+      pillClass: 'is-warn',
+      dotClass: 'dot-warn',
+      bar: 'none',
+      pct: 0,
+    };
+  }
+
+  if (workerError) {
+    return {
+      text: t('common.status.workerError'),
+      sub: workerError,
+      tip: idleTooltip(s, worker, { loadedModel, workerError }),
+      pillClass: 'is-error',
+      dotClass: 'dot-danger',
+      bar: 'none',
+      pct: 0,
+    };
+  }
+
+  if (stage === 'loading' || stage === 'sampling') {
+    const text = stage === 'loading' ? t('common.status.loadingModel') : t('common.status.generating');
+    return {
+      text,
+      sub: '',
+      tip: workerBusyTooltip(s, worker, text, stage === 'loading' ? t('common.status.loading') : t('common.status.sampling')),
+      pillClass: 'is-busy',
+      dotClass: 'dot-accent dot-pulse',
+      bar: 'indeterminate',
+      pct: 0,
+    };
+  }
+
+  if (stage === 'restarting') {
+    const text = t('common.status.restartingWorker');
+    return {
+      text,
+      sub: '',
+      tip: workerBusyTooltip(s, worker, text, text),
+      pillClass: 'is-warn',
+      dotClass: 'dot-warn dot-pulse',
+      bar: 'indeterminate',
+      pct: 0,
+    };
+  }
+
+  if (loadedModel) {
+    return {
+      text: t('common.status.modelLoaded'),
+      sub: loadedModel,
+      tip: idleTooltip(s, worker, { loadedModel, workerError }),
+      pillClass: '',
+      dotClass: 'dot-ok',
+      bar: 'none',
+      pct: 0,
+    };
+  }
+
+  if (worker?.alive) {
+    return {
+      text: t('common.status.workerReady'),
+      sub: t('common.status.noModelLoaded'),
+      tip: idleTooltip(s, worker, {}),
+      pillClass: '',
+      dotClass: 'dot-ok',
+      bar: 'none',
+      pct: 0,
+    };
+  }
+
+  return {
+    text: t('common.status.serviceReady'),
+    sub: '',
+    tip: idleTooltip(s, worker, {}),
+    pillClass: '',
+    dotClass: 'dot-ok',
+    bar: 'none',
+    pct: 0,
+  };
+}
+
+function applyStatusPill(view) {
+  const pill = document.getElementById('tb-status');
+  const dot = document.getElementById('tb-status-dot');
+  const text = document.getElementById('tb-status-text');
+  if (!pill || !dot || !text) return;
+  const pct = Math.max(0, Math.min(100, Number(view.pct) || 0));
+  const key = [
+    view.text,
+    view.sub || '',
+    view.tip || '',
+    view.pillClass || '',
+    view.dotClass || '',
+    view.bar || 'none',
+    view.bar === 'determinate' ? pct.toFixed(1) : '',
+  ].join('\u0001');
+  if (key === lastPillKey) return;
+  lastPillKey = key;
+
+  pill.classList.toggle('is-busy', view.pillClass === 'is-busy');
+  pill.classList.toggle('is-warn', view.pillClass === 'is-warn');
+  pill.classList.toggle('is-error', view.pillClass === 'is-error');
+  pill.classList.toggle('is-offline', view.pillClass === 'is-offline');
+  dot.className = `dot ${view.dotClass || ''}`.trim();
+  text.textContent = view.text;
+
+  const sub = document.getElementById('tb-status-sub');
+  if (sub) {
+    sub.textContent = view.sub || '';
+    sub.hidden = !view.sub;
+  }
+
+  const bar = document.getElementById('tb-status-bar');
+  const fill = document.getElementById('tb-status-fill');
+  if (bar && fill) {
+    const showBar = view.bar === 'determinate' || view.bar === 'indeterminate';
+    bar.hidden = !showBar;
+    bar.classList.toggle('is-indeterminate', view.bar === 'indeterminate');
+    fill.style.width = view.bar === 'determinate' ? `${pct.toFixed(1)}%` : '';
+  }
+
+  pill.setAttribute('aria-label', view.sub ? `${view.text} — ${view.sub}` : view.text);
+  pill.setAttribute('data-tip', view.tip || view.text);
+}
+
 function updateTitlebar() {
   const s = getState();
-  const def = pageDef(s.page);
   const nameEl = document.getElementById('tb-page-name');
   if (nameEl) nameEl.textContent = pageTitle(s.page);
   document.title = `${pageTitle(s.page)} — Wallpaper AI`;
@@ -208,28 +483,8 @@ function updateTitlebar() {
   const kbd = document.getElementById('tb-cmd-kbd');
   if (kbd) kbd.textContent = 'Ctrl K';
 
-  // Status pill
-  const pill = document.getElementById('tb-status');
-  const dot = document.getElementById('tb-status-dot');
-  const text = document.getElementById('tb-status-text');
-  if (!pill || !dot || !text) return;
-  pill.classList.remove('is-offline');
-  if (s.connected) {
-    dot.className = 'dot dot-ok';
-    const worker = s.status?.worker;
-    const backend = worker?.loaded_model ? '' : '';
-    text.textContent = t('common.service.online');
-    pill.setAttribute('data-tip', s.status?.device_summary || t('common.service.online'));
-  } else if (s.everConnected) {
-    pill.classList.add('is-offline');
-    dot.className = 'dot dot-warn';
-    text.textContent = t('common.service.offline');
-    pill.setAttribute('data-tip', t('common.offline.hint'));
-  } else {
-    dot.className = 'dot dot-warn dot-pulse';
-    text.textContent = t('common.service.connecting');
-    pill.setAttribute('data-tip', t('common.service.connecting'));
-  }
+  // Status pill: live service / job summary.
+  applyStatusPill(statusPillView(s));
 }
 
 function updateOfflineBar() {
@@ -251,7 +506,6 @@ function updateShell() {
   const app = document.getElementById('app');
   app.classList.toggle('onboarding', Boolean(s.onboarding));
   renderNav();
-  renderSideNow();
   renderSideBottom();
   updateTitlebar();
   updateOfflineBar();
@@ -272,7 +526,7 @@ function renderBootOffline(err) {
   page.innerHTML = `
     <div class="boot-offline">
       <div class="boot-offline-card">
-        <span class="brand-tile xl" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+        <span class="brand-tile xl" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>
         <h2>${esc(t('common.offline.title'))}</h2>
         <p>${esc(t('common.offline.text'))}</p>
         <div class="boot-offline-actions">

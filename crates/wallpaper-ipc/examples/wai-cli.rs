@@ -116,6 +116,7 @@ async fn main() {
                 device: get("--device"),
                 quiet: has("--quiet"),
                 auto_apply: has("--apply"),
+                wallpaper_target: get("--wallpaper-target").unwrap_or_default(),
                 source: "cli".into(),
                 schedule_id: None,
                 loras,
@@ -138,6 +139,7 @@ async fn main() {
             path: args.get(1).cloned().unwrap_or_default(),
             fit: flag("--fit"),
             monitor_id: flag("--monitor"),
+            target: flag("--target"),
         },
         "restore" => Request::RestorePreviousWallpaper,
         "pause" => Request::PauseScheduling { paused: args.get(1).map(|v| v == "true").unwrap_or(true) },
@@ -146,7 +148,10 @@ async fn main() {
             copy_to_library: !has("--in-place"),
         },
         "probe-model" => Request::ProbeModel { model_id: args.get(1).cloned().unwrap_or_default() },
-        "remove-model" => Request::RemoveModel { model_id: args.get(1).cloned().unwrap_or_default() },
+        "remove-model" => Request::RemoveModel {
+            model_id: args.get(1).cloned().unwrap_or_default(),
+            delete_loras: has("--delete-loras"),
+        },
         "run-schedule" => Request::RunScheduleNow { id: args.get(1).cloned().unwrap_or_default() },
         "delete-schedule" => Request::DeleteSchedule { id: args.get(1).cloned().unwrap_or_default() },
         "delete-history" => Request::DeleteHistory {

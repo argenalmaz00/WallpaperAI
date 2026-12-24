@@ -45,16 +45,22 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  background: var(--grad-brand);
-  color: #fff;
+  overflow: hidden;
+  background: transparent;
   flex: none;
-  box-shadow: 0 4px 12px -4px rgba(255, 85, 72, .65), inset 0 1px 0 rgba(255, 255, 255, .35);
+  box-shadow: none;
 }
-.brand-tile .icon { font-size: 14px; }
+.brand-tile .brand-logo,
+.brand-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: inherit;
+  -webkit-user-drag: none;
+}
 .brand-tile.lg { width: 44px; height: 44px; border-radius: 14px; }
-.brand-tile.lg .icon { font-size: 24px; }
 .brand-tile.xl { width: 68px; height: 68px; border-radius: 21px; }
-.brand-tile.xl .icon { font-size: 36px; }
 
 .tb-name {
   font-family: var(--font-display);
@@ -98,12 +104,15 @@
 }
 
 .tb-pill {
+  position: relative;
   align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 26px;
-  padding: 0 10px;
+  height: 32px;
+  max-width: 300px;
+  min-width: 0;
+  padding: 0 12px;
   margin-right: 6px;
   border-radius: var(--r-full);
   background: var(--surface-2);
@@ -112,13 +121,80 @@
   font-weight: 550;
   color: var(--text-2);
   white-space: nowrap;
-  transition: background var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease;
-  max-width: 200px;
+  overflow: hidden;
+  transition: background var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease, box-shadow var(--dur-2) ease;
 }
 .tb-pill:hover { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .tb-pill .dot { width: 6px; height: 6px; }
-.tb-pill-text { overflow: hidden; text-overflow: ellipsis; }
+.tb-pill-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.12;
+}
+.tb-pill-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  font-weight: 600;
+  line-height: 1.12;
+}
+.tb-pill-sub {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  line-height: 1.12;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.tb-pill-sub[hidden],
+.tb-pill-bar[hidden] { display: none; }
 .tb-pill.is-offline { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.tb-pill.is-busy { color: var(--text); border-color: var(--accent-ring); background: var(--surface-2); }
+.tb-pill.is-busy:hover { border-color: var(--accent); background: var(--surface-3); }
+.tb-pill.is-warn { border-color: var(--warn-soft); }
+.tb-pill.is-warn .tb-pill-text { color: var(--warn); }
+.tb-pill.is-error { border-color: var(--danger-soft); }
+.tb-pill.is-error .tb-pill-text { color: var(--danger); }
+
+.tb-pill-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--surface-3);
+  overflow: hidden;
+  pointer-events: none;
+}
+.tb-pill-bar > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  transition: width var(--dur-3) var(--ease-out);
+}
+.tb-pill-bar.is-indeterminate > i {
+  width: 38%;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  animation: tbPillBarSlide 1.35s var(--ease-in-out) infinite;
+}
+@keyframes tbPillBarSlide {
+  from { left: -40%; }
+  to { left: 105%; }
+}
 
 .tb-cmd {
   align-self: center;
@@ -247,23 +323,6 @@
 
 .side-spacer { flex: 1; min-height: 12px; }
 
-/* Now-playing style card in the sidebar footer */
-.side-now {
-  margin: 0 2px 10px;
-  padding: 11px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--border-hairline);
-  box-shadow: var(--shadow-1);
-  overflow: hidden;
-  transition: opacity var(--dur-2) ease;
-}
-.side-now-head { display: flex; align-items: center; gap: 7px; font-size: var(--fs-xs); font-weight: 650; color: var(--text); }
-.side-now-head .icon { font-size: 14px; color: var(--accent); }
-.side-now-title { margin-top: 5px; font-size: var(--fs-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-now .bar { margin-top: 8px; height: 4px; }
-.side-now-meta { margin-top: 6px; display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
 .side-bottom { display: flex; flex-direction: column; gap: 2px; }
 
 .side-service {
@@ -312,7 +371,6 @@
 .app.side-collapsed .nav-label,
 .app.side-collapsed .nav-badge,
 .app.side-collapsed .side-service-text,
-.app.side-collapsed .side-now,
 .app.side-collapsed .side-collapse span { display: none; }
 .app.side-collapsed .side-service { justify-content: center; padding: 9px 0; }
 .app.side-collapsed .side-collapse { justify-content: center; padding: 0; }
@@ -324,7 +382,7 @@
   .tb-name { display: none; }
   .nav-group-label { opacity: 0; height: 8px; padding: 0; }
   .nav-item { padding: 0; justify-content: center; gap: 0; }
-  .nav-label, .nav-badge, .side-service-text, .side-now, .side-collapse span { display: none; }
+  .nav-label, .nav-badge, .side-service-text, .side-collapse span { display: none; }
   .side-service { justify-content: center; padding: 9px 0; }
   .side-collapse { justify-content: center; padding: 0; }
 }
@@ -380,14 +438,22 @@
 .app.onboarding .tb-name { display: inline; }
 .app.onboarding .tb-cmd, .app.onboarding .tb-pill, .app.onboarding .side-collapse { display: none; }
 
-/* Titlebar page name on narrow windows */
+/* Titlebar page name + status pill on narrow windows */
+@media (max-width: 1120px) {
+  .tb-pill { max-width: 260px; }
+}
 @media (max-width: 900px) {
   .tb-drag-hint, .tb-cmd .tb-cmd-label { display: none; }
+  .tb-pill { max-width: 220px; }
 }
 @media (max-width: 640px) {
-  .tb-pill { max-width: 120px; padding: 0 8px; }
+  .tb-pill { max-width: 132px; height: 30px; padding: 0 9px; }
+  .tb-pill-sub { display: none; }
   .tb-cmd { display: none; }
   .win-btn { width: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tb-pill-bar.is-indeterminate > i { animation: none; left: 0; width: 38%; }
 }
 
 /* --------------------------------- Splash --------------------------------- */

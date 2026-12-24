@@ -13,5 +13,5 @@ export function setIcon(el, name) {
 
 export function brandTile(size = '', extra = '') {
   const cls = ['brand-tile', size, extra].filter(Boolean).join(' ');
-  return `<span class="${cls}" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>`;
+  return `<span class="${cls}" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>`;
 }

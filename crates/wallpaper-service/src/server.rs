@@ -105,7 +105,10 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::ImportModel { path, copy_to_library } => {
             import_model(state, &path, copy_to_library).await
         }
-        Request::RemoveModel { model_id } => match remove_model(state, &model_id) {
+        Request::RemoveModel {
+            model_id,
+            delete_loras,
+        } => match remove_model(state, &model_id, delete_loras) {
             Ok(()) => Response::Models {
                 models: state.db.list_models(),
                 models_dir: state.models_dir().to_string_lossy().to_string(),
@@ -238,7 +241,12 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             }
             None => Response::error("not_found", "Schedule not found"),
         },
-        Request::ApplyWallpaper { path, fit, monitor_id } => apply_wallpaper(state, &path, fit, monitor_id),
+        Request::ApplyWallpaper {
+            path,
+            fit,
+            monitor_id,
+            target,
+        } => apply_wallpaper(state, &path, fit, monitor_id, target),
         Request::RestorePreviousWallpaper => {
             let (prev, fit) = {
                 let inner = state.inner.lock().unwrap();
@@ -313,6 +321,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
 }
 
 fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) -> Response {
+    schedule.params.sanitize();
     if let Err(e) = schedule.validate() {
         return Response::error("invalid_schedule", e);
     }
@@ -339,7 +348,13 @@ fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) ->
     }
 }
 
-fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monitor_id: Option<String>) -> Response {
+fn apply_wallpaper(
+    state: &Arc<AppState>,
+    path: &str,
+    fit: Option<String>,
+    monitor_id: Option<String>,
+    target: Option<String>,
+) -> Response {
     let p = Path::new(path);
     if !p.is_file() {
         return Response::error("not_found", "Wallpaper image file does not exist");
@@ -352,6 +367,18 @@ fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monit
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp") {
         return Response::error("invalid_request", "Unsupported wallpaper image format");
     }
+    let target = match target.as_deref().map(str::trim) {
+        None | Some("") => WallpaperTarget::Desktop,
+        Some(raw) => match WallpaperTarget::parse(raw) {
+            Some(t) => t,
+            None => {
+                return Response::error(
+                    "invalid_request",
+                    format!("Unknown wallpaper target '{raw}' (expected desktop, lock or both)"),
+                )
+            }
+        },
+    };
     if !state.inner.lock().unwrap().agent_online() {
         return Response::error(
             "agent_offline",
@@ -359,11 +386,18 @@ fn apply_wallpaper(state: &Arc<AppState>, path: &str, fit: Option<String>, monit
         );
     }
     let settings = state.settings_snapshot();
-    state.push_action(WallpaperActionKind::Apply {
-        path: path.to_string(),
-        monitor_id: monitor_id.unwrap_or(settings.wallpaper_monitor),
-        fit: fit.unwrap_or(settings.wallpaper_fit),
-    });
+    if target.applies_desktop() {
+        state.push_action(WallpaperActionKind::Apply {
+            path: path.to_string(),
+            monitor_id: monitor_id.unwrap_or(settings.wallpaper_monitor),
+            fit: fit.unwrap_or(settings.wallpaper_fit),
+        });
+    }
+    if target.applies_lock() {
+        state.push_action(WallpaperActionKind::ApplyLockScreen {
+            path: path.to_string(),
+        });
+    }
     Response::Ok
 }
 
@@ -384,6 +418,24 @@ fn lora_extension_ok(path: &Path) -> bool {
         .unwrap_or("")
         .to_ascii_lowercase();
     matches!(ext.as_str(), "safetensors" | "ckpt" | "pt" | "pth" | "gguf" | "bin")
+}
+
+/// Whether `path` is a file strictly inside `dir`. Uses canonical paths when
+/// both exist (Windows canonicalization normalizes drive-letter/directory case);
+/// otherwise falls back to a case-insensitive component-prefix comparison.
+fn path_inside_dir(path: &Path, dir: &Path) -> bool {
+    if let (Ok(cp), Ok(cd)) = (std::fs::canonicalize(path), std::fs::canonicalize(dir)) {
+        return cp.starts_with(&cd) && cp != cd;
+    }
+    let p = path.to_string_lossy().replace('/', "\\");
+    let d = dir.to_string_lossy().replace('/', "\\");
+    let d = d.trim_end_matches('\\');
+    if d.is_empty() {
+        return false;
+    }
+    let p_lower = p.to_ascii_lowercase();
+    let d_lower = d.to_ascii_lowercase();
+    p_lower.starts_with(&d_lower) && p_lower.as_bytes().get(d_lower.len()) == Some(&b'\\')
 }
 
 async fn import_lora(state: &Arc<AppState>, src_path: &str, copy_to_library: bool) -> Response {
@@ -421,7 +473,15 @@ async fn import_lora(state: &Arc<AppState>, src_path: &str, copy_to_library: boo
     let dest = if in_place {
         src_canon.clone()
     } else {
-        let _ = std::fs::create_dir_all(&loras_dir);
+        if let Err(e) = std::fs::create_dir_all(&loras_dir) {
+            return Response::error(
+                "io",
+                format!(
+                    "Failed to create the LoRA folder {}: {e}",
+                    loras_dir.display()
+                ),
+            );
+        }
         let stem = src
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -480,33 +540,58 @@ async fn import_lora(state: &Arc<AppState>, src_path: &str, copy_to_library: boo
     loras_response(state)
 }
 
-fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
-    let l = state
-        .db
-        .get_lora(lora_id)
-        .ok_or_else(|| "LoRA adapter not found".to_string())?;
-    {
-        let inner = state.inner.lock().unwrap();
-        let in_use = |j: &Job| j.params.loras.iter().any(|r| r.lora_id == lora_id);
-        if inner.active.as_ref().map(in_use).unwrap_or(false) || inner.queue.iter().any(in_use) {
-            return Err("The LoRA adapter is used by a running or queued job".into());
+/// Why a LoRA adapter cannot be removed right now because a running or queued
+/// job uses it. Names the adapter so bulk pre-flight errors are actionable.
+fn lora_busy_reason(state: &Arc<AppState>, lora: &LoraRecord) -> Option<String> {
+    let id = lora.id.as_str();
+    let inner = state.inner.lock().unwrap();
+    let in_use = |j: &Job| j.params.loras.iter().any(|r| r.lora_id == id);
+    if inner.active.as_ref().map(in_use).unwrap_or(false) {
+        return Some(format!(
+            "LoRA adapter '{}' ({}) is used by a running job",
+            lora.name, lora.id
+        ));
+    }
+    if inner.queue.iter().any(in_use) {
+        return Some(format!(
+            "LoRA adapter '{}' ({}) is used by a queued job",
+            lora.name, lora.id
+        ));
+    }
+    None
+}
+
+/// Delete a LoRA adapter record, its backing file when it lives inside the
+/// configured LoRA folder, and every stored reference (settings default LoRAs,
+/// schedules and model bindings via the DB). Returns whether the file was
+/// removed.
+fn delete_lora_and_references(state: &Arc<AppState>, lora: &LoraRecord) -> bool {
+    let path = std::path::PathBuf::from(&lora.path);
+    let loras_dir = state.loras_dir();
+    let mut file_removed = false;
+    if !lora.path.trim().is_empty() && path_inside_dir(&path, &loras_dir) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                file_removed = true;
+                tracing::info!("Deleted LoRA file {}", path.display());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("Failed to delete LoRA file {}: {e}", path.display()),
         }
+    } else if !lora.path.trim().is_empty() {
+        tracing::info!(
+            "LoRA file {} is outside the configured LoRA folder {} and was kept",
+            lora.path,
+            loras_dir.display()
+        );
     }
-    let path = std::path::PathBuf::from(&l.path);
-    let in_loras_dir = match (std::fs::canonicalize(&path), std::fs::canonicalize(state.loras_dir())) {
-        (Ok(p), Ok(d)) => p.starts_with(&d),
-        _ => path.starts_with(state.loras_dir()),
-    };
-    if in_loras_dir {
-        let _ = std::fs::remove_file(&path);
-    }
-    state.db.delete_lora(lora_id);
+    state.db.delete_lora(&lora.id);
     // Drop references from settings and schedules.
     {
         let mut store = state.settings.lock().unwrap();
         let mut s = store.get().clone();
         let before = s.default_loras.len();
-        s.default_loras.retain(|r| r.lora_id != lora_id);
+        s.default_loras.retain(|r| r.lora_id != lora.id);
         if s.default_loras.len() != before {
             let _ = store.set(s);
         }
@@ -514,12 +599,29 @@ fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
     for mut sch in state.db.list_schedules() {
         if let Some(list) = sch.params.loras.as_mut() {
             let before = list.len();
-            list.retain(|r| r.lora_id != lora_id);
+            list.retain(|r| r.lora_id != lora.id);
             if list.len() != before {
                 let _ = state.db.upsert_schedule(&sch);
             }
         }
     }
+    file_removed
+}
+
+fn remove_lora(state: &Arc<AppState>, lora_id: &str) -> Result<(), String> {
+    let l = state
+        .db
+        .get_lora(lora_id)
+        .ok_or_else(|| "LoRA adapter not found".to_string())?;
+    if let Some(reason) = lora_busy_reason(state, &l) {
+        return Err(reason);
+    }
+    let file_removed = delete_lora_and_references(state, &l);
+    tracing::info!(
+        "Removed LoRA adapter '{}' ({}) from the library (file deleted: {file_removed})",
+        l.name,
+        l.id
+    );
     Ok(())
 }
 
@@ -621,7 +723,15 @@ async fn import_model(state: &Arc<AppState>, src_path: &str, copy_to_library: bo
     let dest = if in_place {
         src_canon.clone()
     } else {
-        let _ = std::fs::create_dir_all(&models_dir);
+        if let Err(e) = std::fs::create_dir_all(&models_dir) {
+            return Response::error(
+                "io",
+                format!(
+                    "Failed to create the models folder {}: {e}",
+                    models_dir.display()
+                ),
+            );
+        }
         let mut name = src
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -767,7 +877,7 @@ async fn probe_model(state: &Arc<AppState>, model_id: &str) -> Response {
     }
 }
 
-fn remove_model(state: &Arc<AppState>, model_id: &str) -> Result<(), String> {
+fn remove_model(state: &Arc<AppState>, model_id: &str, delete_loras: bool) -> Result<(), String> {
     let m = state.db.get_model(model_id).ok_or_else(|| "Model not found".to_string())?;
     let active_uses = state
         .inner
@@ -780,11 +890,61 @@ fn remove_model(state: &Arc<AppState>, model_id: &str) -> Result<(), String> {
     if active_uses {
         return Err("The model is currently in use by a running job".into());
     }
+    // Collect the bound LoRAs and pre-flight every existing one before any
+    // destructive change, so a busy adapter aborts the whole request safely.
+    let mut bound_loras: Vec<LoraRecord> = Vec::new();
+    if delete_loras {
+        let mut seen = std::collections::HashSet::new();
+        let bound = state.db.model_loras(model_id);
+        for l in bound {
+            let id = l.lora_id.trim();
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                continue;
+            }
+            let Some(rec) = state.db.get_lora(id) else { continue };
+            if let Some(reason) = lora_busy_reason(state, &rec) {
+                return Err(format!(
+                    "The model was not deleted because its bound LoRA adapter cannot be removed: {reason}"
+                ));
+            }
+            bound_loras.push(rec);
+        }
+    }
+    let models_dir = state.models_dir();
     let path = std::path::PathBuf::from(&m.path);
-    if path.starts_with(state.models_dir()) {
-        let _ = std::fs::remove_file(&path);
+    let mut model_file_removed = false;
+    if !m.path.trim().is_empty() && path_inside_dir(&path, &models_dir) {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                model_file_removed = true;
+                tracing::info!("Deleted model file {}", path.display());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!("Failed to delete model file {}: {e}", path.display()),
+        }
+    } else if !m.path.trim().is_empty() {
+        tracing::info!(
+            "Model file {} is outside the configured models folder {} and was kept",
+            m.path,
+            models_dir.display()
+        );
     }
     state.db.delete_model(model_id);
+    tracing::info!(
+        "Removed model '{}' ({}) from the library (file deleted: {model_file_removed}, delete_loras: {delete_loras})",
+        m.file_name,
+        model_id
+    );
+    if delete_loras {
+        for lora in &bound_loras {
+            let file_removed = delete_lora_and_references(state, lora);
+            tracing::info!(
+                "Removed model-bound LoRA adapter '{}' ({}) (file deleted: {file_removed})",
+                lora.name,
+                lora.id
+            );
+        }
+    }
     let settings = state.settings_snapshot();
     if settings.default_model_id == model_id {
         let mut s = settings;

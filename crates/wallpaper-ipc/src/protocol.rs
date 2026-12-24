@@ -24,7 +24,11 @@ pub enum Request {
         #[serde(default = "default_true")]
         copy_to_library: bool,
     },
-    RemoveModel { model_id: String },
+    RemoveModel {
+        model_id: String,
+        #[serde(default)]
+        delete_loras: bool,
+    },
     GetDevices,
     GetSettings,
     UpdateSettings { settings: Settings },
@@ -60,6 +64,8 @@ pub enum Request {
         fit: Option<String>,
         #[serde(default)]
         monitor_id: Option<String>,
+        #[serde(default)]
+        target: Option<String>,
     },
     RestorePreviousWallpaper,
     RestartWorker,

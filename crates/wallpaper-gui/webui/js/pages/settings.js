@@ -106,6 +106,11 @@ register('settings', {
     removeConfirm: '“{name}” will be removed from the library. If the file is inside the models folder, it is deleted from disk; files linked from other folders stay where they are.',
     removed: 'Model removed',
     removeFailed: 'Could not remove the model',
+    removeIrreversible: 'This cannot be undone.',
+    removeDeleteLoras: 'Also delete LoRAs bound to this model ({count})',
+    removeDeleteLorasHint: 'If unchecked, LoRAs and their files stay in the library.',
+    removeDeleteLorasList: 'These LoRAs will be deleted ({count}):',
+    removedWithLoras: 'Also deleted LoRA adapters: {count}',
     probeOk: '“{name}” is ready to use',
     probeFailed: '“{name}” could not be validated',
     probeError: 'Validation failed',
@@ -252,6 +257,11 @@ register('settings', {
     removeConfirm: '«{name}» будет удалена из библиотеки. Если файл находится в папке моделей, он будет удалён с диска; файлы, подключённые из других папок, останутся на месте.',
     removed: 'Модель удалена',
     removeFailed: 'Не удалось удалить модель',
+    removeIrreversible: 'Это действие нельзя отменить.',
+    removeDeleteLoras: 'Также удалить привязанные к модели LoRA ({count})',
+    removeDeleteLorasHint: 'Если не отмечено, LoRA-адаптеры и их файлы останутся в библиотеке.',
+    removeDeleteLorasList: 'Эти LoRA-адаптеры будут удалены ({count}):',
+    removedWithLoras: 'Также удалено LoRA-адаптеров: {count}',
     probeOk: 'Модель «{name}» готова к работе',
     probeFailed: 'Не удалось проверить модель «{name}»',
     probeError: 'Ошибка проверки',
@@ -368,9 +378,17 @@ register('settings', {
     applyGroup: 'Applying wallpapers',
     applyGroupSub: 'When a new image becomes your desktop background.',
     applyManual: 'Apply manual generations',
-    applyManualHint: 'Set the wallpaper automatically when you generate an image in Studio.',
+    applyManualHint: 'Set the wallpaper automatically when you generate an image in Studio, using the destination above.',
     applyScheduled: 'Apply scheduled and background results',
-    applyScheduledHint: 'Apply wallpapers produced by schedules, idle triggers and lock triggers.',
+    applyScheduledHint: 'Apply wallpapers produced by schedules, idle triggers and lock triggers, using the destination above.',
+    targetLabel: 'Wallpaper destination',
+    targetHint: 'Studio manual generations and schedules without their own destination apply wallpapers here.',
+    targetDesktop: 'Desktop',
+    targetDesktopHint: 'Set as the desktop background only',
+    targetLock: 'Lock screen',
+    targetLockHint: 'Set as the Windows lock screen image only',
+    targetBoth: 'Desktop + lock screen',
+    targetBothHint: 'Use the image for both the desktop and the lock screen',
     fitLabel: 'Fit mode',
     fitHint: 'How the image is placed on the desktop when applied.',
     fitFill: 'Fill',
@@ -501,9 +519,17 @@ register('settings', {
     applyGroup: 'Применение обоев',
     applyGroupSub: 'Когда новое изображение становится фоном рабочего стола.',
     applyManual: 'Применять ручные генерации',
-    applyManualHint: 'Автоматически ставить обои после генерации в Студии.',
+    applyManualHint: 'Автоматически ставить обои после генерации в Студии, используя назначение выше.',
     applyScheduled: 'Применять результаты расписаний и фоновых задач',
-    applyScheduledHint: 'Применять обои, созданные по расписанию, при простое и блокировке.',
+    applyScheduledHint: 'Применять обои, созданные по расписанию, при простое и блокировке, используя назначение выше.',
+    targetLabel: 'Назначение обоев',
+    targetHint: 'Ручные генерации в Студии и расписания без собственного назначения применяют обои сюда.',
+    targetDesktop: 'Рабочий стол',
+    targetDesktopHint: 'Только фон рабочего стола',
+    targetLock: 'Экран блокировки',
+    targetLockHint: 'Только изображение экрана блокировки Windows',
+    targetBoth: 'Рабочий стол + экран блокировки',
+    targetBothHint: 'Использовать изображение и для рабочего стола, и для экрана блокировки',
     fitLabel: 'Режим вписывания',
     fitHint: 'Как изображение размещается на рабочем столе.',
     fitFill: 'Заполнить',
@@ -629,6 +655,15 @@ register('settings', {
     imagesDir: 'Generated images',
     logsDir: 'Logs',
     programDataDir: 'Shared program data',
+    folderPick: 'Choose folder',
+    folderReset: 'Default',
+    folderCustom: 'Custom folder',
+    folderDefault: 'Default folder',
+    folderCustomHint: 'The service creates this folder if needed and rescans it after you save.',
+    folderDefaultHint: 'Using the default folder. Choose another folder to change it.',
+    folderPickFailed: 'Could not open the folder picker',
+    modelsDirPickTitle: 'Choose the models folder',
+    lorasDirPickTitle: 'Choose the LoRA adapters folder',
     noPath: 'Path is not available',
     copyPath: 'Copy path',
     copied: 'Path copied',
@@ -754,6 +789,15 @@ register('settings', {
     imagesDir: 'Созданные изображения',
     logsDir: 'Журналы',
     programDataDir: 'Общие данные программы',
+    folderPick: 'Выбрать папку',
+    folderReset: 'По умолчанию',
+    folderCustom: 'Своя папка',
+    folderDefault: 'Папка по умолчанию',
+    folderCustomHint: 'Служба создаст папку при необходимости и пересканирует её после сохранения.',
+    folderDefaultHint: 'Используется папка по умолчанию. Выберите другую папку, чтобы изменить её.',
+    folderPickFailed: 'Не удалось открыть выбор папки',
+    modelsDirPickTitle: 'Выберите папку моделей',
+    lorasDirPickTitle: 'Выберите папку LoRA-адаптеров',
     noPath: 'Путь недоступен',
     copyPath: 'Копировать путь',
     copied: 'Путь скопирован',
@@ -874,6 +918,8 @@ const FIELD_CATEGORY = {
 };
 const STATUS_KEYS = new Set(['ready', 'unsupported', 'missing', 'unverified', 'unavailable']);
 const STORAGE_KEYS = ['dataDir', 'modelsDir', 'lorasDir', 'imagesDir', 'logsDir'];
+const STORAGE_DIR_FIELDS = { modelsDir: 'models_dir', lorasDir: 'loras_dir' };
+const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
 
 /* ==========================================================================
    Pure helpers (form shape, serialization, validation, options)
@@ -951,6 +997,7 @@ function formFromSettings(srcSettings) {
     seed: String(src.seed ?? -1),
     apply_after_manual: Boolean(src.apply_after_manual),
     apply_after_scheduled: src.apply_after_scheduled !== false,
+    wallpaper_target: WALLPAPER_TARGETS.includes(src.wallpaper_target) ? src.wallpaper_target : 'desktop',
     auto_fit_desktop: src.auto_fit_desktop !== false,
     upscale_to_desktop: Boolean(src.upscale_to_desktop),
     wallpaper_fit: FITS.includes(src.wallpaper_fit) ? src.wallpaper_fit : 'fill',
@@ -979,6 +1026,8 @@ function formFromSettings(srcSettings) {
     })),
     history_limit: String(src.history_limit ?? 0),
     vae_path: String(src.vae_path ?? ''),
+    models_dir: String(src.models_dir ?? '').trim(),
+    loras_dir: String(src.loras_dir ?? '').trim(),
     hemisphere: HEMISPHERES.includes(src.hemisphere) ? src.hemisphere : 'north',
     season_override: SEASONS.includes(src.season_override) ? src.season_override : 'auto',
   };
@@ -1027,6 +1076,7 @@ function serializeSource(f) {
     seed: rawInt(src.seed, -1),
     apply_after_manual: Boolean(src.apply_after_manual),
     apply_after_scheduled: Boolean(src.apply_after_scheduled),
+    wallpaper_target: WALLPAPER_TARGETS.includes(src.wallpaper_target) ? src.wallpaper_target : 'desktop',
     auto_fit_desktop: Boolean(src.auto_fit_desktop),
     upscale_to_desktop: Boolean(src.upscale_to_desktop),
     wallpaper_fit: src.wallpaper_fit,
@@ -1054,6 +1104,8 @@ function serializeSource(f) {
       .filter((p) => p.prompt !== ''),
     history_limit: rawInt(src.history_limit, 0),
     vae_path: String(src.vae_path ?? '').trim(),
+    models_dir: String(src.models_dir ?? '').trim(),
+    loras_dir: String(src.loras_dir ?? '').trim(),
     hemisphere: src.hemisphere,
     season_override: src.season_override,
   };
@@ -1230,6 +1282,14 @@ function fitOptions() {
     const cap = `${v[0].toUpperCase()}${v.slice(1)}`;
     return { value: v, label: t(`settings.fit${cap}`), hint: t(`settings.fit${cap}Hint`) };
   });
+}
+
+function wallpaperTargetOptions() {
+  return [
+    { value: 'desktop', label: t('settings.targetDesktop'), hint: t('settings.targetDesktopHint'), icon: 'monitor' },
+    { value: 'lock', label: t('settings.targetLock'), hint: t('settings.targetLockHint'), icon: 'lock' },
+    { value: 'both', label: t('settings.targetBoth'), hint: t('settings.targetBothHint'), icon: 'monitor' },
+  ];
 }
 
 function monitorOptions(curValue) {
@@ -1496,6 +1556,20 @@ export default {
       return '';
     }
 
+    function storageDirField(key) {
+      return STORAGE_DIR_FIELDS[key] || '';
+    }
+
+    function storageDirCustom(key) {
+      const field = storageDirField(key);
+      return field ? String(form[field] ?? '').trim() : '';
+    }
+
+    function storageDisplayPath(key) {
+      const custom = storageDirCustom(key);
+      return custom || storagePath(key);
+    }
+
     /* ------------------------------ Shell ---------------------------------- */
     function headerHtml() {
       return `
@@ -1709,6 +1783,7 @@ export default {
         mountSelect('device', { options: deviceOptions(form.device), ariaLabel: t('settings.device') });
         lastSigs.devices = devicesSig();
       } else if (activeTab === 'wallpaper') {
+        mountSelect('wallpaper_target', { options: wallpaperTargetOptions(), ariaLabel: t('settings.targetLabel') });
         mountSelect('wallpaper_fit', { options: fitOptions(), ariaLabel: t('settings.fitLabel') });
         mountSelect('wallpaper_monitor', { options: monitorOptions(form.wallpaper_monitor), ariaLabel: t('settings.monitorLabel') });
         lastSigs.monitors = monitorsSig();
@@ -1837,6 +1912,7 @@ export default {
           updateSaveUi();
         }
       }
+      if (activeTab === 'storage' && (changed.has('models') || changed.has('modelsDir'))) refreshStorageRow('modelsDir');
       if (changed.has('models')) {
         const sig = modelsSig();
         if (sig !== lastSigs.models) {
@@ -1847,6 +1923,7 @@ export default {
           }
         }
       }
+      if (activeTab === 'storage' && (changed.has('loras') || changed.has('lorasDir'))) refreshStorageRow('lorasDir');
       if (changed.has('loras')) {
         const sig = lorasSig();
         if (sig !== lastSigs.loras && activeTab === 'loras') renderPane();
@@ -2085,6 +2162,7 @@ export default {
           </div>
           <div class="set-group-body flush">
             <div class="set-rows">
+              ${selectRow('wallpaper_target', { label: t('settings.targetLabel'), hint: t('settings.targetHint') })}
               ${switchRow('apply_after_manual', { label: t('settings.applyManual'), hint: t('settings.applyManualHint') })}
               ${switchRow('apply_after_scheduled', { label: t('settings.applyScheduled'), hint: t('settings.applyScheduledHint') })}
               ${selectRow('wallpaper_fit', { label: t('settings.fitLabel'), hint: t('settings.fitHint') })}
@@ -2256,15 +2334,34 @@ export default {
     }
 
     function storageRowHtml(key) {
-      const path = storagePath(key);
+      const field = storageDirField(key);
+      const custom = field ? storageDirCustom(key) : '';
+      const showCustom = Boolean(field && custom);
+      const path = storageDisplayPath(key);
       const label = t(`settings.${key}`);
+      const badge = field
+        ? `<span class="badge ${showCustom ? 'badge-accent' : 'badge-outline'} set-path-badge">${esc(t(showCustom ? 'settings.folderCustom' : 'settings.folderDefault'))}</span>`
+        : '';
+      const hint = field
+        ? `<span class="set-path-hint">${esc(t(showCustom ? 'settings.folderCustomHint' : 'settings.folderDefaultHint'))}</span>`
+        : '';
+      const dirActions = field
+        ? `
+            <button type="button" class="btn btn-secondary btn-sm" data-act="pick-dir" data-key="${esc(key)}" aria-label="${esc(`${t('settings.folderPick')} — ${label}`)}">${icon('folder-cog', 14)}<span>${esc(t('settings.folderPick'))}</span></button>
+            ${showCustom ? `<button type="button" class="btn btn-ghost btn-sm" data-act="reset-dir" data-key="${esc(key)}" aria-label="${esc(`${t('settings.folderReset')} — ${label}`)}">${icon('rotate-ccw', 14)}<span>${esc(t('settings.folderReset'))}</span></button>` : ''}`
+        : '';
       return `
-        <div class="card-soft set-path-row">
+        <div class="card-soft set-path-row${showCustom ? ' is-custom' : ''}" data-storage-row="${esc(key)}">
           <div class="set-path-text">
-            <span class="set-path-label">${esc(label)}</span>
+            <div class="set-path-label-row">
+              <span class="set-path-label">${esc(label)}</span>
+              ${badge}
+            </div>
             <span class="set-path-value${path ? '' : ' is-empty'}" title="${esc(path || '')}">${esc(path || t('settings.noPath'))}</span>
+            ${hint}
           </div>
-          <div class="set-path-actions">
+          <div class="set-path-actions${field ? ' is-dynamic' : ''}">
+            ${dirActions}
             <button type="button" class="btn-icon" data-act="copy-path" data-key="${esc(key)}" aria-label="${esc(t('settings.copyPath'))}" data-tip="${esc(t('settings.copyPath'))}"${path ? '' : ' disabled'}>${icon('copy', 15)}</button>
             <button type="button" class="btn btn-ghost btn-sm" data-act="open-path" data-key="${esc(key)}"${path ? '' : ' disabled'}>${icon('folder-open', 14)}<span>${esc(t('settings.openFolder'))}</span></button>
           </div>
@@ -2512,26 +2609,120 @@ export default {
       afterChange();
     }
 
+    function boundModelLoras(m) {
+      const lib = getState().loras || [];
+      const out = [];
+      const seen = new Set();
+      for (const b of (Array.isArray(m && m.loras) ? m.loras : [])) {
+        if (!b) continue;
+        const id = b.lora_id ? String(b.lora_id) : '';
+        const key = id ? `id:${id}` : (b.path ? `path:${b.path}` : '');
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const record = id ? (lib.find((l) => l && l.id === id) || null) : null;
+        const name = record ? (record.name || record.file_name || record.id) : loraDisplayName(b);
+        const w = Number(b.weight);
+        out.push({ key, name, weight: fmtWeightInput(Number.isFinite(w) ? w : 1.0) });
+      }
+      return out;
+    }
+
+    function openRemoveModelDialog(m) {
+      const name = m.file_name || m.id;
+      const bound = boundModelLoras(m);
+      return new Promise((resolve) => {
+        let answered = false;
+        const body = `
+          <div class="set-remove-model">
+            <div class="set-remove-lead">
+              <span class="confirm-icon danger">${icon('trash-2', 18)}</span>
+              <div class="set-remove-message">
+                <div>${esc(t('settings.removeConfirm', { name }))}</div>
+                <div class="set-remove-warn">${icon('triangle-alert', 13)}<span>${esc(t('settings.removeIrreversible'))}</span></div>
+              </div>
+            </div>
+            ${bound.length ? `
+              <div class="set-remove-loras">
+                <label class="check set-remove-check">
+                  <input type="checkbox" data-rm-delete-loras aria-controls="set-remove-lora-panel" aria-expanded="false">
+                  <span class="check-box" aria-hidden="true"></span>
+                  <span class="set-remove-check-label">${esc(t('settings.removeDeleteLoras', { count: bound.length }))}</span>
+                </label>
+                <div class="set-remove-hint">${esc(t('settings.removeDeleteLorasHint'))}</div>
+                <div class="set-remove-list-panel" id="set-remove-lora-panel" data-rm-lora-panel aria-labelledby="set-remove-lora-title" hidden>
+                  <div class="set-remove-list-title" id="set-remove-lora-title">${esc(t('settings.removeDeleteLorasList', { count: bound.length }))}</div>
+                  <ul class="set-remove-list">
+                    ${bound.map((item) => `<li class="set-remove-list-item"><span class="set-remove-list-name">${esc(item.name)}</span><span class="set-remove-list-weight" title="${esc(t('settings.modelLorasWeight'))}">${esc(item.weight)}</span></li>`).join('')}
+                  </ul>
+                </div>
+              </div>` : ''}
+          </div>`;
+        const modal = ui.showModal({
+          title: t('settings.removeTitle'),
+          subtitle: name,
+          className: 'set-remove-model-modal',
+          body,
+          footer: `
+            <button type="button" class="btn btn-ghost" data-rm="cancel">${esc(t('common.action.cancel'))}</button>
+            <button type="button" class="btn btn-danger" data-rm="confirm">${icon('trash-2', 15)}<span>${esc(t('common.action.delete'))}</span></button>`,
+          onClose(result) {
+            resolve(answered && result ? result : null);
+          },
+          onMount(handle) {
+            const cb = handle.body.querySelector('[data-rm-delete-loras]');
+            const panel = handle.body.querySelector('[data-rm-lora-panel]');
+            if (cb && panel) {
+              cb.addEventListener('change', () => {
+                panel.hidden = !cb.checked;
+                cb.setAttribute('aria-expanded', cb.checked ? 'true' : 'false');
+              });
+            }
+            const cancel = () => {
+              if (handle.isOpen) handle.close(null);
+            };
+            const confirm = () => {
+              if (!handle.isOpen) return;
+              answered = true;
+              handle.close({ deleteLoras: Boolean(cb && cb.checked), loraCount: bound.length });
+            };
+            handle.foot.addEventListener('click', (ev) => {
+              const btn = ev.target instanceof Element ? ev.target.closest('[data-rm]') : null;
+              if (!btn) return;
+              if (btn.dataset.rm === 'cancel') cancel();
+              else if (btn.dataset.rm === 'confirm') confirm();
+            });
+            setTimeout(() => {
+              if (!handle.isOpen) return;
+              try { handle.foot.querySelector('[data-rm="cancel"]')?.focus({ preventScroll: true }); } catch { /* ignore */ }
+            }, 30);
+          },
+        });
+        if (!modal) resolve(null);
+      });
+    }
+
     async function removeModel(id) {
       if (removeModelBusyId || importModelBusy || probeBusyId) return;
       const m = (getState().models || []).find((x) => x.id === id);
       if (!m) return;
       const name = m.file_name || m.id;
-      const ok = await ui.confirmDelete({ title: t('settings.removeTitle'), message: t('settings.removeConfirm', { name }) });
-      if (!ok || destroyed) return;
+      const choice = await openRemoveModelDialog(m);
+      if (!choice || destroyed) return;
+      const deleteLoras = Boolean(choice.deleteLoras);
       removeModelBusyId = id;
       renderModelsLib();
       try {
-        await api.request({ cmd: 'REMOVE_MODEL', model_id: id });
+        await api.request({ cmd: 'REMOVE_MODEL', model_id: id, delete_loras: deleteLoras });
         if (destroyed) return;
-        try { await actions.refreshModels(); } catch { /* ignore */ }
+        await Promise.allSettled([actions.refreshModels(), actions.refreshLoras()]);
         if (destroyed) return;
         if (form.default_model_id === id) {
           form.default_model_id = '';
           clearFieldError('default_model_id');
           if (selectRefs.default_model_id) selectRefs.default_model_id.setOptions(modelOptions(''), '');
         }
-        ui.toast.success(t('settings.removed'), { detail: name });
+        const loraNote = deleteLoras && choice.loraCount > 0 ? t('settings.removedWithLoras', { count: choice.loraCount }) : '';
+        ui.toast.success(t('settings.removed'), { detail: loraNote ? `${name} · ${loraNote}` : name });
       } catch (err) {
         if (!destroyed) ui.toast.error(t('settings.removeFailed'), { detail: api.humanError(err) });
       } finally {
@@ -3282,6 +3473,9 @@ export default {
       updateSaveUi();
       try {
         const saved = await actions.updateSettings(next);
+        // Folder paths may have changed; rescan both libraries in parallel.
+        actions.refreshModels().catch(() => {});
+        actions.refreshLoras().catch(() => {});
         ui.toast.success(t('common.toast.settingsSaved'));
         if (destroyed) return;
         form = formFromSettings(saved || getState().settings || {});
@@ -3454,13 +3648,64 @@ export default {
       afterChange();
     }
 
+    function refreshStorageRow(key, focusAct = '') {
+      if (!paneEl || activeTab !== 'storage') return;
+      if (!STORAGE_KEYS.includes(key)) return;
+      const current = paneEl.querySelector(`[data-storage-row="${key}"]`);
+      if (!current) return;
+      const active = document.activeElement;
+      let focusAction = focusAct;
+      if (!focusAction && active instanceof Element && current.contains(active)) {
+        focusAction = active.closest('[data-act]')?.dataset.act || '';
+      }
+      const tpl = document.createElement('template');
+      tpl.innerHTML = storageRowHtml(key).trim();
+      const next = tpl.content.firstElementChild;
+      if (!next) return;
+      current.replaceWith(next);
+      if (focusAction) {
+        const btn = next.querySelector(`[data-act="${focusAction}"]`);
+        if (btn && !btn.disabled) {
+          try { btn.focus({ preventScroll: true }); } catch { /* ignore */ }
+        }
+      }
+    }
+
+    async function pickStorageDir(key) {
+      const field = storageDirField(key);
+      if (!field || saving) return;
+      let picked;
+      try {
+        picked = await api.pickFolder(t(`settings.${key}PickTitle`));
+      } catch (err) {
+        if (!destroyed) ui.toast.error(t('settings.folderPickFailed'), { detail: api.humanError(err) });
+        return;
+      }
+      const path = typeof picked === 'string' ? picked.trim() : '';
+      if (!path || destroyed) return;
+      form[field] = path;
+      clearFieldError(field);
+      refreshStorageRow(key, 'pick-dir');
+      afterChange();
+    }
+
+    function resetStorageDir(key) {
+      const field = storageDirField(key);
+      if (!field || saving) return;
+      if (!String(form[field] ?? '').trim()) return;
+      form[field] = '';
+      clearFieldError(field);
+      refreshStorageRow(key, 'pick-dir');
+      afterChange();
+    }
+
     function onCopyPath(key) {
-      const path = storagePath(key);
+      const path = storageDisplayPath(key);
       if (path) ui.copyTextToClipboard(path, t('settings.copied'));
     }
 
     function onOpenPath(key) {
-      const path = storagePath(key);
+      const path = storageDisplayPath(key);
       if (path) ui.openFolderWithToast(path);
     }
 
@@ -3568,6 +3813,10 @@ export default {
         onCopyPath(actEl.dataset.key);
       } else if (act === 'open-path') {
         onOpenPath(actEl.dataset.key);
+      } else if (act === 'pick-dir') {
+        pickStorageDir(actEl.dataset.key);
+      } else if (act === 'reset-dir') {
+        resetStorageDir(actEl.dataset.key);
       } else if (act === 'open-logs') {
         onOpenPath('logsDir');
       } else if (act === 'open-data') {

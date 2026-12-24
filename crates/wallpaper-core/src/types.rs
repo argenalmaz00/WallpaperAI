@@ -68,6 +68,57 @@ pub struct DeviceInfo {
     pub unavailable_reason: String,
 }
 
+/// Destination for applying a wallpaper image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallpaperTarget {
+    Desktop,
+    Lock,
+    Both,
+}
+
+impl Default for WallpaperTarget {
+    fn default() -> Self {
+        Self::Desktop
+    }
+}
+
+impl WallpaperTarget {
+    /// Parse `desktop`, `lock` or `both` (trimmed, case-insensitive).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "desktop" => Some(Self::Desktop),
+            "lock" => Some(Self::Lock),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Lock => "lock",
+            Self::Both => "both",
+        }
+    }
+
+    pub fn applies_desktop(self) -> bool {
+        matches!(self, Self::Desktop | Self::Both)
+    }
+
+    pub fn applies_lock(self) -> bool {
+        matches!(self, Self::Lock | Self::Both)
+    }
+}
+
+/// Effective apply destination: a valid explicit override wins, otherwise the
+/// global settings target is used, falling back to `desktop` when invalid.
+pub fn resolve_wallpaper_target(override_target: Option<&str>, settings_target: &str) -> WallpaperTarget {
+    override_target
+        .and_then(WallpaperTarget::parse)
+        .or_else(|| WallpaperTarget::parse(settings_target))
+        .unwrap_or_default()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 pub struct GenerationParams {
     pub prompt: String,
@@ -95,9 +146,13 @@ pub struct GenerationParams {
     /// Run with quiet-mode restrictions (reduced threads, low priority).
     #[serde(default)]
     pub quiet: bool,
-    /// Apply the resulting image as desktop wallpaper.
+    /// Apply the resulting image as wallpaper.
     #[serde(default)]
     pub auto_apply: bool,
+    /// Apply destination override: `desktop`, `lock` or `both`. Empty or
+    /// invalid falls back to the global settings target at completion time.
+    #[serde(default)]
+    pub wallpaper_target: String,
     /// `manual`, `schedule:<id>`, `retry` ...
     #[serde(default)]
     pub source: String,
@@ -431,6 +486,10 @@ pub struct ScheduleParams {
     pub categories: Vec<String>,
     pub quiet: bool,
     pub apply_wallpaper: bool,
+    /// Per-schedule apply destination override: `desktop`, `lock` or `both`.
+    /// None/empty = use the current global settings target at run time.
+    #[serde(default)]
+    pub wallpaper_target: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub steps: Option<u32>,
@@ -468,6 +527,17 @@ pub struct ScheduleParams {
     /// (0 = no RAM check).
     #[serde(default)]
     pub min_free_ram_mb: u64,
+}
+
+impl ScheduleParams {
+    /// Normalize the wallpaper target: trim valid values and clear empty or
+    /// invalid overrides to `None` (which follows the global setting).
+    pub fn sanitize(&mut self) {
+        self.wallpaper_target = self
+            .wallpaper_target
+            .take()
+            .and_then(|v| WallpaperTarget::parse(&v).map(|t| t.as_str().to_string()));
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -514,6 +584,19 @@ impl Schedule {
             let b = b.trim().to_ascii_lowercase();
             if !b.is_empty() && !matches!(b.as_str(), "auto" | "cpu" | "cuda" | "vulkan") {
                 return Err(format!("Unknown backend for schedule: {b}"));
+            }
+        }
+        if let Some(target) = self
+            .params
+            .wallpaper_target
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            if WallpaperTarget::parse(target).is_none() {
+                return Err(format!(
+                    "Unknown wallpaper target for schedule: {target} (expected desktop, lock or both)"
+                ));
             }
         }
         if let Some(loras) = &self.params.loras {
@@ -700,6 +783,8 @@ pub struct MonitorInfo {
 pub enum WallpaperActionKind {
     /// Apply `path` to the given monitor (empty id = all monitors).
     Apply { path: String, monitor_id: String, fit: String },
+    /// Apply `path` to the Windows lock screen only (desktop untouched).
+    ApplyLockScreen { path: String },
     /// Restore a previously captured wallpaper layout (per-monitor paths; empty path = clear).
     Restore { paths: BTreeMap<String, String>, fit: String },
     /// Show a Windows notification in the user session.

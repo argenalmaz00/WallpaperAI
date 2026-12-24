@@ -442,6 +442,17 @@ fn pick_file(kind: String, multiple: bool, title: Option<String>) -> Vec<String>
         .collect()
 }
 
+/// Opens the native folder picker. Returns the selected folder path, or
+/// `None` when the user cancelled.
+#[tauri::command]
+fn pick_folder(title: Option<String>) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+        dialog = dialog.set_title(title);
+    }
+    dialog.pick_folder().map(|p| p.to_string_lossy().to_string())
+}
+
 /// Shows the native Save dialog and copies `source` to the chosen path.
 /// Returns the destination path, or `None` when the user cancelled.
 #[tauri::command]
@@ -666,6 +677,7 @@ fn main() {
             start_service,
             ensure_agent,
             pick_file,
+            pick_folder,
             save_image,
             copy_text,
             copy_image,

@@ -23,7 +23,7 @@
   <div id="app" class="app">
     <header class="titlebar" id="titlebar">
       <div class="tb-brand">
-        <span class="brand-tile" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+        <span class="brand-tile" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>
         <span class="tb-name">Wallpaper AI</span>
       </div>
       <div class="tb-drag" id="tb-drag">
@@ -32,9 +32,13 @@
         <span class="tb-drag-hint" id="tb-drag-hint"></span>
       </div>
       <div class="tb-tools">
-        <button class="tb-pill" id="tb-status" type="button" data-tip="">
+        <button class="tb-pill" id="tb-status" type="button" data-tip="" data-tip-side="bottom" aria-label="Подключение…">
           <span class="dot" id="tb-status-dot"></span>
-          <span class="tb-pill-text" id="tb-status-text">Подключение…</span>
+          <span class="tb-pill-body">
+            <span class="tb-pill-text" id="tb-status-text">Подключение…</span>
+            <span class="tb-pill-sub" id="tb-status-sub" hidden></span>
+          </span>
+          <span class="tb-pill-bar" id="tb-status-bar" hidden aria-hidden="true"><i id="tb-status-fill"></i></span>
         </button>
         <button class="tb-cmd" id="tb-cmd" type="button" data-tip="Command palette" data-tip-side="bottom">
           <svg class="icon"><use href="icons.svg#i-search"></use></svg>
@@ -58,7 +62,6 @@
       <aside class="sidebar" id="sidebar" aria-label="Навигация">
         <nav class="nav" id="nav"></nav>
         <div class="side-spacer"></div>
-        <div id="side-now"></div>
         <div class="side-bottom" id="side-bottom"></div>
       </aside>
       <main class="main" id="main">
@@ -76,7 +79,7 @@
 
   <div class="splash" id="splash">
     <div class="splash-brand">
-      <span class="brand-tile xl" aria-hidden="true"><svg class="icon"><use href="icons.svg#i-aperture"></use></svg></span>
+      <span class="brand-tile xl" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>
       <div class="splash-name">Wallpaper AI</div>
       <div class="splash-sub" id="splash-sub">Запуск студии…</div>
       <div class="splash-dots" aria-hidden="true"><i></i><i></i><i></i></div>

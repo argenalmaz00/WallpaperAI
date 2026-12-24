@@ -15,6 +15,7 @@
 //! `%LocalAppData%\WallpaperAI`. The service migrates that folder once on
 //! startup (`migrate_legacy_data`).
 
+use crate::settings::Settings;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
@@ -345,6 +346,28 @@ pub fn models_dir() -> PathBuf {
 
 pub fn loras_dir() -> PathBuf {
     user_data_dir().join("loras")
+}
+
+/// Configured models folder: the custom absolute path from settings when set,
+/// otherwise the default `<user_data>\models`.
+pub fn resolve_models_dir(user_data: &Path, settings: &Settings) -> PathBuf {
+    let custom = settings.models_dir.trim();
+    if custom.is_empty() {
+        user_data.join("models")
+    } else {
+        PathBuf::from(custom)
+    }
+}
+
+/// Configured LoRA folder: the custom absolute path from settings when set,
+/// otherwise the default `<user_data>\loras`.
+pub fn resolve_loras_dir(user_data: &Path, settings: &Settings) -> PathBuf {
+    let custom = settings.loras_dir.trim();
+    if custom.is_empty() {
+        user_data.join("loras")
+    } else {
+        PathBuf::from(custom)
+    }
 }
 
 /// Default folder for generated wallpapers:

@@ -79,6 +79,8 @@ register('studio', {
     'meta.device': 'Device',
 
     'action.apply': 'Set as wallpaper',
+    'action.applyLock': 'Set lock screen',
+    'action.applyLockTitle': 'Set this image as the lock screen',
     'action.save': 'Save a copy',
     'action.copyImage': 'Copy image',
     'action.copyPrompt': 'Copy prompt',
@@ -145,6 +147,7 @@ register('studio', {
     'engine.deviceDefault': '{name} · {backend}',
     'lora.empty': 'No LoRA adapters in the library',
     'lora.emptyCta': 'Add in Settings',
+    'lora.boundUnavailable': 'The LoRAs bound to this model are not available in the library',
     'lora.selected': '{count} of {max} selected',
     'lora.weight': 'Weight',
     'lora.weightAria': 'Weight for {name}',
@@ -191,6 +194,7 @@ register('studio', {
     'fs.close': 'Close',
     'fs.hint': 'Esc closes · scroll to zoom the browser view',
     'fs.apply': 'Set as wallpaper',
+    'fs.applyLock': 'Set lock screen',
     'fs.save': 'Save a copy',
   },
   ru: {
@@ -254,6 +258,8 @@ register('studio', {
     'meta.device': 'Устройство',
 
     'action.apply': 'Установить как обои',
+    'action.applyLock': 'На экран блокировки',
+    'action.applyLockTitle': 'Установить это изображение на экран блокировки',
     'action.save': 'Сохранить копию',
     'action.copyImage': 'Копировать изображение',
     'action.copyPrompt': 'Копировать запрос',
@@ -320,6 +326,7 @@ register('studio', {
     'engine.deviceDefault': '{name} · {backend}',
     'lora.empty': 'В библиотеке нет LoRA-адаптеров',
     'lora.emptyCta': 'Добавить в настройках',
+    'lora.boundUnavailable': 'Привязанные к модели LoRA недоступны в библиотеке',
     'lora.selected': 'Выбрано {count} из {max}',
     'lora.weight': 'Вес',
     'lora.weightAria': 'Вес для {name}',
@@ -366,6 +373,7 @@ register('studio', {
     'fs.close': 'Закрыть',
     'fs.hint': 'Esc — закрыть',
     'fs.apply': 'Установить как обои',
+    'fs.applyLock': 'На экран блокировки',
     'fs.save': 'Сохранить копию',
   },
 });
@@ -394,6 +402,7 @@ const SIZE_PRESETS = [
   { id: '9:16', w: 1080, h: 1920 },
   { id: '1:1', w: 1024, h: 1024 },
 ];
+const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
 const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: false, extra: false };
 
 let form = null;                 // working copy of the generation form (strings, like the old GUI)
@@ -434,6 +443,12 @@ function backendLabel(v) {
   return NICE[v] || String(v);
 }
 
+// Destination used by the service when a generated job applies itself.
+function wallpaperTargetDefault() {
+  const v = (getState().settings || {}).wallpaper_target;
+  return WALLPAPER_TARGETS.includes(v) ? v : 'desktop';
+}
+
 function desktopDims(monitors) {
   const usable = (monitors || []).find((m) => m.primary && m.width >= MIN_SIDE && m.height >= MIN_SIDE)
     || (monitors || []).find((m) => m.width >= MIN_SIDE && m.height >= MIN_SIDE);
@@ -457,7 +472,7 @@ function stateDefaults(s, monitors) {
     quiet: Boolean(s.quiet_mode),
     fit_desktop: Boolean(s.auto_fit_desktop),
     allow_upscale: Boolean(s.upscale_to_desktop),
-    loras: inheritedEntriesFor(defaultModelIdFor(s), s),
+    loras: inheritedEntriesFor(defaultModelIdFor(s)),
   };
 }
 
@@ -481,7 +496,7 @@ function readyModels() {
   return (getState().models || []).filter((m) => m.status === 'ready');
 }
 
-/* ---- LoRA inheritance: a model brings its bound LoRAs, or the legacy default list ---- */
+/* ---- LoRA inheritance: Studio only uses the LoRAs bound to the effective model ---- */
 
 function sanitizeWeight(raw, fallback = 1) {
   const n = Number(raw);
@@ -524,16 +539,18 @@ function modelLorasFor(modelId) {
   return sanitizeLoras(model && model.loras);
 }
 
-// What the model brings along: its own bindings, otherwise the legacy default LoRAs from Settings.
-function inheritedLorasFor(modelId, settings) {
-  const own = modelLorasFor(modelId);
-  if (own.length) return own;
-  const s = settings || getState().settings || {};
-  return sanitizeLoras(s.default_loras);
+// The LoRA section exists only while the effective model has bound adapters.
+function loraSectionVisible() {
+  return modelLorasFor(effectiveModelId()).length > 0;
 }
 
-function inheritedEntriesFor(modelId, settings) {
-  return inheritedLorasFor(modelId, settings).map((l) => ({
+// What the model brings along: only its own bindings; legacy settings.default_loras is ignored here.
+function inheritedLorasFor(modelId) {
+  return modelLorasFor(modelId);
+}
+
+function inheritedEntriesFor(modelId) {
+  return inheritedLorasFor(modelId).map((l) => ({
     lora_id: l.lora_id, weight: fmtWeight(l.weight), enabled: true, source: 'model',
   }));
 }
@@ -543,18 +560,15 @@ function inheritedSignature(modelId) {
   return JSON.stringify([id, inheritedLorasFor(id)]);
 }
 
-// Rebuild inherited entries from the effective model; manual entries are kept, old inherited ones dropped.
+// Rebuild entries from the effective model's bindings only; no manual or legacy entries survive.
 function applyModelInheritance() {
   if (!form) return;
   const modelId = effectiveModelId();
-  const inherited = inheritedEntriesFor(modelId);
   lastInheritedSig = inheritedSignature(modelId);
-  const inheritedIds = new Set(inherited.map((l) => l.lora_id));
-  const manual = form.loras.filter((l) => l.source !== 'model' && !inheritedIds.has(l.lora_id));
-  form.loras = [...inherited, ...manual];
+  form.loras = inheritedEntriesFor(modelId);
 }
 
-// Re-apply only when the effective model or its inherited list actually changed (keeps manual toggles otherwise).
+// Re-apply only when the effective model or its inherited list actually changed (keeps user toggles otherwise).
 function syncInheritedLoras() {
   if (!form) return false;
   if (inheritedSignature() === lastInheritedSig) return false;
@@ -660,7 +674,10 @@ function summaryFor(sec) {
   }
   if (sec === 'sampler') return `${samplerLabel(form.sampler)} · ${samplerLabel(form.scheduler)}`;
   if (sec === 'engine') return backendLabel(form.backend);
-  if (sec === 'lora') return `${enabledLoras().length} / ${MAX_LORAS}`;
+  if (sec === 'lora') {
+    const bound = modelLorasFor(effectiveModelId()).length;
+    return bound ? `${enabledLoras().length} / ${bound}` : '';
+  }
   if (sec === 'extra') {
     const on = [];
     if (form.quiet) on.push(t('studio.extra.quiet'));
@@ -844,6 +861,7 @@ function actionBarHtml() {
   return `
     <div class="studio-actions">
       <button type="button" class="btn btn-primary btn-sm studio-act-apply" data-act="apply"${dis}>${icon('monitor', 15)}<span>${esc(t('studio.action.apply'))}</span></button>
+      <button type="button" class="btn btn-secondary btn-sm studio-act-apply-lock" data-act="apply-lock" title="${esc(t('studio.action.applyLockTitle'))}" aria-label="${esc(t('studio.action.applyLock'))}"${dis}>${icon('lock', 15)}<span>${esc(t('studio.action.applyLock'))}</span></button>
       <button type="button" class="btn btn-secondary btn-sm" data-act="save"${dis}>${icon('download', 15)}<span>${esc(t('studio.action.save'))}</span></button>
       <span class="studio-actions-spacer"></span>
       <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="copy-image" title="${esc(t('studio.action.copyImage'))}" aria-label="${esc(t('studio.action.copyImage'))}"${dis}>${icon('copy', 15)}</button>
@@ -893,8 +911,9 @@ function composerHtml() {
 
 function sectionHtml(id, iconName, body) {
   const open = !!sections[id];
+  const hidden = id === 'lora' && !loraSectionVisible();
   return `
-    <section class="studio-sec${open ? ' is-open' : ''}" data-sec="${id}">
+    <section class="studio-sec${open ? ' is-open' : ''}" data-sec="${id}"${hidden ? ' hidden' : ''}>
       <button type="button" class="studio-sec-head" data-act="toggle-sec" data-sec="${id}" aria-expanded="${open}">
         <span class="studio-sec-icon">${icon(iconName, 15)}</span>
         <span class="studio-sec-name">${esc(t('studio.section.' + id))}</span>
@@ -999,39 +1018,32 @@ function devicesHtml() {
 }
 
 function loraSectionBody() {
-  const lib = loraLibrary();
-  if (!lib.length) {
-    return `
-      <div class="studio-lora-empty">
-        <p class="field-hint">${esc(t('studio.lora.empty'))}</p>
-        <button type="button" class="btn btn-secondary btn-sm" data-act="open-loras">${icon('plus', 14)}<span>${esc(t('studio.lora.emptyCta'))}</span></button>
-      </div>`;
-  }
-  // LoRAs bound to the selected model are listed first and marked with a badge.
-  const bound = new Map(modelLorasFor(effectiveModelId()).map((l) => [l.lora_id, l.weight]));
-  const ordered = [...lib].sort((a, b) => Number(bound.has(b.id)) - Number(bound.has(a.id)));
-  const rows = ordered.map((l) => {
-    const sel = form.loras.find((x) => x.lora_id === l.id);
-    const on = !!sel && sel.enabled;
-    const inherited = bound.has(l.id);
-    const weight = sel ? sel.weight : fmtWeight(inherited ? bound.get(l.id) : 1);
-    const name = loraDisplayName(l);
-    const badge = inherited
-      ? `<span class="studio-lora-badge" title="${esc(t('studio.lora.inheritedTip'))}">${esc(t('studio.lora.inherited'))}</span>`
-      : '';
-    return `
-      <div class="studio-lora${on ? ' is-on' : ''}${inherited ? ' is-inherited' : ''}" data-lora="${esc(l.id)}">
+  const bound = modelLorasFor(effectiveModelId());
+  const lib = getState().loras || [];
+  const usable = (r) => !!r && r.status !== 'missing' && r.status !== 'unsupported';
+  const rows = [];
+  for (const b of bound) {
+    const rec = lib.find((r) => r && r.id === b.lora_id && usable(r));
+    if (!rec) continue;
+    const sel = form.loras.find((x) => x.lora_id === rec.id);
+    const on = sel ? !!sel.enabled : true;
+    const weight = sel ? sel.weight : fmtWeight(b.weight);
+    const name = loraDisplayName(rec);
+    rows.push(`
+      <div class="studio-lora${on ? ' is-on' : ''} is-inherited" data-lora="${esc(rec.id)}">
         <label class="check studio-lora-check">
-          <input type="checkbox" data-lora-toggle="${esc(l.id)}" ${on ? 'checked' : ''}>
+          <input type="checkbox" data-lora-toggle="${esc(rec.id)}" ${on ? 'checked' : ''}>
           <span class="check-box" aria-hidden="true"></span>
           <span class="studio-lora-name" title="${esc(name)}">${esc(name)}</span>
-          ${badge}
         </label>
-        <input class="input input-sm studio-lora-weight" type="number" inputmode="decimal" step="0.05" min="-${MAX_LORA_WEIGHT}" max="${MAX_LORA_WEIGHT}" data-lora-weight="${esc(l.id)}" value="${esc(weight)}" ${on ? '' : 'disabled'} aria-label="${esc(t('studio.lora.weightAria', { name }))}">
-      </div>`;
-  }).join('');
+        <input class="input input-sm studio-lora-weight" type="number" inputmode="decimal" step="0.05" min="-${MAX_LORA_WEIGHT}" max="${MAX_LORA_WEIGHT}" data-lora-weight="${esc(rec.id)}" value="${esc(weight)}" ${on ? '' : 'disabled'} aria-label="${esc(t('studio.lora.weightAria', { name }))}">
+      </div>`);
+  }
+  if (!rows.length) {
+    return `<p class="field-hint">${esc(t('studio.lora.boundUnavailable'))}</p>`;
+  }
   return `
-    <div class="studio-loras">${rows}</div>
+    <div class="studio-loras">${rows.join('')}</div>
     <div class="studio-lora-foot">
       <span class="field-hint" data-sum="loraCount">${esc(t('studio.lora.selected', { count: enabledLoras().length, max: MAX_LORAS }))}</span>
       <span class="field-hint">${esc(t('studio.lora.limit', { count: MAX_LORAS }))}</span>
@@ -1071,11 +1083,11 @@ function inspectorHtml() {
       <div class="studio-model-slot" data-select="model"></div>
     </div>
     <div class="studio-secs">
+      ${sectionHtml('lora', 'layers', loraSectionBody())}
       ${sectionHtml('size', 'ruler', sizeSectionBody())}
       ${sectionHtml('generation', 'gauge', generationSectionBody())}
       ${sectionHtml('sampler', 'orbit', samplerSectionBody())}
       ${sectionHtml('engine', 'cpu', engineSectionBody())}
-      ${sectionHtml('lora', 'layers', loraSectionBody())}
       ${sectionHtml('extra', 'monitor', extraSectionBody())}
     </div>`;
 }
@@ -1187,7 +1199,10 @@ function updateGenerateButton(P) {
 }
 
 function renderLoraList(P) {
-  const body = P.page.querySelector('.studio-sec[data-sec="lora"] .studio-sec-body');
+  const sec = P.page.querySelector('.studio-sec[data-sec="lora"]');
+  if (!sec) return;
+  sec.hidden = !loraSectionVisible();
+  const body = sec.querySelector('.studio-sec-body');
   if (body) body.innerHTML = loraSectionBody();
 }
 
@@ -1435,6 +1450,7 @@ function openDetails(P) {
       <button type="button" class="btn btn-ghost" data-details="folder">${icon('folder-open', 15)}<span>${esc(t('studio.action.folder'))}</span></button>
       <button type="button" class="btn btn-secondary" data-details="copy-prompt">${icon('clipboard', 15)}<span>${esc(t('studio.action.copyPrompt'))}</span></button>
       <button type="button" class="btn btn-secondary" data-details="save">${icon('download', 15)}<span>${esc(t('studio.action.save'))}</span></button>
+      <button type="button" class="btn btn-secondary" data-details="apply-lock" title="${esc(t('studio.action.applyLockTitle'))}">${icon('lock', 15)}<span>${esc(t('studio.action.applyLock'))}</span></button>
       <button type="button" class="btn btn-primary" data-details="apply">${icon('monitor', 15)}<span>${esc(t('studio.action.apply'))}</span></button>`,
     onMount(handle) {
       const onClick = (ev) => {
@@ -1447,6 +1463,7 @@ function openDetails(P) {
         else if (kind === 'copy-path') ui.copyTextToClipboard(path, t('studio.details.pathCopied'));
         else if (kind === 'save') ui.saveImageWithDialog(path, ui.suggestedImageName(path));
         else if (kind === 'apply') actions.applyWallpaper(path);
+        else if (kind === 'apply-lock') actions.applyWallpaper(path, 'lock');
       };
       handle.foot.addEventListener('click', onClick);
       handle.body.addEventListener('click', onClick);
@@ -1471,6 +1488,7 @@ function openFullscreen(P) {
     body: `<div class="studio-fs-stage"><img class="studio-fs-img" src="${imageUrl(path)}" alt="${esc(rec && rec.prompt ? rec.prompt : t('studio.stage.aria'))}" draggable="false"></div>`,
     footer: `
       <button type="button" class="btn btn-primary" data-fs="apply">${icon('monitor', 16)}<span>${esc(t('studio.fs.apply'))}</span></button>
+      <button type="button" class="btn btn-secondary" data-fs="apply-lock" title="${esc(t('studio.action.applyLockTitle'))}">${icon('lock', 16)}<span>${esc(t('studio.fs.applyLock'))}</span></button>
       <button type="button" class="btn btn-secondary" data-fs="save">${icon('download', 16)}<span>${esc(t('studio.fs.save'))}</span></button>
       <span class="studio-fs-hint">${esc(t('studio.fs.hint'))}</span>
       <button type="button" class="btn btn-ghost" data-fs="close">${esc(t('studio.fs.close'))}</button>`,
@@ -1492,6 +1510,7 @@ function openFullscreen(P) {
         const kind = btn.dataset.fs;
         if (kind === 'close') handle.close();
         else if (kind === 'apply') actions.applyWallpaper(path);
+        else if (kind === 'apply-lock') actions.applyWallpaper(path, 'lock');
         else if (kind === 'save') ui.saveImageWithDialog(path, ui.suggestedImageName(path));
       };
       handle.foot.addEventListener('click', onClick);
@@ -1511,6 +1530,7 @@ function handlePreviewAction(kind) {
   if (!preview || !preview.path) return;
   const path = preview.path;
   if (kind === 'apply') actions.applyWallpaper(path);
+  else if (kind === 'apply-lock') actions.applyWallpaper(path, 'lock');
   else if (kind === 'save') ui.saveImageWithDialog(path, ui.suggestedImageName(path));
   else if (kind === 'copy-image') ui.copyImageWithToast(path);
   else if (kind === 'copy-prompt') copyPromptText(preview.record ? preview.record.prompt : form.prompt);
@@ -1645,6 +1665,7 @@ function validateForm() {
     device: null,
     quiet: !!form.quiet,
     auto_apply: !!settings.apply_after_manual,
+    wallpaper_target: wallpaperTargetDefault(),
     source: 'manual',
     schedule_id: null,
     loras,
@@ -1869,7 +1890,7 @@ function handleAction(kind, act, P) {
     case 'toggle-sec': toggleSection(act, P); break;
     case 'open-models': navigate('settings', { tab: 'models' }); break;
     case 'open-loras': navigate('settings', { tab: 'loras' }); break;
-    case 'apply': case 'save': case 'copy-image': case 'copy-prompt': case 'folder': handlePreviewAction(kind); break;
+    case 'apply': case 'apply-lock': case 'save': case 'copy-image': case 'copy-prompt': case 'folder': handlePreviewAction(kind); break;
     case 'details': openDetails(P); break;
     default: break;
   }

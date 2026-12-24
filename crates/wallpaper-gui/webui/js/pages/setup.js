@@ -321,7 +321,7 @@ export default {
               <div class="setup-art-noise"></div>
               <div class="setup-art-inner">
                 <div class="setup-brand">
-                  <span class="setup-brand-tile">${icon('aperture', 19)}</span>
+                  <span class="setup-brand-tile"><img class="brand-logo" src="assets/logo.png" alt=""></span>
                   <span class="setup-brand-name">${esc(t('setup.brand'))}</span>
                 </div>
                 <div class="setup-art-copy">
@@ -348,7 +348,7 @@ export default {
               <header class="setup-top">
                 <div class="setup-top-row">
                   <div class="setup-top-brand" aria-hidden="true">
-                    <span class="setup-brand-tile sm">${icon('aperture', 13)}</span>
+                    <span class="setup-brand-tile sm"><img class="brand-logo" src="assets/logo.png" alt=""></span>
                     <span class="setup-brand-name">${esc(t('setup.brand'))}</span>
                   </div>
                   <span class="setup-step-label" data-setup="step-label"></span>

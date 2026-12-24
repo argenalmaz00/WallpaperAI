@@ -1441,11 +1441,27 @@ fn complete_job(
         seed
     );
     if should_apply {
-        state.push_action(WallpaperActionKind::Apply {
-            path: output_path.to_string(),
-            monitor_id: settings.wallpaper_monitor.clone(),
-            fit: settings.wallpaper_fit.clone(),
-        });
+        let fallback_target = state.settings_snapshot().wallpaper_target;
+        let target = resolve_wallpaper_target(
+            if job.params.wallpaper_target.trim().is_empty() {
+                None
+            } else {
+                Some(job.params.wallpaper_target.as_str())
+            },
+            &fallback_target,
+        );
+        let path = output_path.to_string();
+        if target.applies_desktop() {
+            state.push_action(WallpaperActionKind::Apply {
+                path: path.clone(),
+                monitor_id: settings.wallpaper_monitor.clone(),
+                fit: settings.wallpaper_fit.clone(),
+            });
+        }
+        if target.applies_lock() {
+            state.push_action(WallpaperActionKind::ApplyLockScreen { path });
+        }
+        tracing::info!("Applied job {} wallpaper to target '{}'", job.id, target.as_str());
     }
     if let Some(notify) = completion_notify(job, settings.notifications_enabled, should_apply) {
         state.push_action(notify);
@@ -1517,6 +1533,12 @@ pub fn schedule_params(schedule: &Schedule, settings: &Settings, prompt: String)
         device: None,
         quiet: p.quiet || settings.quiet_mode || matches!(schedule.mode.as_str(), "random" | "interval"),
         auto_apply: p.apply_wallpaper || settings.apply_after_scheduled,
+        wallpaper_target: resolve_wallpaper_target(
+            p.wallpaper_target.as_deref(),
+            &settings.wallpaper_target,
+        )
+        .as_str()
+        .to_string(),
         source: format!("schedule:{}", schedule.id),
         schedule_id: Some(schedule.id.clone()),
         loras,

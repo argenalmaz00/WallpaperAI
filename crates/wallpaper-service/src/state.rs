@@ -115,6 +115,15 @@ pub fn short_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..8].to_string()
 }
 
+/// Compare two directory paths, resolving canonical spellings when both exist
+/// (handles Windows case-insensitivity and alternate separators).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}
+
 impl AppState {
     pub fn new(
         app_home: PathBuf,
@@ -168,6 +177,8 @@ impl AppState {
         if recovered > 0 {
             tracing::warn!("Marked {recovered} interrupted job(s) from a previous run");
         }
+        let resolved_models_dir = paths::resolve_models_dir(&user_data, store.get());
+        let resolved_loras_dir = paths::resolve_loras_dir(&user_data, store.get());
         let app_metrics = crate::appmetrics::AppMetricsSampler::new(vec![app_home.clone(), user_data.clone()]);
         let state = Arc::new(Self {
             started: Instant::now(),
@@ -184,9 +195,20 @@ impl AppState {
             cuda_probe_cache: Mutex::new(std::collections::HashMap::new()),
             backend_warned: Mutex::new(std::collections::HashSet::new()),
         });
-        // Register model files that are present on disk but not in the DB yet.
-        state.scan_models_dir(&user_data.join("models"));
-        state.scan_loras_dir(&user_data.join("loras"));
+        // Resolve and prepare the configured library folders (custom absolute
+        // paths from settings, or the default folders under user_data).
+        for (label, dir) in [("models", &resolved_models_dir), ("loras", &resolved_loras_dir)] {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                tracing::warn!(
+                    "Could not create configured {label} folder {}: {e}; continuing",
+                    dir.display()
+                );
+            }
+        }
+        // Register model/LoRA files that are present on disk in the configured
+        // folders but not in the DB yet.
+        state.scan_models_dir(&resolved_models_dir);
+        state.scan_loras_dir(&resolved_loras_dir);
         state.ensure_default_model(&mut store);
         state.refresh_summaries();
         state.enforce_history_limit();
@@ -222,11 +244,13 @@ impl AppState {
     }
 
     pub fn models_dir(&self) -> PathBuf {
-        self.user_data.join("models")
+        let settings = self.settings_snapshot();
+        paths::resolve_models_dir(&self.user_data, &settings)
     }
 
     pub fn loras_dir(&self) -> PathBuf {
-        self.user_data.join("loras")
+        let settings = self.settings_snapshot();
+        paths::resolve_loras_dir(&self.user_data, &settings)
     }
 
     fn scan_loras_dir(&self, dir: &Path) {
@@ -324,10 +348,13 @@ impl AppState {
     /// registered as `unverified`; the first model also becomes the default
     /// when none is selected yet. Returns `(new_models, new_loras)`.
     pub fn rescan_library(&self) -> (usize, usize) {
+        let settings = self.settings_snapshot();
+        let models_dir = paths::resolve_models_dir(&self.user_data, &settings);
+        let loras_dir = paths::resolve_loras_dir(&self.user_data, &settings);
         let before_models = self.db.list_models().len();
         let before_loras = self.db.list_loras().len();
-        self.scan_models_dir(&self.models_dir());
-        self.scan_loras_dir(&self.loras_dir());
+        self.scan_models_dir(&models_dir);
+        self.scan_loras_dir(&loras_dir);
         let after_models = self.db.list_models().len();
         let after_loras = self.db.list_loras().len();
         let new_models = after_models.saturating_sub(before_models);
@@ -523,12 +550,37 @@ impl AppState {
     }
 
     pub fn update_settings(&self, new_settings: Settings) -> Result<Settings, String> {
-        let mut store = self.settings.lock().unwrap();
-        store.set(new_settings)?;
-        let snap = store.get().clone();
-        drop(store);
+        let mut new_settings = new_settings;
+        new_settings.sanitize();
+        let old = self.settings_snapshot();
+        let old_models_dir = paths::resolve_models_dir(&self.user_data, &old);
+        let old_loras_dir = paths::resolve_loras_dir(&self.user_data, &old);
+        let new_models_dir = paths::resolve_models_dir(&self.user_data, &new_settings);
+        let new_loras_dir = paths::resolve_loras_dir(&self.user_data, &new_settings);
+        // Prepare the chosen folders before committing so an unavailable drive
+        // or an invalid target never replaces the working configuration.
+        for (label, dir) in [("models", &new_models_dir), ("loras", &new_loras_dir)] {
+            std::fs::create_dir_all(dir).map_err(|e| {
+                format!("Failed to create the {label} folder {}: {e}", dir.display())
+            })?;
+        }
+        {
+            let mut store = self.settings.lock().unwrap();
+            store.set(new_settings)?;
+        }
+        let snap = self.settings_snapshot();
         self.refresh_summaries();
         self.enforce_history_limit();
+        if !same_dir(&old_models_dir, &new_models_dir) || !same_dir(&old_loras_dir, &new_loras_dir) {
+            tracing::info!(
+                "Library folders changed (models: {} -> {}, loras: {} -> {}); rescanning",
+                old_models_dir.display(),
+                new_models_dir.display(),
+                old_loras_dir.display(),
+                new_loras_dir.display()
+            );
+            self.rescan_library();
+        }
         Ok(snap)
     }
 
@@ -1178,6 +1230,14 @@ impl AppState {
                             if ack.previous_fit.is_some() {
                                 inner.previous_fit = ack.previous_fit.clone();
                             }
+                        } else {
+                            inner.wallpaper.last_error = Some(ack.error.clone());
+                        }
+                    }
+                    WallpaperActionKind::ApplyLockScreen { path } => {
+                        if ack.ok {
+                            inner.wallpaper.last_error = None;
+                            tracing::info!("Lock screen wallpaper applied: {path}");
                         } else {
                             inner.wallpaper.last_error = Some(ack.error.clone());
                         }

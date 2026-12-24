@@ -4,7 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::io::Read;
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, POINT, RECT,
@@ -625,12 +629,193 @@ impl Shell {
             WallpaperActionKind::Apply { path, monitor_id, fit } => {
                 let _ = self.apply(path, monitor_id, fit);
             }
+            WallpaperActionKind::ApplyLockScreen { path } => {
+                if let Err(e) = apply_lock_screen(path) {
+                    tracing::warn!("Lock screen wallpaper apply failed: {e}");
+                }
+            }
             WallpaperActionKind::Restore { paths, fit } => {
                 let _ = self.restore(paths, fit);
             }
             WallpaperActionKind::Notify { title, body } => self.notify(title, body),
         }
     }
+}
+
+/// Apply `path` as the Windows lock screen image without touching the desktop
+/// wallpaper. Runs a hidden Windows PowerShell process in the interactive user
+/// session that calls the WinRT `LockScreen.SetImageFileAsync` API.
+pub fn apply_lock_screen(path: &str) -> Result<(), String> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const LOCK_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+    $path = $env:WAI_LOCK_IMAGE
+    if ([string]::IsNullOrWhiteSpace($path)) { throw 'Lock screen image path is empty' }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Lock screen image not found: $path" }
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime] | Out-Null
+    [Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime] | Out-Null
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1)
+    if ($null -eq $asTaskGeneric) { throw 'AsTask(IAsyncOperation<T>) helper not found' }
+    $asTaskAction = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'
+    } | Select-Object -First 1)
+    if ($null -eq $asTaskAction) { throw 'AsTask(IAsyncAction) helper not found' }
+    function Await-Operation($operation, $resultType) {
+        $task = $asTaskGeneric.MakeGenericMethod($resultType).Invoke($null, @($operation))
+        $task.Wait(-1) | Out-Null
+        $task.Result
+    }
+    function Await-Action($action) {
+        $task = $asTaskAction.Invoke($null, @($action))
+        $task.Wait(-1) | Out-Null
+    }
+    $file = Await-Operation ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+    if ($null -eq $file) { throw 'Could not open the lock screen image file' }
+    Await-Action ([Windows.System.UserProfile.LockScreen]::SetImageFileAsync($file))
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+"#;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Lock screen image path is empty".into());
+    }
+    let p = std::path::Path::new(trimmed);
+    if !p.is_file() {
+        return Err(format!("Lock screen image does not exist: {trimmed}"));
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "webp") {
+        return Err(format!(
+            "Unsupported lock screen image format: {trimmed} (expected png, jpg, jpeg, bmp or webp)"
+        ));
+    }
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    };
+    let abs_str = abs.to_string_lossy();
+    let image_path = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str).to_string();
+    let encoded = encode_powershell(LOCK_SCRIPT);
+    let exe = powershell_exe();
+    let mut cmd = Command::new(&exe);
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-EncodedCommand",
+        &encoded,
+    ])
+    .env("WAI_LOCK_IMAGE", &image_path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "Failed to start the lock screen helper ({}): {e}",
+            exe.display()
+        )
+    })?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).trim().to_string()
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err("Setting the lock screen image timed out".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_reader.join();
+                return Err(format!("Failed to wait for the lock screen helper: {e}"));
+            }
+        }
+    };
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if status.success() {
+        Ok(())
+    } else if stderr.is_empty() {
+        Err(format!(
+            "Setting the lock screen image failed (PowerShell exit code {:?})",
+            status.code()
+        ))
+    } else {
+        Err(format!("Setting the lock screen image failed: {stderr}"))
+    }
+}
+
+fn powershell_exe() -> std::path::PathBuf {
+    let candidate = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    if candidate.is_file() {
+        candidate
+    } else {
+        std::path::PathBuf::from("powershell.exe")
+    }
+}
+
+fn encode_powershell(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+    base64_encode(&utf16)
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 /// Fallback for sessions without `IDesktopWallpaper`: sets the classic

@@ -132,6 +132,7 @@ export const serviceState = () => invoke('service_state');
 export const startService = () => invoke('start_service');
 export const ensureAgent = () => invoke('ensure_agent').catch(() => null);
 export const pickFile = (kind, multiple = false, title = null) => invoke('pick_file', { kind, multiple, title });
+export const pickFolder = (title = null) => invoke('pick_folder', { title });
 export const saveImage = (source, suggested, title = null) => invoke('save_image', { source, suggested, title });
 export const copyText = (text) => invoke('copy_text', { text });
 export const copyImage = (path) => invoke('copy_image', { path });

@@ -317,12 +317,24 @@ fn rotate_wallpaper(state: &Arc<AppState>, settings: &Settings) {
     if !Path::new(&item.image_path).is_file() {
         return;
     }
-    tracing::info!("Rotation: applying history image {}", item.id);
-    state.push_action(WallpaperActionKind::Apply {
-        path: item.image_path.clone(),
-        monitor_id: settings.wallpaper_monitor.clone(),
-        fit: settings.wallpaper_fit.clone(),
-    });
+    let target = resolve_wallpaper_target(None, &settings.wallpaper_target);
+    tracing::info!(
+        "Rotation: applying history image {} ({})",
+        item.id,
+        target.as_str()
+    );
+    if target.applies_desktop() {
+        state.push_action(WallpaperActionKind::Apply {
+            path: item.image_path.clone(),
+            monitor_id: settings.wallpaper_monitor.clone(),
+            fit: settings.wallpaper_fit.clone(),
+        });
+    }
+    if target.applies_lock() {
+        state.push_action(WallpaperActionKind::ApplyLockScreen {
+            path: item.image_path.clone(),
+        });
+    }
 }
 
 /// Background job triggered by the idle timer (`source = "idle"`) or the
@@ -349,6 +361,7 @@ fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
         device: None,
         quiet: true,
         auto_apply: settings.apply_after_scheduled,
+        wallpaper_target: settings.wallpaper_target.clone(),
         source: source.to_string(),
         schedule_id: None,
         loras: settings.default_loras.clone(),
