@@ -48,6 +48,10 @@ pub struct Settings {
     /// `<user_data>\loras`.
     #[serde(default)]
     pub loras_dir: String,
+    /// Optional absolute folder for generated images; empty = default
+    /// Pictures\Wallpaper AI folder.
+    #[serde(default)]
+    pub images_dir: String,
 
     // ---- Generation defaults ----
     pub width: u32,
@@ -140,6 +144,7 @@ impl Default for Settings {
             copy_imports_to_library: true,
             models_dir: String::new(),
             loras_dir: String::new(),
+            images_dir: String::new(),
             width: 512,
             height: 512,
             steps: 20,
@@ -247,6 +252,7 @@ impl Settings {
         // non-empty must be an absolute path of reasonable length.
         self.models_dir = sanitize_folder_setting(&self.models_dir);
         self.loras_dir = sanitize_folder_setting(&self.loras_dir);
+        self.images_dir = sanitize_folder_setting(&self.images_dir);
         self.wallpaper_target = WallpaperTarget::parse(&self.wallpaper_target)
             .unwrap_or_default()
             .as_str()

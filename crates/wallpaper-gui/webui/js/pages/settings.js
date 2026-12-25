@@ -648,7 +648,7 @@ register('settings', {
 
     // Storage
     foldersGroup: 'Folders',
-    foldersGroupSub: 'Settings, library and schedules are shared in ProgramData. Generated images are saved to your Pictures folder.',
+    foldersGroupSub: 'Settings, library and schedules are shared in ProgramData. Output folders for models, LoRAs and generated images can be changed below.',
     dataDir: 'Data folder',
     modelsDir: 'Models',
     lorasDir: 'LoRA adapters',
@@ -664,6 +664,9 @@ register('settings', {
     folderPickFailed: 'Could not open the folder picker',
     modelsDirPickTitle: 'Choose the models folder',
     lorasDirPickTitle: 'Choose the LoRA adapters folder',
+    imagesDirPickTitle: 'Choose the generated images folder',
+    imagesDirCustomHint: 'The service creates this folder if needed and saves new images here after you save.',
+    imagesDirDefaultHint: 'Using the default images folder. Choose another folder to change it.',
     noPath: 'Path is not available',
     copyPath: 'Copy path',
     copied: 'Path copied',
@@ -782,7 +785,7 @@ register('settings', {
 
     // Storage
     foldersGroup: 'Папки',
-    foldersGroupSub: 'Настройки, библиотека и планировщик общие и хранятся в ProgramData. Готовые изображения сохраняются в вашу папку «Изображения».',
+    foldersGroupSub: 'Настройки, библиотека и планировщик общие и хранятся в ProgramData. Папки для моделей, LoRA и готовых изображений можно изменить ниже.',
     dataDir: 'Папка данных',
     modelsDir: 'Модели',
     lorasDir: 'LoRA-адаптеры',
@@ -798,6 +801,9 @@ register('settings', {
     folderPickFailed: 'Не удалось открыть выбор папки',
     modelsDirPickTitle: 'Выберите папку моделей',
     lorasDirPickTitle: 'Выберите папку LoRA-адаптеров',
+    imagesDirPickTitle: 'Выберите папку для готовых изображений',
+    imagesDirCustomHint: 'Служба создаст папку при необходимости и будет сохранять новые изображения сюда после сохранения.',
+    imagesDirDefaultHint: 'Используется папка изображений по умолчанию. Выберите другую папку, чтобы изменить её.',
     noPath: 'Путь недоступен',
     copyPath: 'Копировать путь',
     copied: 'Путь скопирован',
@@ -918,7 +924,7 @@ const FIELD_CATEGORY = {
 };
 const STATUS_KEYS = new Set(['ready', 'unsupported', 'missing', 'unverified', 'unavailable']);
 const STORAGE_KEYS = ['dataDir', 'modelsDir', 'lorasDir', 'imagesDir', 'logsDir'];
-const STORAGE_DIR_FIELDS = { modelsDir: 'models_dir', lorasDir: 'loras_dir' };
+const STORAGE_DIR_FIELDS = { modelsDir: 'models_dir', lorasDir: 'loras_dir', imagesDir: 'images_dir' };
 const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
 
 /* ==========================================================================
@@ -1028,6 +1034,7 @@ function formFromSettings(srcSettings) {
     vae_path: String(src.vae_path ?? ''),
     models_dir: String(src.models_dir ?? '').trim(),
     loras_dir: String(src.loras_dir ?? '').trim(),
+    images_dir: String(src.images_dir ?? '').trim(),
     hemisphere: HEMISPHERES.includes(src.hemisphere) ? src.hemisphere : 'north',
     season_override: SEASONS.includes(src.season_override) ? src.season_override : 'auto',
   };
@@ -1106,6 +1113,7 @@ function serializeSource(f) {
     vae_path: String(src.vae_path ?? '').trim(),
     models_dir: String(src.models_dir ?? '').trim(),
     loras_dir: String(src.loras_dir ?? '').trim(),
+    images_dir: String(src.images_dir ?? '').trim(),
     hemisphere: src.hemisphere,
     season_override: src.season_override,
   };
@@ -1550,7 +1558,7 @@ export default {
       if (key === 'dataDir') return b.dataDir || '';
       if (key === 'modelsDir') return s.modelsDir || b.modelsDir || '';
       if (key === 'lorasDir') return s.lorasDir || b.lorasDir || '';
-      if (key === 'imagesDir') return b.imagesDir || '';
+      if (key === 'imagesDir') return b.imagesDir || s.imagesDir || '';
       if (key === 'logsDir') return b.logsDir || '';
       if (key === 'programDataDir') return b.programDataDir || '';
       return '';
@@ -1924,6 +1932,7 @@ export default {
         }
       }
       if (activeTab === 'storage' && (changed.has('loras') || changed.has('lorasDir'))) refreshStorageRow('lorasDir');
+      if (activeTab === 'storage' && changed.has('imagesDir')) refreshStorageRow('imagesDir');
       if (changed.has('loras')) {
         const sig = lorasSig();
         if (sig !== lastSigs.loras && activeTab === 'loras') renderPane();
@@ -2342,8 +2351,11 @@ export default {
       const badge = field
         ? `<span class="badge ${showCustom ? 'badge-accent' : 'badge-outline'} set-path-badge">${esc(t(showCustom ? 'settings.folderCustom' : 'settings.folderDefault'))}</span>`
         : '';
+      const hintKey = key === 'imagesDir'
+        ? (showCustom ? 'settings.imagesDirCustomHint' : 'settings.imagesDirDefaultHint')
+        : (showCustom ? 'settings.folderCustomHint' : 'settings.folderDefaultHint');
       const hint = field
-        ? `<span class="set-path-hint">${esc(t(showCustom ? 'settings.folderCustomHint' : 'settings.folderDefaultHint'))}</span>`
+        ? `<span class="set-path-hint">${esc(t(hintKey))}</span>`
         : '';
       const dirActions = field
         ? `

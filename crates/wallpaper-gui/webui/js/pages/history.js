@@ -566,7 +566,7 @@ function setRefreshBusy(n) {
 
 function updateFolderButton() {
   if (!els?.folderBtn) return;
-  const has = Boolean(getState().boot?.imagesDir);
+  const has = Boolean(getState().imagesDir || getState().boot?.imagesDir);
   els.folderBtn.disabled = !has;
   els.folderBtn.setAttribute('aria-disabled', has ? 'false' : 'true');
 }
@@ -843,7 +843,7 @@ function onRootClick(event) {
     if (act === 'refresh') {
       debouncedSearch.cancel();
       doRefresh({ text: view.query });
-    } else if (act === 'folder') ui.openFolderWithToast(getState().boot?.imagesDir);
+    } else if (act === 'folder') ui.openFolderWithToast(getState().imagesDir || getState().boot?.imagesDir || '');
     else if (act === 'clear-filters') clearFilters();
     else if (act === 'studio') navigate('studio');
     return;

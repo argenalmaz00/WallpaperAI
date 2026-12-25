@@ -819,7 +819,7 @@ function openPalette() {
       group: t('common.cmd.actions'),
       icon: 'folder-open',
       label: t('common.cmd.openImages'),
-      run: () => ui.openFolderWithToast(s.boot?.imagesDir || getState().boot?.imagesDir),
+      run: () => ui.openFolderWithToast(getState().imagesDir || s.boot?.imagesDir || getState().boot?.imagesDir || ''),
     },
     {
       group: t('common.cmd.actions'),

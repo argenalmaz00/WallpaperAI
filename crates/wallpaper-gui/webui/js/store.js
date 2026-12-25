@@ -17,6 +17,7 @@ const state = {
   modelsDir: '',
   loras: [],                // LoraRecord[]
   lorasDir: '',
+  imagesDir: '',            // effective output folder for generated images
   devices: [],              // DeviceInfo[]
   monitors: [],             // MonitorInfo[]
   schedules: [],            // Schedule[]

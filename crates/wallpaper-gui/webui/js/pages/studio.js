@@ -1877,7 +1877,7 @@ function applyDraft(d) {
 function handleAction(kind, act, P) {
   switch (kind) {
     case 'history': navigate('history'); break;
-    case 'images-folder': ui.openFolderWithToast(getState().boot && getState().boot.imagesDir ? getState().boot.imagesDir : ''); break;
+    case 'images-folder': ui.openFolderWithToast(getState().imagesDir || (getState().boot && getState().boot.imagesDir) || ''); break;
     case 'toggle-params': toggleInspector(P); break;
     case 'generate': submitGenerate(P); break;
     case 'cancel': cancelJob(); break;

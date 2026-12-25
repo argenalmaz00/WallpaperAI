@@ -66,7 +66,9 @@ function applyLanguageSetting(setting) {
 /** Applies a Settings object from the service and pushes native side effects. */
 export function applySettings(settings) {
   if (!settings) return;
-  setState({ settings });
+  const customImages = String(settings.images_dir ?? '').trim();
+  const imagesDir = customImages || getState().boot?.imagesDir || '';
+  setState({ settings, imagesDir });
   api.setCloseToTray(Boolean(settings.close_to_tray));
   applyLanguageSetting(settings.language);
   applyThemeSetting(settings.theme);

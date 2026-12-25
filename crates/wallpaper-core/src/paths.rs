@@ -370,6 +370,17 @@ pub fn resolve_loras_dir(user_data: &Path, settings: &Settings) -> PathBuf {
     }
 }
 
+/// Configured generated-images folder: the custom absolute path from settings
+/// when set, otherwise the default Pictures\Wallpaper AI folder.
+pub fn resolve_images_dir(settings: &Settings) -> PathBuf {
+    let custom = settings.images_dir.trim();
+    if custom.is_empty() {
+        images_dir()
+    } else {
+        PathBuf::from(custom)
+    }
+}
+
 /// Default folder for generated wallpapers:
 /// `C:\Users\<user>\Pictures\Wallpaper AI`.
 ///

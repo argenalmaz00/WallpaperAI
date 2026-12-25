@@ -179,6 +179,7 @@ impl AppState {
         }
         let resolved_models_dir = paths::resolve_models_dir(&user_data, store.get());
         let resolved_loras_dir = paths::resolve_loras_dir(&user_data, store.get());
+        let resolved_images_dir = paths::resolve_images_dir(store.get());
         let app_metrics = crate::appmetrics::AppMetricsSampler::new(vec![app_home.clone(), user_data.clone()]);
         let state = Arc::new(Self {
             started: Instant::now(),
@@ -197,7 +198,11 @@ impl AppState {
         });
         // Resolve and prepare the configured library folders (custom absolute
         // paths from settings, or the default folders under user_data).
-        for (label, dir) in [("models", &resolved_models_dir), ("loras", &resolved_loras_dir)] {
+        for (label, dir) in [
+            ("models", &resolved_models_dir),
+            ("loras", &resolved_loras_dir),
+            ("images", &resolved_images_dir),
+        ] {
             if let Err(e) = std::fs::create_dir_all(dir) {
                 tracing::warn!(
                     "Could not create configured {label} folder {}: {e}; continuing",
@@ -340,7 +345,8 @@ impl AppState {
     }
 
     pub fn images_dir(&self) -> PathBuf {
-        self.images_dir.clone()
+        let settings = self.settings_snapshot();
+        paths::resolve_images_dir(&settings)
     }
 
     /// Scan the current models and LoRAs folders for files added outside the
@@ -557,9 +563,14 @@ impl AppState {
         let old_loras_dir = paths::resolve_loras_dir(&self.user_data, &old);
         let new_models_dir = paths::resolve_models_dir(&self.user_data, &new_settings);
         let new_loras_dir = paths::resolve_loras_dir(&self.user_data, &new_settings);
+        let new_images_dir = paths::resolve_images_dir(&new_settings);
         // Prepare the chosen folders before committing so an unavailable drive
         // or an invalid target never replaces the working configuration.
-        for (label, dir) in [("models", &new_models_dir), ("loras", &new_loras_dir)] {
+        for (label, dir) in [
+            ("models", &new_models_dir),
+            ("loras", &new_loras_dir),
+            ("images", &new_images_dir),
+        ] {
             std::fs::create_dir_all(dir).map_err(|e| {
                 format!("Failed to create the {label} folder {}: {e}", dir.display())
             })?;
