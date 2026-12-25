@@ -667,8 +667,6 @@
 }
 
 .studio-secs { display: flex; flex-direction: column; }
-.studio-sec[hidden] { display: none; }
-.studio-sec[hidden] + .studio-sec { border-top: 0; }
 .studio-sec + .studio-sec { border-top: 1px solid var(--border-hairline); }
 .studio-sec-head {
   width: 100%;

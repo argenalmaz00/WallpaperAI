@@ -148,6 +148,7 @@ register('studio', {
     'lora.empty': 'No LoRA adapters in the library',
     'lora.emptyCta': 'Add in Settings',
     'lora.boundUnavailable': 'The LoRAs bound to this model are not available in the library',
+    'lora.noneBound': 'No LoRAs are bound to this model',
     'lora.selected': '{count} of {max} selected',
     'lora.weight': 'Weight',
     'lora.weightAria': 'Weight for {name}',
@@ -327,6 +328,7 @@ register('studio', {
     'lora.empty': 'В библиотеке нет LoRA-адаптеров',
     'lora.emptyCta': 'Добавить в настройках',
     'lora.boundUnavailable': 'Привязанные к модели LoRA недоступны в библиотеке',
+    'lora.noneBound': 'К этой модели не привязаны LoRA',
     'lora.selected': 'Выбрано {count} из {max}',
     'lora.weight': 'Вес',
     'lora.weightAria': 'Вес для {name}',
@@ -539,11 +541,6 @@ function modelLorasFor(modelId) {
   return sanitizeLoras(model && model.loras);
 }
 
-// The LoRA section exists only while the effective model has bound adapters.
-function loraSectionVisible() {
-  return modelLorasFor(effectiveModelId()).length > 0;
-}
-
 // What the model brings along: only its own bindings; legacy settings.default_loras is ignored here.
 function inheritedLorasFor(modelId) {
   return modelLorasFor(modelId);
@@ -676,7 +673,7 @@ function summaryFor(sec) {
   if (sec === 'engine') return backendLabel(form.backend);
   if (sec === 'lora') {
     const bound = modelLorasFor(effectiveModelId()).length;
-    return bound ? `${enabledLoras().length} / ${bound}` : '';
+    return `${enabledLoras().length} / ${bound}`;
   }
   if (sec === 'extra') {
     const on = [];
@@ -911,9 +908,8 @@ function composerHtml() {
 
 function sectionHtml(id, iconName, body) {
   const open = !!sections[id];
-  const hidden = id === 'lora' && !loraSectionVisible();
   return `
-    <section class="studio-sec${open ? ' is-open' : ''}" data-sec="${id}"${hidden ? ' hidden' : ''}>
+    <section class="studio-sec${open ? ' is-open' : ''}" data-sec="${id}">
       <button type="button" class="studio-sec-head" data-act="toggle-sec" data-sec="${id}" aria-expanded="${open}">
         <span class="studio-sec-icon">${icon(iconName, 15)}</span>
         <span class="studio-sec-name">${esc(t('studio.section.' + id))}</span>
@@ -1040,7 +1036,7 @@ function loraSectionBody() {
       </div>`);
   }
   if (!rows.length) {
-    return `<p class="field-hint">${esc(t('studio.lora.boundUnavailable'))}</p>`;
+    return `<p class="field-hint">${esc(t(bound.length ? 'studio.lora.boundUnavailable' : 'studio.lora.noneBound'))}</p>`;
   }
   return `
     <div class="studio-loras">${rows.join('')}</div>
@@ -1201,7 +1197,6 @@ function updateGenerateButton(P) {
 function renderLoraList(P) {
   const sec = P.page.querySelector('.studio-sec[data-sec="lora"]');
   if (!sec) return;
-  sec.hidden = !loraSectionVisible();
   const body = sec.querySelector('.studio-sec-body');
   if (body) body.innerHTML = loraSectionBody();
 }
