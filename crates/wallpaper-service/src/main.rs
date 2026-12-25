@@ -100,6 +100,13 @@ pub fn init_logging(path: PathBuf) {
     tracing::info!("Logging active: file + console + Windows Event Log (source WallpaperAIService)");
 }
 
+/// Wait until the shared stop flag is set.
+async fn wait_for_stop(stop: &AtomicBool) {
+    while !stop.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Shared async core used by both the SCM service and `--console`.
 pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
     paths::migrate_legacy_data();
@@ -113,12 +120,53 @@ pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
     );
 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // Fast phase: settings, DB and state only. Heavy work (folder creation,
+    // library scans, engine probes, history pruning) runs in `initialize`
+    // below, after the control pipe is already accepting connections.
     let state = state::AppState::new(app_home.clone(), user_data.clone(), tx)?;
 
+    // Bring up the named pipe first so clients can connect immediately and
+    // receive Pong (Ping) or the `starting` error while initialization runs.
     let s_server = state.clone();
     let server_task = tokio::spawn(async move {
         server::run_pipe_server(s_server).await;
     });
+    tracing::info!("Control pipe server started; initializing service state");
+
+    if stop.load(Ordering::SeqCst) {
+        tracing::info!("Stop requested before initialization; shutting down");
+        server_task.abort();
+        tracing::info!("WallpaperAIService stopped");
+        return Ok(());
+    }
+
+    // Heavy phase on the blocking pool so pipe connections and Ping requests
+    // stay responsive; wait for it while still honoring a stop request.
+    let init_state = state.clone();
+    let mut init_task = tokio::task::spawn_blocking(move || init_state.initialize());
+    let stopped_during_init = tokio::select! {
+        result = &mut init_task => {
+            match result {
+                Ok(()) => tracing::info!("Service initialization completed"),
+                Err(e) if e.is_panic() => tracing::error!(
+                    "Service initialization panicked; continuing with partially initialized state: {e}"
+                ),
+                Err(e) => tracing::error!("Service initialization failed: {e}"),
+            }
+            false
+        }
+        _ = wait_for_stop(&stop) => {
+            tracing::info!("Stop requested during service initialization");
+            true
+        }
+    };
+    if stopped_during_init {
+        server_task.abort();
+        tracing::info!("WallpaperAIService stopped");
+        return Ok(());
+    }
+    // Start the runner and background loops before advertising readiness so
+    // every request dispatched after `mark_ready` has its consumers in place.
     let s_runner = state.clone();
     let runner_task = tokio::spawn(async move {
         runner::run_runner(s_runner, rx).await;
@@ -128,10 +176,13 @@ pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
         loops::run_background_loops(s_loops).await;
     });
 
+    // Never leave the pipe permanently unready because a non-critical scan
+    // or probe failed (failures were logged above). If initialization was
+    // abandoned by a stop request we already returned above.
+    state.mark_ready();
+
     tracing::info!("WallpaperAIService is running");
-    while !stop.load(Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    wait_for_stop(&stop).await;
 
     tracing::info!("WallpaperAIService stopping");
     state.inner.lock().unwrap().shutdown = true;

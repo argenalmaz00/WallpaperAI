@@ -159,6 +159,7 @@ register('common', {
     'service.online': 'Service online',
     'service.offline': 'Service offline',
     'service.connecting': 'Connecting…',
+    'service.starting': 'Service is starting…',
     'service.workerIdle': 'Worker idle',
     'service.paused': 'Schedule paused',
     'service.copyPrompt': 'Copy prompt',
@@ -208,6 +209,7 @@ register('common', {
 
     // Errors
     'errors.unavailable': 'The Wallpaper AI service is unavailable',
+    'errors.starting': 'The service is still starting, please wait a moment',
     'errors.timeout': 'The service did not respond in time',
     'errors.bridge': 'The application bridge is unavailable',
     'errors.unknown': 'Unknown error',
@@ -249,6 +251,11 @@ register('common', {
     'offline.barRetry': 'Reconnect',
     'offline.barStart': 'Start service',
     'offline.hint': 'Check WallpaperAIService in Windows Services (services.msc).',
+    'offline.loadingTitle': 'Service is starting…',
+    'offline.loadingText': 'Preparing models and data. The first launch may take a few seconds — the window will open automatically.',
+    'offline.loadingMeta': 'Please wait, no action is needed.',
+    'offline.lockedHint': 'The service is not running — settings and actions are locked until the connection is restored.',
+    'offline.lockedStarting': 'The service is loading — settings and actions will unlock once it is ready.',
 
     // Command palette
     'cmd.placeholder': 'Jump to a page or run a command…',
@@ -397,6 +404,7 @@ register('common', {
     'service.online': 'Служба работает',
     'service.offline': 'Служба недоступна',
     'service.connecting': 'Подключение…',
+    'service.starting': 'Служба загружается…',
     'service.workerIdle': 'Воркер свободен',
     'service.paused': 'Расписание на паузе',
     'service.copyPrompt': 'Копировать промпт',
@@ -443,6 +451,7 @@ register('common', {
     'side.collapse': 'Свернуть панель',
 
     'errors.unavailable': 'Служба Wallpaper AI недоступна',
+    'errors.starting': 'Служба ещё загружается, подождите немного',
     'errors.timeout': 'Служба не ответила вовремя',
     'errors.bridge': 'Мост приложения недоступен',
     'errors.unknown': 'Неизвестная ошибка',
@@ -482,6 +491,11 @@ register('common', {
     'offline.barRetry': 'Переподключиться',
     'offline.barStart': 'Запустить службу',
     'offline.hint': 'Проверьте службу WallpaperAIService в окне «Службы» (services.msc).',
+    'offline.loadingTitle': 'Служба загружается…',
+    'offline.loadingText': 'Готовим модели и данные. Первый запуск может занять несколько секунд — окно откроется автоматически.',
+    'offline.loadingMeta': 'Пожалуйста, подождите, никаких действий не требуется.',
+    'offline.lockedHint': 'Служба не запущена — настройки и действия заблокированы до восстановления связи.',
+    'offline.lockedStarting': 'Служба загружается — настройки и действия станут доступны после подключения.',
 
     'cmd.placeholder': 'Перейти к разделу или выполнить действие…',
     'cmd.noResults': 'Ничего не найдено',

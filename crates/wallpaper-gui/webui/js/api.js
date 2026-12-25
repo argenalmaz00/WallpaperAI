@@ -18,7 +18,7 @@ export function bridgeAvailable() {
 export async function invoke(cmd, args) {
   const fn = getInvoke();
   if (!fn) {
-    const err = new ApiError('bridge', t('errors.bridge'));
+    const err = new ApiError('bridge', t('common.errors.bridge'));
     throw err;
   }
   try {
@@ -37,6 +37,16 @@ export class ApiError extends Error {
   }
 }
 
+// While the service is doing its heavy startup work it answers Ping, but all
+// other IPC requests fail with code "starting" (or arrive as raw "starting").
+const STARTING_TEXT = /\bstarting\b|\[starting\]/i;
+
+export function isStartingError(err) {
+  if (!err) return false;
+  if (typeof err === 'string') return STARTING_TEXT.test(err);
+  return err.kind === 'starting' || STARTING_TEXT.test(String(err.message ?? ''));
+}
+
 function normalizeError(raw) {
   if (raw instanceof ApiError) return raw;
   let text = '';
@@ -44,13 +54,14 @@ function normalizeError(raw) {
   else if (raw && typeof raw.message === 'string') text = raw.message;
   else text = String(raw ?? '');
 
-  if (text === 'unavailable') return new ApiError('unavailable', t('errors.unavailable'), raw);
-  if (text === 'timeout') return new ApiError('timeout', t('errors.timeout'), raw);
-  if (text === 'missing') return new ApiError('missing', t('errors.missing'), raw);
+  if (text === 'unavailable') return new ApiError('unavailable', t('common.errors.unavailable'), raw);
+  if (text === 'timeout') return new ApiError('timeout', t('common.errors.timeout'), raw);
+  if (text === 'missing') return new ApiError('missing', t('common.errors.missing'), raw);
+  if (text.startsWith('invalid:')) return new ApiError('invalid', t('common.errors.invalid', { message: text.slice(8) }), raw);
+  if (text.startsWith('protocol:')) return new ApiError('protocol', t('common.errors.protocol', { message: text.slice(9) }), raw);
+  if (STARTING_TEXT.test(text)) return new ApiError('starting', t('common.errors.starting'), raw);
   if (text.startsWith('service:')) return new ApiError('service', stripCode(text.slice(8)), raw);
-  if (text.startsWith('invalid:')) return new ApiError('invalid', t('errors.invalid', { message: text.slice(8) }), raw);
-  if (text.startsWith('protocol:')) return new ApiError('protocol', t('errors.protocol', { message: text.slice(9) }), raw);
-  return new ApiError('unknown', text || t('errors.unknown'), raw);
+  return new ApiError('unknown', text || t('common.errors.unknown'), raw);
 }
 
 /** Service errors arrive as "[code] message" over IPC. */
@@ -60,15 +71,21 @@ export function stripCode(message) {
 
 /** Localized, human friendly error text for toasts and inline messages. */
 export function humanError(err) {
-  if (!err) return t('errors.unknown');
-  if (err instanceof ApiError) {
-    if (err.kind === 'unavailable' || err.kind === 'io') return t('errors.unavailable');
-    if (err.kind === 'timeout') return t('errors.timeout');
-    return translateServerMessage(err.message);
+  if (!err) return t('common.errors.unknown');
+  const kind = err instanceof ApiError ? err.kind : (typeof err === 'object' ? err.kind : null);
+  if (kind === 'starting') return t('common.errors.starting');
+  if (kind === 'unavailable' || kind === 'io') return t('common.errors.unavailable');
+  if (kind === 'timeout') return t('common.errors.timeout');
+  if (err instanceof ApiError) return translateServerMessage(err.message);
+  if (typeof err === 'string') {
+    if (STARTING_TEXT.test(err)) return t('common.errors.starting');
+    return translateServerMessage(stripCode(err));
   }
-  if (typeof err === 'string') return translateServerMessage(stripCode(err));
-  if (err.message) return translateServerMessage(stripCode(err.message));
-  return t('errors.unknown');
+  if (err.message) {
+    if (STARTING_TEXT.test(String(err.message))) return t('common.errors.starting');
+    return translateServerMessage(stripCode(err.message));
+  }
+  return t('common.errors.unknown');
 }
 
 // A few validation messages produced by wallpaper-core; the UI validates first,
@@ -106,6 +123,9 @@ export function translateServerMessage(message) {
 
 function throwIfError(response) {
   if (response && response.kind === 'ERROR') {
+    if (response.code === 'starting') {
+      throw new ApiError('starting', t('common.errors.starting'), response);
+    }
     throw new ApiError('service', stripCode(response.message || 'Unknown error'), response);
   }
   return response;
@@ -113,7 +133,8 @@ function throwIfError(response) {
 
 /**
  * Sends one wallpaper_ipc::Request. Returns the parsed Response of a non-error
- * kind; service ERROR responses are thrown as ApiError with kind "service".
+ * kind; service ERROR responses are thrown as ApiError with kind "service"
+ * ("starting" while the service is still loading).
  */
 export async function request(req, timeoutMs) {
   const args = { request: req };

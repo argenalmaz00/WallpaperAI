@@ -228,7 +228,7 @@ async fn ipc(request: serde_json::Value, timeout: Option<u64>) -> Result<serde_j
 #[tauri::command]
 fn bootstrap(state: State<'_, AppState>) -> serde_json::Value {
     json!({
-        "version": VERSION,
+        "version": env!("CARGO_PKG_VERSION"),
         "serviceName": SERVICE_NAME,
         "appHome": path_string(app_home()),
         "exeDir": path_string(exe_dir()),
@@ -339,28 +339,116 @@ async fn service_state() -> serde_json::Value {
     }
 }
 
+const ERROR_SERVICE_ALREADY_RUNNING: i32 = 1056;
+
+/// Whether `sc start` output means the service is running (started now or
+/// already running). `sc.exe` messages are localized, so the numeric exit
+/// code is checked first; the text checks cover console variants and
+/// successful starts that report `STATE : 4 RUNNING`.
+fn sc_start_says_running(output: &std::process::Output) -> bool {
+    if output.status.success() || output.status.code() == Some(ERROR_SERVICE_ALREADY_RUNNING) {
+        return true;
+    }
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+    .to_ascii_lowercase();
+    text.contains("already been started")
+        || text.contains("already started")
+        || (text.contains("running") && !text.contains("not running"))
+}
+
+fn sc_failure_message(output: &std::process::Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let message = if !stderr.is_empty() { stderr } else { stdout };
+    if message.is_empty() {
+        format!("sc.exe exited with {}", output.status)
+    } else {
+        message
+    }
+}
+
+fn find_service_exe() -> Option<PathBuf> {
+    for candidate in [
+        exe_dir().join("WallpaperAIService.exe"),
+        app_home().join("WallpaperAIService.exe"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Launches `WallpaperAIService.exe --console` in the background without a
+/// console window (fallback when the Windows service cannot be started via
+/// SCM, for example in portable/uninstalled setups).
+fn launch_console_service() -> Result<(), String> {
+    let exe = find_service_exe().ok_or_else(|| {
+        "WallpaperAIService.exe was not found in the application or install folder".to_string()
+    })?;
+    let cwd = exe
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(app_home);
+    match hidden_command(&exe.to_string_lossy())
+        .arg("--console")
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => {
+            let pid = child.id();
+            tracing::info!("Started WallpaperAIService.exe --console (pid {pid})");
+            Ok(())
+        }
+        Err(e) => Err(format!("failed to launch {}: {e}", exe.display())),
+    }
+}
+
 #[tauri::command]
 async fn start_service() -> Result<(), String> {
-    let output = tauri::async_runtime::spawn_blocking(|| {
+    let sc_output = tauri::async_runtime::spawn_blocking(|| {
         hidden_command("sc.exe")
             .args(["start", SERVICE_NAME])
             .output()
     })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .await;
 
-    if output.status.success() {
+    let sc_error = match sc_output {
+        Ok(Ok(output)) => {
+            if sc_start_says_running(&output) {
+                return Ok(());
+            }
+            sc_failure_message(&output)
+        }
+        Ok(Err(e)) => format!("failed to run sc.exe: {e}"),
+        Err(e) => format!("failed to run sc.exe: {e}"),
+    };
+
+    // The Windows service is not installed or could not be started. If a
+    // service process already answers on the control pipe (installed, console
+    // or still loading -- Ping is answered even during initialization), treat
+    // it as running instead of launching a duplicate console instance.
+    if wallpaper_ipc::request_timeout(&Request::Ping, Duration::from_millis(500))
+        .await
+        .is_ok()
+    {
         return Ok(());
     }
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let message = if !stderr.is_empty() { stderr } else { stdout };
-    Err(if message.is_empty() {
-        format!("sc.exe exited with {}", output.status)
-    } else {
-        message
-    })
+
+    match launch_console_service() {
+        Ok(()) => Ok(()),
+        Err(fallback_error) => Err(format!(
+            "Could not start {SERVICE_NAME} via Service Control Manager ({sc_error}); \
+             console fallback failed: {fallback_error}"
+        )),
+    }
 }
 
 fn find_user_agent() -> Option<PathBuf> {

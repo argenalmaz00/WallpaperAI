@@ -48,9 +48,15 @@ async fn handle_connection(state: Arc<AppState>, mut server: tokio::net::windows
         }
     };
     let resp = match req {
+        // Ping is always answered immediately, even while the heavy startup
+        // initialization is still running, so clients can distinguish a
+        // loading service from an unavailable one.
         Request::Ping => Response::Pong {
             version: VERSION.to_string(),
         },
+        // Every other request is rejected without blocking on heavy dispatch
+        // until initialization has finished.
+        _ if !state.is_ready() => Response::error("starting", "Service is starting"),
         other => match tokio::time::timeout(Duration::from_secs(900), dispatch(&state, other)).await {
             Ok(r) => r,
             Err(_) => Response::error("timeout", "The request took too long to process"),
@@ -64,6 +70,9 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::Ping => Response::Pong {
             version: VERSION.to_string(),
         },
+        // Defense in depth if dispatch is ever reached directly: no request
+        // other than Ping is served before startup initialization completes.
+        _ if !state.is_ready() => Response::error("starting", "Service is starting"),
         Request::GetStatus => Response::Status {
             status: state.status(),
         },

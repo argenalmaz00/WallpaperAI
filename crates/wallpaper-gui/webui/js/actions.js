@@ -194,7 +194,14 @@ export async function loadAll() {
       const res = await api.request({ cmd: 'GET_SETTINGS' });
       settings = res.settings;
     } catch (err) {
-      setState({ bootError: err, connected: false });
+      if (err?.kind === 'starting') {
+        // The pipe is up, but the service is still loading its state. This is
+        // not a boot error: callers keep waiting / retry.
+        setState({ starting: true, connected: false, bootError: null });
+        emit('service:starting');
+      } else {
+        setState({ starting: false, bootError: err, connected: false });
+      }
       throw err;
     }
     applySettings(settings);
@@ -220,6 +227,7 @@ export async function loadAll() {
     const everConnected = getState().everConnected;
     const patch = {
       connected: true,
+      starting: false,
       everConnected: true,
       bootError: null,
       lastCompletedJobId: lastCompletedSeen,
@@ -314,7 +322,29 @@ export async function updateSettings(next, { notify = false } = {}) {
 /* ==========================================================================
    Polling
    ========================================================================== */
+/** True while the service pipe answers Ping but has not finished loading yet. */
+export function isServiceLoading() {
+  const s = getState();
+  return Boolean(s.starting && !s.connected);
+}
+
+/**
+ * Records that the caller (boot / offline card) already asked the native side
+ * to start the service, so handleOffline() does not fire a duplicate request.
+ */
+export function noteServiceStartAttempt() {
+  lastServiceStart = Date.now();
+}
+
 function handleOffline(reason) {
+  if (reason?.kind === 'starting') {
+    // Service is alive and loading: never count this as an outage and never
+    // spam startService; polling will pick it up once it is ready.
+    statusFails = 0;
+    setState({ starting: true, connected: false });
+    emit('service:starting');
+    return;
+  }
   statusFails += 1;
   const transientError = reason?.kind && reason.kind !== 'unavailable' && reason.kind !== 'timeout';
   if (transientError) console.warn('[actions] status error:', reason);
@@ -324,7 +354,7 @@ function handleOffline(reason) {
 
   const wasConnected = getState().connected;
   if (wasConnected) console.warn('[actions] service unreachable:', reason?.kind || reason);
-  setState({ connected: false });
+  setState({ connected: false, starting: false });
 
   const now = Date.now();
   if (now - lastServiceStart > 30_000) {
@@ -381,7 +411,15 @@ async function tick() {
     ]);
 
     if (statusRes.status === 'rejected') {
-      handleOffline(statusRes.reason);
+      const reason = statusRes.reason;
+      if (reason?.kind === 'starting') {
+        // Pipe is up, service is loading. Keep polling; do not auto-start.
+        statusFails = 0;
+        setState({ starting: true, connected: false });
+        emit('service:starting');
+        return;
+      }
+      handleOffline(reason);
       return;
     }
     statusFails = 0;
@@ -391,8 +429,9 @@ async function tick() {
     const wasConnected = getState().connected;
 
     if (!wasConnected) {
-      // Reconnected after a real outage: refresh quietly without a toast.
-      setState({ connected: true });
+      // Reconnected after starting/outage: refresh quietly without a toast.
+      // loadAll() sets connected=true and clears `starting` only once the
+      // service has actually delivered settings; failures keep the page locked.
       try {
         await loadAll();
       } catch { /* next tick will retry */ }

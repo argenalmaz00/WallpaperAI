@@ -3,6 +3,7 @@
 use crate::runner::JobCommand;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -28,6 +29,9 @@ pub struct AppState {
     /// Backend-fallback warnings already logged, so periodic status polls do
     /// not repeat the same WARN line on every tick.
     pub backend_warned: Mutex<std::collections::HashSet<String>>,
+    /// Set to `true` once the heavy startup phase ([`Self::initialize`]) has
+    /// finished. Starts `false`; while false the IPC server only answers Ping.
+    ready: AtomicBool,
 }
 
 #[derive(Default)]
@@ -125,6 +129,12 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl AppState {
+    /// Fast startup phase: migrates legacy data, loads settings, opens the
+    /// database, recovers interrupted jobs and builds the state object.
+    ///
+    /// No directory scans, engine probes or history pruning run here; that
+    /// heavy work happens in [`Self::initialize`] after the IPC pipe is
+    /// already accepting connections. Only opening the database is fatal.
     pub fn new(
         app_home: PathBuf,
         user_data: PathBuf,
@@ -136,16 +146,7 @@ impl AppState {
         let legacy_root = paths::legacy_user_data_dir();
         paths::migrate_legacy_data();
         std::fs::create_dir_all(&user_data).map_err(|e| format!("create data dir: {e}"))?;
-        for d in ["models", "loras", "logs", "tmp"] {
-            let _ = std::fs::create_dir_all(user_data.join(d));
-        }
         let images_dir = paths::images_dir();
-        if let Err(e) = std::fs::create_dir_all(&images_dir) {
-            tracing::warn!(
-                "Could not create images folder {}: {e}",
-                images_dir.display()
-            );
-        }
         let settings_path = user_data.join("settings.json");
         let mut store = if settings_path.exists() {
             SettingsStore::load_from(settings_path)
@@ -177,25 +178,50 @@ impl AppState {
         if recovered > 0 {
             tracing::warn!("Marked {recovered} interrupted job(s) from a previous run");
         }
-        let resolved_models_dir = paths::resolve_models_dir(&user_data, store.get());
-        let resolved_loras_dir = paths::resolve_loras_dir(&user_data, store.get());
-        let resolved_images_dir = paths::resolve_images_dir(store.get());
         let app_metrics = crate::appmetrics::AppMetricsSampler::new(vec![app_home.clone(), user_data.clone()]);
         let state = Arc::new(Self {
             started: Instant::now(),
             app_home,
-            settings: Mutex::new(store.clone()),
+            settings: Mutex::new(store),
             db,
             inner: Mutex::new(Inner::default()),
             job_tx,
-            user_data: user_data.clone(),
+            user_data,
             images_dir,
             sys: Mutex::new(sysinfo::SystemSampler::new()),
             app_metrics: Mutex::new(app_metrics),
             probe_cache: Mutex::new(std::collections::HashMap::new()),
             cuda_probe_cache: Mutex::new(std::collections::HashMap::new()),
             backend_warned: Mutex::new(std::collections::HashSet::new()),
+            ready: AtomicBool::new(false),
         });
+        Ok(state)
+    }
+
+    /// Heavy startup phase, run after the IPC pipe is already accepting
+    /// connections: creates the configured folders, registers model/LoRA
+    /// files that are present on disk, resolves the default model, refreshes
+    /// the status summaries (which probes the installed engines) and enforces
+    /// the history limit.
+    ///
+    /// Every step is best-effort and only logs failures, so the caller can
+    /// always mark the state ready afterwards; a non-critical problem must
+    /// never leave the control pipe permanently in the `starting` state.
+    pub fn initialize(&self) {
+        let started = Instant::now();
+        for d in ["models", "loras", "logs", "tmp"] {
+            let _ = std::fs::create_dir_all(self.user_data.join(d));
+        }
+        if let Err(e) = std::fs::create_dir_all(&self.images_dir) {
+            tracing::warn!(
+                "Could not create images folder {}: {e}",
+                self.images_dir.display()
+            );
+        }
+        let settings = self.settings_snapshot();
+        let resolved_models_dir = paths::resolve_models_dir(&self.user_data, &settings);
+        let resolved_loras_dir = paths::resolve_loras_dir(&self.user_data, &settings);
+        let resolved_images_dir = paths::resolve_images_dir(&settings);
         // Resolve and prepare the configured library folders (custom absolute
         // paths from settings, or the default folders under user_data).
         for (label, dir) in [
@@ -212,12 +238,29 @@ impl AppState {
         }
         // Register model/LoRA files that are present on disk in the configured
         // folders but not in the DB yet.
-        state.scan_models_dir(&resolved_models_dir);
-        state.scan_loras_dir(&resolved_loras_dir);
-        state.ensure_default_model(&mut store);
-        state.refresh_summaries();
-        state.enforce_history_limit();
-        Ok(state)
+        self.scan_models_dir(&resolved_models_dir);
+        self.scan_loras_dir(&resolved_loras_dir);
+        let mut store = self.settings.lock().unwrap().clone();
+        self.ensure_default_model(&mut store);
+        self.refresh_summaries();
+        self.enforce_history_limit();
+        tracing::info!(
+            "Startup initialization finished in {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+
+    /// Whether the heavy startup phase has completed. While this is `false`
+    /// the IPC server only answers `Ping` and rejects every other request
+    /// with the `starting` error code.
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    /// Mark the heavy startup phase as finished so the IPC server dispatches
+    /// requests normally.
+    pub fn mark_ready(&self) {
+        self.ready.store(true, Ordering::Release);
     }
 
     /// Prune history rows and their image files beyond the configured

@@ -409,6 +409,17 @@
 /* Individual page root fills #page and scrolls on its own */
 #page > .page-root { height: 100%; }
 
+/* Service not connected: the mounted page keeps its last data but is inert
+   (set by app.js) and visibly dimmed; the bars above stay interactive. */
+#page.is-service-locked,
+#page.service-locked {
+  opacity: .55;
+  pointer-events: none;
+  user-select: none;
+  filter: saturate(.7);
+  transition: opacity var(--dur-2) ease, filter var(--dur-2) ease;
+}
+
 /* Offline banner */
 .offline-bar {
   flex: none;
@@ -424,12 +435,35 @@
   animation: pageEnter var(--dur-3) var(--ease-out) both;
 }
 .offline-bar > .icon { font-size: 16px; color: var(--warn); flex: none; }
+.offline-bar.is-starting > .icon { color: var(--accent-ink); animation: lockGearPulse 1.6s ease-in-out infinite; }
 .offline-bar-text { flex: 1; min-width: 0; }
 .offline-bar-text b { font-weight: 620; }
 .offline-bar .btn { flex: none; }
 @media (max-width: 720px) {
   .offline-bar { flex-wrap: wrap; }
   .offline-bar-text { flex-basis: calc(100% - 30px); }
+}
+
+/* Lock hint shown above a dimmed page while the service is not connected */
+.service-lock-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 18px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  animation: pageEnter var(--dur-3) var(--ease-out) both;
+}
+.service-lock-bar > .icon { font-size: 15px; color: var(--text-3); flex: none; }
+.service-lock-bar.is-starting > .icon { color: var(--accent-ink); animation: lockGearPulse 1.6s ease-in-out infinite; }
+.service-lock-bar > span { min-width: 0; }
+@keyframes lockGearPulse {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
 }
 
 /* Onboarding mode: keep the titlebar, hide the app sidebar */
@@ -516,6 +550,73 @@
 .boot-offline-card p { color: var(--text-2); font-size: var(--fs-md); line-height: 1.55; max-width: 40ch; }
 .boot-offline-actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; justify-content: center; }
 .boot-offline-meta { margin-top: 14px; font-size: var(--fs-xs); color: var(--text-3); }
+
+/* Shared logo + gear badge for the boot loading / offline cards (no cloud) */
+.boot-status-art {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin-bottom: 10px;
+}
+.boot-status-art .brand-tile { margin-bottom: 0; }
+.boot-status-badge {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  box-shadow: var(--shadow-1);
+}
+.boot-status-badge .icon { font-size: 15px; }
+
+/* Boot loading screen: wait while the service loads its database/models */
+.boot-loading-card .boot-status-badge {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-ink);
+  animation: bootGearPulse 1.6s ease-in-out infinite;
+}
+.boot-loading-card .boot-status-badge .icon { animation: spin 3.6s linear infinite; }
+.boot-loading-bar {
+  width: min(260px, 100%);
+  height: 4px;
+  margin-top: 14px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  overflow: hidden;
+  position: relative;
+}
+.boot-loading-bar > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  animation: bootLoadingSlide 1.35s var(--ease-in-out) infinite;
+}
+@keyframes bootLoadingSlide {
+  from { left: -42%; }
+  to { left: 104%; }
+}
+@keyframes bootGearPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-loading-card .boot-status-badge,
+  .boot-loading-card .boot-status-badge .icon,
+  .offline-bar.is-starting > .icon,
+  .service-lock-bar.is-starting > .icon { animation: none; }
+  .boot-loading-bar > i { animation: none; left: 30%; width: 40%; }
+}
 
 /* ----------------------------- Command palette ---------------------------- */
 .palette-modal .modal-head { display: none; }

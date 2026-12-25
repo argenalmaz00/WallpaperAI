@@ -109,12 +109,21 @@ function renderSideBottom() {
   const boot = s.boot;
   const collapsed = Boolean(prefs.sidebarCollapsed);
   const online = s.connected;
-  const dotCls = online ? 'dot-ok' : (s.everConnected ? 'dot-danger' : 'dot-warn dot-pulse');
-  const title = online ? t('common.side.serviceOnline') : (s.everConnected ? t('common.side.serviceOffline') : t('common.service.connecting'));
+  const starting = !online && Boolean(s.starting);
+  const dotCls = online ? 'dot-ok' : (starting || !s.everConnected ? 'dot-warn dot-pulse' : 'dot-danger');
+  const title = online
+    ? t('common.side.serviceOnline')
+    : starting
+      ? t('common.service.starting')
+      : (s.everConnected ? t('common.side.serviceOffline') : t('common.service.connecting'));
   const version = boot?.version ? `v${boot.version}` : '';
-  const sub = online ? version : (s.service?.installed === false ? t('common.status.missing') : version);
+  const sub = online
+    ? version
+    : starting
+      ? (version || t('common.loading'))
+      : (s.service?.installed === false ? t('common.status.missing') : version);
   host.innerHTML = `
-    <button class="side-service" type="button" data-nav="activity" data-tip="${esc(title)}" data-tip-side="right">
+    <button class="side-service${starting ? ' is-starting' : ''}" type="button" data-nav="activity" data-tip="${esc(title)}" data-tip-side="right">
       <span class="dot ${dotCls}"></span>
       <span class="side-service-text">
         <span class="side-service-title">${esc(title)}</span>
@@ -267,6 +276,17 @@ function workerBusyTooltip(s, worker, primary, stageText) {
 
 function statusPillView(s) {
   if (!s.connected) {
+    if (s.starting) {
+      return {
+        text: t('common.service.starting'),
+        sub: '',
+        tip: tooltipText([t('common.service.starting'), t('common.offline.loadingText'), t('common.status.tipOpenActivity')]),
+        pillClass: 'is-warn',
+        dotClass: 'dot-warn dot-pulse',
+        bar: 'indeterminate',
+        pct: 0,
+      };
+    }
     if (s.everConnected) {
       return {
         text: t('common.service.offline'),
@@ -491,14 +511,109 @@ function updateOfflineBar() {
   const bar = document.getElementById('offline-bar');
   if (!bar) return;
   const s = getState();
-  const show = s.booted && !s.connected && s.everConnected && !s.onboarding;
+  const show = s.booted && !s.connected && s.everConnected;
   bar.classList.toggle('hidden', !show);
-  if (!show) return;
+  if (!show) {
+    bar.dataset.key = '';
+    return;
+  }
+  const starting = Boolean(s.starting);
+  bar.classList.toggle('is-starting', starting);
+  // Rebuild only when the rendered content would actually change, so a busy
+  // button state (spinner) is not wiped by unrelated shell updates.
+  const key = `${starting ? 'starting' : 'offline'}|${getLang()}`;
+  if (bar.dataset.key === key) return;
+  bar.dataset.key = key;
   bar.innerHTML = `
-    ${icon('cloud-off', 16)}
-    <div class="offline-bar-text"><b>${esc(t('common.offline.barTitle'))}</b> ${esc(t('common.offline.barText'))}</div>
-    <button class="btn btn-ghost btn-sm" type="button" data-offline="start">${esc(t('common.offline.barStart'))}</button>
+    ${icon('settings-2', 16)}
+    <div class="offline-bar-text"><b>${esc(starting ? t('common.service.starting') : t('common.offline.barTitle'))}</b> ${esc(t('common.offline.barText'))}</div>
+    ${starting ? '' : `<button class="btn btn-ghost btn-sm" type="button" data-offline="start">${esc(t('common.offline.barStart'))}</button>`}
     <button class="btn btn-secondary btn-sm" type="button" data-offline="retry">${icon('refresh-cw', 14)} ${esc(t('common.offline.barRetry'))}</button>`;
+}
+
+/* Controls inside #page get an explicit disabled/aria-disabled on top of the
+   container-level `inert`, with their original state remembered so unlocking
+   restores exactly what the page had before. */
+function lockControlsIn(page) {
+  const nodes = page.querySelectorAll('button, input, select, textarea, [role="button"], [tabindex]');
+  for (const el of nodes) {
+    if (el.closest('#offline-bar, [data-offline]')) continue;
+    if ('disabled' in el && !el.disabled && !el.hasAttribute('data-svc-forced-disabled')) {
+      el.disabled = true;
+      el.setAttribute('data-svc-forced-disabled', '1');
+    }
+    const aria = el.getAttribute('aria-disabled');
+    if (aria !== 'true' && !el.hasAttribute('data-svc-forced-aria')) {
+      el.setAttribute('data-svc-forced-aria', aria || '');
+      el.setAttribute('aria-disabled', 'true');
+    }
+  }
+}
+
+function unlockControlsIn(page) {
+  for (const el of page.querySelectorAll('[data-svc-forced-disabled], [data-svc-forced-aria]')) {
+    if (el.hasAttribute('data-svc-forced-disabled')) {
+      if ('disabled' in el) el.disabled = false;
+      el.removeAttribute('data-svc-forced-disabled');
+    }
+    if (el.hasAttribute('data-svc-forced-aria')) {
+      const prev = el.getAttribute('data-svc-forced-aria');
+      if (prev) el.setAttribute('aria-disabled', prev);
+      else el.removeAttribute('aria-disabled');
+      el.removeAttribute('data-svc-forced-aria');
+    }
+  }
+}
+
+let pageLockObserver = null;
+
+function ensurePageLockObserver(page) {
+  if (pageLockObserver || typeof MutationObserver === 'undefined') return;
+  pageLockObserver = new MutationObserver(() => {
+    // Pages re-render their own controls after mount; keep them locked while
+    // the service is disconnected.
+    if (page.classList.contains('is-service-locked')) lockControlsIn(page);
+  });
+  pageLockObserver.observe(page, { childList: true, subtree: true });
+}
+
+/**
+ * Service/DB-backed controls on a mounted page are useless while the service
+ * is not connected (starting, offline or never connected). `inert` blocks
+ * clicks, focus and assistive-tech interaction for the whole subtree, the
+ * controls are also explicitly disabled, and the class adds a visual dim;
+ * the offline / lock bars live outside #page.
+ */
+function updateServiceLock() {
+  const s = getState();
+  const page = document.getElementById('page');
+  if (!page) return;
+  ensurePageLockObserver(page);
+  const mounted = page.dataset.mounted === '1' && Boolean(current.page);
+  const locked = Boolean(s.booted && mounted && !s.connected);
+  page.classList.toggle('is-service-locked', locked);
+  page.classList.toggle('service-locked', locked);
+  if (locked) {
+    page.setAttribute('inert', '');
+    page.setAttribute('aria-disabled', 'true');
+    lockControlsIn(page);
+  } else {
+    page.removeAttribute('inert');
+    page.removeAttribute('aria-disabled');
+    unlockControlsIn(page);
+  }
+  const hint = document.getElementById('service-lock-bar');
+  if (!hint) return;
+  hint.classList.toggle('hidden', !locked);
+  hint.classList.toggle('is-starting', locked && Boolean(s.starting));
+  if (!locked) {
+    hint.dataset.key = '';
+    return;
+  }
+  const text = s.starting ? t('common.offline.lockedStarting') : t('common.offline.lockedHint');
+  if (hint.dataset.key === text) return;
+  hint.dataset.key = text;
+  hint.innerHTML = `${icon('settings-2', 15)}<span>${esc(text)}</span>`;
 }
 
 function updateShell() {
@@ -509,72 +624,279 @@ function updateShell() {
   renderSideBottom();
   updateTitlebar();
   updateOfflineBar();
+  updateServiceLock();
 }
 
 /* ==========================================================================
-   Offline boot screen
+   Boot loading / offline screens and service lock
    ========================================================================== */
+const BOOT_LOADING_TIMEOUT_MS = 22_000; // show loading this long before offering the offline card
+const BOOT_WATCHDOG_MS = 700;           // reveal the waiting screen if the first IPC hangs
+const BOOT_REVEAL_DELAY_MS = 160;
+
+let bootState = 'splash';               // 'splash' | 'loading' | 'offline' | 'ready'
+let bootRevealed = false;
+let bootStartRequested = false;         // auto-startService() is attempted at most once
+let bootLoadingTimer = null;
+let bootWatchdogTimer = null;
+let bootWaitError = null;
+
+function clearBootWatchdog() {
+  if (bootWatchdogTimer) clearTimeout(bootWatchdogTimer);
+  bootWatchdogTimer = null;
+}
+
+function clearBootLoadingTimer() {
+  if (bootLoadingTimer) clearTimeout(bootLoadingTimer);
+  bootLoadingTimer = null;
+}
+
+/** Asks the native side to start the service at most once during boot. */
+function requestBootServiceStart() {
+  if (bootStartRequested) return;
+  bootStartRequested = true;
+  actions.noteServiceStartAttempt();
+  api.startService().catch(() => {});
+}
+
+/** Logo tile with a small gear badge (never a cloud icon). */
+function bootStatusArt() {
+  return `
+    <span class="boot-status-art" aria-hidden="true">
+      <span class="brand-tile xl"><img class="brand-logo" src="assets/logo.png" alt=""></span>
+      <span class="boot-status-badge">${icon('settings-2', 15)}</span>
+    </span>`;
+}
+
+/** Tears down the mounted page without navigating to another one. */
+function unmountPage() {
+  if (current.instance?.destroy) {
+    try { current.instance.destroy(); } catch (e) { console.error('[app] page destroy failed', e); }
+  }
+  current = { page: null, instance: null, params: {} };
+  window.__wpPage = null;
+  const root = document.getElementById('page');
+  if (!root) return;
+  root.classList.remove('is-service-locked', 'service-locked', 'page-enter');
+  root.removeAttribute('inert');
+  root.removeAttribute('aria-disabled');
+  delete root.dataset.mounted;
+  delete root.dataset.page;
+}
+
+function renderBootLoading() {
+  const page = document.getElementById('page');
+  if (!page) return;
+  page.dataset.boot = 'loading';
+  page.innerHTML = `
+    <div class="boot-offline boot-loading" role="status" aria-live="polite" aria-busy="true">
+      <div class="boot-offline-card boot-loading-card">
+        ${bootStatusArt()}
+        <h2>${esc(t('common.offline.loadingTitle'))}</h2>
+        <p>${esc(t('common.offline.loadingText'))}</p>
+        <div class="boot-loading-bar" aria-hidden="true"><i></i></div>
+        <div class="boot-offline-meta">${esc(t('common.offline.loadingMeta'))}</div>
+      </div>
+    </div>`;
+}
+
+function showBootLoadingScreen() {
+  unmountPage();
+  bootState = 'loading';
+  renderBootLoading();
+  updateShell();
+}
+
 function renderBootOffline(err) {
   const page = document.getElementById('page');
   if (!page) return;
+  page.dataset.boot = 'offline';
   const s = getState();
   const meta = s.service?.installed === false
     ? t('common.offline.metaMissing')
     : s.service?.installed
       ? t('common.offline.metaInstalled')
       : '';
+  const kind = err?.kind;
+  const detail = kind && kind !== 'unavailable' && kind !== 'timeout' && kind !== 'starting'
+    ? api.humanError(err)
+    : '';
   page.innerHTML = `
     <div class="boot-offline">
       <div class="boot-offline-card">
-        <span class="brand-tile xl" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>
+        ${bootStatusArt()}
         <h2>${esc(t('common.offline.title'))}</h2>
         <p>${esc(t('common.offline.text'))}</p>
         <div class="boot-offline-actions">
           <button class="btn btn-primary btn-lg" type="button" data-offline="start">${icon('play', 16)} ${esc(t('common.offline.start'))}</button>
           <button class="btn btn-secondary btn-lg" type="button" data-offline="retry">${icon('refresh-cw', 16)} ${esc(t('common.offline.retry'))}</button>
         </div>
-        <div class="boot-offline-meta">${esc(meta || t('common.offline.hint'))}</div>
+        <div class="boot-offline-meta">${esc(meta || detail || t('common.offline.hint'))}</div>
       </div>
     </div>`;
-  bindOfflineActions(page);
   page.classList.add('page-enter');
 }
 
-function bindOfflineActions(root) {
-  root.addEventListener('click', async (event) => {
-    const btn = event.target.closest('[data-offline]');
-    if (!btn) return;
-    const action = btn.dataset.offline;
-    if (action === 'start') {
-      const original = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = `${ui.spinner(15)} ${esc(t('common.offline.starting'))}`;
-      try {
-        await api.startService();
-        ui.toast.info(t('common.toast.serviceStarting'));
-        setTimeout(() => actions.forceTick(), 1500);
-      } catch (e) {
-        ui.toast.error(t('common.toast.serviceStartFailed', { error: api.humanError(e) }));
-      } finally {
-        btn.disabled = false;
-        // The screen may have been replaced by a successful reconnect.
-        if (document.body.contains(btn)) btn.innerHTML = original;
-      }
-    } else if (action === 'retry') {
-      btn.disabled = true;
-      const original = btn.innerHTML;
-      btn.innerHTML = `${ui.spinner(15)}`;
-      try {
-        await actions.loadAll();
-        // loadAll emits "loaded"; when we were offline, the shell navigates to the app.
-        if (!getState().connected) ui.toast.error(api.humanError(new Error(t('common.errors.unavailable'))));
-      } catch (e) {
-        ui.toast.error(api.humanError(e));
-      } finally {
-        if (document.body.contains(btn)) { btn.disabled = false; btn.innerHTML = original; }
-      }
+function showBootOfflineScreen(err) {
+  unmountPage();
+  bootState = 'offline';
+  renderBootOffline(err);
+  updateShell();
+}
+
+/** If the service is still not ready after a while, offer the offline card. */
+function scheduleBootOfflineFallback() {
+  clearBootLoadingTimer();
+  bootLoadingTimer = setTimeout(() => {
+    bootLoadingTimer = null;
+    if (bootState !== 'loading') return;
+    if (getState().connected) return;
+    setState({ starting: false });
+    showBootOfflineScreen(bootWaitError);
+  }, BOOT_LOADING_TIMEOUT_MS);
+}
+
+/**
+ * If the very first IPC round-trip hangs (service still spinning up) do not
+ * keep the splash on top: reveal the waiting screen and try to start once.
+ */
+function armBootWatchdog() {
+  clearBootWatchdog();
+  bootWatchdogTimer = setTimeout(() => {
+    bootWatchdogTimer = null;
+    if (bootState !== 'splash') return;
+    if (getState().connected) return;
+    requestBootServiceStart();
+    setState({ booted: true, starting: true, connected: false });
+    showBootLoadingScreen();
+    scheduleBootOfflineFallback();
+    finishReveal();
+  }, BOOT_WATCHDOG_MS);
+}
+
+/**
+ * Initial loadAll() failed. Starting/unavailable/timeout mean the service is
+ * not ready yet: wait on the loading screen (and lazily try to start it once)
+ * instead of flashing the offline error card. Anything else is a real error.
+ */
+function enterBootWaiting(err) {
+  clearBootWatchdog();
+  if (err) bootWaitError = err;
+  const kind = err?.kind;
+  const waitable = kind === 'starting' || kind === 'unavailable' || kind === 'timeout';
+  setState({ booted: true });
+  actions.refreshServiceState();
+  if (waitable) {
+    requestBootServiceStart();
+    if (bootState === 'offline' && !current.page) {
+      // The waiting window already elapsed while the request was hanging.
+      updateShell();
+      finishReveal();
+      actions.startPolling();
+      return;
     }
-  });
+    setState({ starting: true, connected: false });
+    if (bootState !== 'loading') showBootLoadingScreen();
+    else updateShell();
+    scheduleBootOfflineFallback();
+  } else {
+    clearBootLoadingTimer();
+    setState({ starting: false, connected: false });
+    showBootOfflineScreen(err);
+  }
+  finishReveal();
+  actions.startPolling();
+}
+
+/** Called when the first loadAll() resolves: reveal and stop boot timers. */
+async function settleBootReady() {
+  clearBootWatchdog();
+  clearBootLoadingTimer();
+  bootWaitError = null;
+  setState({ booted: true });
+  handleLoaded();
+  // Small delay keeps the splash from flashing on fast machines.
+  await new Promise((r) => setTimeout(r, BOOT_REVEAL_DELAY_MS));
+  finishReveal();
+  actions.startPolling();
+}
+
+/* ==========================================================================
+   Offline card / bar actions (delegated, bound once in setupGlobalEvents)
+   ========================================================================== */
+async function handleOfflineStart(btn) {
+  if (btn.dataset.busy === '1') return;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  const original = btn.innerHTML;
+  btn.innerHTML = `${ui.spinner(15)} ${esc(t('common.offline.starting'))}`;
+  actions.noteServiceStartAttempt();
+  try {
+    await api.startService();
+    bootStartRequested = true;
+    ui.toast.info(t('common.toast.serviceStarting'));
+    if (bootState === 'offline' || !current.page) {
+      // Boot offline card: hand over to the waiting screen right away.
+      bootWaitError = null;
+      setState({ booted: true, starting: true, connected: false });
+      showBootLoadingScreen();
+      scheduleBootOfflineFallback();
+      setTimeout(() => actions.forceTick(), 600);
+      setTimeout(() => actions.forceTick(), 1600);
+      return;
+    }
+    // A real page is mounted (offline bar): keep it locked, polling reconnects.
+    setState({ starting: true });
+    updateShell();
+    setTimeout(() => actions.forceTick(), 700);
+  } catch (e) {
+    ui.toast.error(t('common.toast.serviceStartFailed', { error: api.humanError(e) }));
+    if (document.body.contains(btn)) {
+      btn.disabled = false;
+      btn.innerHTML = original;
+      delete btn.dataset.busy;
+    }
+  }
+}
+
+async function handleOfflineRetry(btn) {
+  if (btn.dataset.busy === '1') return;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  const original = btn.innerHTML;
+  btn.innerHTML = `${ui.spinner(15)} ${esc(t('common.offline.retry'))}`;
+  try {
+    await actions.loadAll();
+    // loadAll emits "loaded"; when we were offline, the shell navigates to the app.
+    if (!getState().connected) ui.toast.error(t('common.errors.unavailable'));
+  } catch (e) {
+    if (e?.kind === 'starting') {
+      // "Service is starting" is not an error toast: show the waiting screen
+      // (or keep the already mounted page locked).
+      if (bootState === 'ready' && current.page) {
+        updateShell();
+      } else {
+        bootWaitError = e;
+        setState({ booted: true, starting: true, connected: false });
+        showBootLoadingScreen();
+        scheduleBootOfflineFallback();
+      }
+    } else {
+      ui.toast.error(api.humanError(e));
+    }
+  } finally {
+    if (document.body.contains(btn)) {
+      btn.disabled = false;
+      btn.innerHTML = original;
+      delete btn.dataset.busy;
+    }
+  }
+}
+
+function dispatchOfflineAction(btn) {
+  const action = btn.dataset.offline;
+  if (action === 'start') handleOfflineStart(btn);
+  else if (action === 'retry') handleOfflineRetry(btn);
 }
 
 /* ==========================================================================
@@ -595,6 +917,9 @@ function mountPage(page, params) {
   host.className = 'page-host';
   host.style.height = '100%';
   root.replaceChildren(host);
+  root.dataset.mounted = '1';
+  root.dataset.page = page;
+  delete root.dataset.boot;
 
   const def = pageDef(page);
   try {
@@ -648,6 +973,7 @@ function renderCurrentPage() {
   const s = getState();
   const root = document.getElementById('page');
   if (!root) return;
+  if (!current.page) return;
   if (current.page === 'setup' && !s.onboarding) return;
   if (s.onboarding && current.page !== 'setup') return;
   // Remember page scroll position across a language switch.
@@ -740,17 +1066,9 @@ function setupGlobalEvents() {
     }
   });
   document.addEventListener('click', (event) => {
-    const btn = event.target.closest('#offline-bar [data-offline]');
+    const btn = event.target.closest('#offline-bar [data-offline], #page [data-offline]');
     if (!btn) return;
-    if (btn.dataset.offline === 'start') {
-      btn.disabled = true;
-      api.startService()
-        .then(() => { ui.toast.info(t('common.toast.serviceStarting')); setTimeout(() => actions.forceTick(), 1500); })
-        .catch((e) => { ui.toast.error(t('common.toast.serviceStartFailed', { error: api.humanError(e) })); btn.disabled = false; });
-    } else {
-      btn.disabled = true;
-      actions.refreshAll().finally(() => { btn.disabled = false; });
-    }
+    dispatchOfflineAction(btn);
   });
 }
 
@@ -936,6 +1254,8 @@ function openPalette() {
    Boot
    ========================================================================== */
 function revealWindow() {
+  if (window.__WP_REVEALED) return;
+  window.__WP_REVEALED = true;
   const splash = document.getElementById('splash');
   if (splash) {
     splash.classList.add('hide');
@@ -943,6 +1263,12 @@ function revealWindow() {
   }
   window.__WP_BOOTED = true;
   api.appReady();
+}
+
+function finishReveal() {
+  if (bootRevealed) return;
+  bootRevealed = true;
+  revealWindow();
 }
 
 function showSplashError(message) {
@@ -953,6 +1279,26 @@ function showSplashError(message) {
   splash.querySelector('.splash-dots')?.remove();
   window.__WP_BOOTED = true;
   api.appReady();
+}
+
+/** Mounts the real page once the service is reachable (initial load or reconnect). */
+function handleLoaded() {
+  const s = getState();
+  if (!s.booted || !s.connected) return;
+  clearBootWatchdog();
+  clearBootLoadingTimer();
+  bootWaitError = null;
+  bootState = 'ready';
+  if (s.onboarding) {
+    if (current.page !== 'setup') mountPage('setup', {});
+    updateShell();
+    return;
+  }
+  if (current.page === 'setup' || !current.page) {
+    const saved = readSession('page', 'studio');
+    navigate(saved && PAGES[saved] && saved !== 'setup' ? saved : 'studio', { initial: true });
+  }
+  updateShell();
 }
 
 async function boot() {
@@ -990,7 +1336,8 @@ async function boot() {
       updateShell();
     }
     if (changed.has('page') || changed.has('status') || changed.has('jobs') || changed.has('schedules') ||
-        changed.has('connected') || changed.has('service') || changed.has('everConnected') || changed.has('dark')) {
+        changed.has('connected') || changed.has('service') || changed.has('everConnected') || changed.has('dark') ||
+        changed.has('starting')) {
       updateShell();
     }
   });
@@ -1003,51 +1350,37 @@ async function boot() {
       const scroller = document.querySelector('#page .page-root');
       const scrollTop = scroller ? scroller.scrollTop : 0;
       // Close transient overlays that contain language-specific text.
-      renderCurrentPage();
+      if (current.page) renderCurrentPage();
+      else if (bootState === 'loading') renderBootLoading();
+      else if (bootState === 'offline') renderBootOffline(bootWaitError || getState().bootError);
       const next = document.querySelector('#page .page-root');
       if (next) next.scrollTop = scrollTop;
     }
   });
 
   // Reconnect / initial load events
-  on('loaded', ({ initial }) => {
-    const s = getState();
-    if (!s.booted) return;
-    if (s.onboarding) {
-      if (current.page !== 'setup') mountPage('setup', {});
-      updateShell();
-      return;
-    }
-    if (current.page === 'setup' || !current.page) {
-      const saved = readSession('page', 'studio');
-      navigate(saved && PAGES[saved] && saved !== 'setup' ? saved : 'studio', { initial: true });
-    }
-    updateShell();
+  on('loaded', handleLoaded);
+
+  // Polling noticed the service is loading while the offline card is shown:
+  // replace it with the waiting screen and restart the fallback timer.
+  on('service:starting', () => {
+    if (bootState !== 'offline' || current.page) return;
+    bootWaitError = null;
+    setState({ booted: true, starting: true, connected: false });
+    showBootLoadingScreen();
+    scheduleBootOfflineFallback();
   });
 
   updateShell();
+  setState({ booted: true });
+  armBootWatchdog();
 
   // First load (settings + all data)
   try {
     await actions.loadAll();
-    setState({ booted: true });
-    if (getState().onboarding) {
-      if (current.page !== 'setup') mountPage('setup', {});
-    } else {
-      const saved = readSession('page', 'studio');
-      const target = saved && PAGES[saved] && saved !== 'setup' ? saved : 'studio';
-      handleNavigate(target, { initial: true });
-    }
-    // Small delay keeps the splash from flashing on fast machines.
-    await new Promise((r) => setTimeout(r, 160));
-    revealWindow();
-    actions.startPolling();
+    await settleBootReady();
   } catch (err) {
-    setState({ booted: true, connected: false });
-    renderBootOffline(err);
-    actions.refreshServiceState();
-    revealWindow();
-    actions.startPolling();
+    enterBootWaiting(err);
   }
 }
 

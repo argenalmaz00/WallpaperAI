@@ -6,6 +6,7 @@ const state = {
   boot: null,               // bootstrap() result: paths, version, startHidden, closeToTray
   connected: false,
   everConnected: false,
+  starting: false,           // service answered Ping but is still loading its state
   service: { installed: null, running: null },
   bootError: null,
 
