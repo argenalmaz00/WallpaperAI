@@ -119,6 +119,21 @@ pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
         user_data.display()
     );
 
+    // Acquire the control pipe before opening state/DB so a duplicate process
+    // exits cleanly instead of running a second runner/scheduler or retrying
+    // the pipe forever.
+    let initial_pipe = match server::bind_initial_pipe(&stop).await {
+        server::InitialPipe::Bound(pipe) => pipe,
+        server::InitialPipe::Duplicate => {
+            tracing::warn!("WallpaperAIService duplicate instance exiting");
+            return Ok(());
+        }
+        server::InitialPipe::Stopped => {
+            tracing::info!("Stop requested before control pipe start; shutting down");
+            return Ok(());
+        }
+    };
+
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     // Fast phase: settings, DB and state only. Heavy work (folder creation,
     // library scans, engine probes, history pruning) runs in `initialize`
@@ -129,7 +144,7 @@ pub async fn run_core(stop: Arc<AtomicBool>) -> Result<(), String> {
     // receive Pong (Ping) or the `starting` error while initialization runs.
     let s_server = state.clone();
     let server_task = tokio::spawn(async move {
-        server::run_pipe_server(s_server).await;
+        server::run_pipe_server(s_server, initial_pipe).await;
     });
     tracing::info!("Control pipe server started; initializing service state");
 

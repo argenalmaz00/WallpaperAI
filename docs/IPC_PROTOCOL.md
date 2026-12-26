@@ -9,6 +9,12 @@ Two local-only protocols exist. Neither binds a network socket.
   instance per accepted connection (`NamedPipeServer` via Tokio).
 - The pipe's security descriptor grants access to authenticated local users;
   remote access is not supported.
+- Only one service process owns the pipe: the owning instance is created first
+  with `FILE_FLAG_FIRST_PIPE_INSTANCE` before state/DB initialization. A
+  duplicate `WallpaperAIService` that cannot claim the pipe while the owner
+  answers `Ping` logs one warning and exits without starting a second
+  scheduler/runner. Transient pipe create/connect failures retry with
+  exponential backoff (0.5 s up to 30 s) and rate-limited logs.
 - Framing: each message is a 4-byte little-endian length (`u32`) followed by
   that many bytes of UTF-8 JSON. Maximum message size is 8 MiB
   (`MAX_IPC_MESSAGE_SIZE`) to bound memory use. Binary images are never sent

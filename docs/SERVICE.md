@@ -59,8 +59,9 @@ $env:RUST_LOG = 'info'
 lines go to the **console (stdout)**, the per-user rotating log file
 (`%LocalAppData%\WallpaperAI\logs\service.log` or `WALLPAPER_AI_LOG_FILE`), and
 the Windows Application Event Log (source `WallpaperAIService`). Only one
-process can own the pipe; stop any installed service or other console instance
-first. The SCM service writes to `%ProgramData%\WallpaperAI\logs\service.log`
+process can own the pipe; a duplicate instance that finds the control pipe
+already served logs a warning and exits without initializing state or starting
+its own runner/scheduler. The SCM service writes to `%ProgramData%\WallpaperAI\logs\service.log`
 and the Event Log; session 0 has no attached console, so stdout simply has no
 reader there.
 

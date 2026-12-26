@@ -2,36 +2,199 @@
 
 use crate::runner::JobCommand;
 use crate::state::{new_id, AppState};
+use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::net::windows::named_pipe::NamedPipeServer;
 use tokio::sync::oneshot;
 use wallpaper_core::*;
-use wallpaper_ipc::{create_server_pipe, read_request, write_response, Request, Response};
+use wallpaper_ipc::{create_server_pipe, read_request, request_timeout, write_response, Request, Response};
 
-pub async fn run_pipe_server(state: Arc<AppState>) {
-    let mut first = true;
+const ERROR_ACCESS_DENIED: i32 = 5;
+const ERROR_PIPE_BUSY: i32 = 231;
+const PIPE_RETRY_INITIAL: Duration = Duration::from_millis(500);
+const PIPE_RETRY_MAX: Duration = Duration::from_secs(30);
+const PIPE_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(300);
+const DUPLICATE_PING_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Result of binding the first (owning) control pipe instance during startup.
+pub enum InitialPipe {
+    Bound(NamedPipeServer),
+    Duplicate,
+    Stopped,
+}
+
+struct RetryState {
+    attempts: u32,
+    delay: Duration,
+    last_log: Option<(Instant, Option<i32>)>,
+    suppressed: u32,
+}
+
+impl RetryState {
+    fn new() -> Self {
+        Self {
+            attempts: 0,
+            delay: PIPE_RETRY_INITIAL,
+            last_log: None,
+            suppressed: 0,
+        }
+    }
+
+    fn on_error(&mut self, err: &io::Error, what: &str) -> Duration {
+        self.attempts = self.attempts.saturating_add(1);
+        let code = err.raw_os_error();
+        let due = match self.last_log {
+            None => true,
+            Some((at, last_code)) => last_code != code || at.elapsed() >= PIPE_ERROR_LOG_INTERVAL,
+        };
+        if due {
+            if self.suppressed > 0 {
+                tracing::error!(
+                    "{what}: {err} (attempt {}, {} similar errors suppressed)",
+                    self.attempts,
+                    self.suppressed
+                );
+            } else if self.attempts == 1 {
+                tracing::error!("{what}: {err}; retrying with backoff");
+            } else {
+                tracing::error!("{what}: {err} (attempt {})", self.attempts);
+            }
+            self.last_log = Some((Instant::now(), code));
+            self.suppressed = 0;
+        } else {
+            self.suppressed = self.suppressed.saturating_add(1);
+        }
+        let delay = self.delay;
+        self.delay = (self.delay * 2).min(PIPE_RETRY_MAX);
+        delay
+    }
+
+    fn reset(&mut self, what: &str) {
+        if self.attempts > 0 {
+            tracing::info!("{what} after {} failed attempt(s)", self.attempts);
+        }
+        *self = Self::new();
+    }
+}
+
+fn is_pipe_conflict(err: &io::Error) -> bool {
+    matches!(err.raw_os_error(), Some(ERROR_ACCESS_DENIED) | Some(ERROR_PIPE_BUSY))
+}
+
+async fn control_pipe_is_live() -> bool {
+    request_timeout(&Request::Ping, DUPLICATE_PING_TIMEOUT).await.is_ok()
+}
+
+async fn sleep_or_stop(delay: Duration, stop: &AtomicBool) -> bool {
+    let deadline = Instant::now() + delay;
     loop {
-        let mut server = match create_server_pipe(first) {
-            Ok(s) => {
-                first = false;
-                s
+        if stop.load(Ordering::SeqCst) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        tokio::time::sleep((deadline - now).min(Duration::from_millis(100))).await;
+    }
+}
+
+/// Creates the first pipe instance. If another WallpaperAIService already
+/// answers on the control pipe, reports `Duplicate` so this process can exit
+/// instead of running a second scheduler/runner or spamming errors. Other
+/// failures retry with exponential backoff and rate-limited logging.
+pub async fn bind_initial_pipe(stop: &AtomicBool) -> InitialPipe {
+    let mut retry = RetryState::new();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return InitialPipe::Stopped;
+        }
+        match create_server_pipe(true) {
+            Ok(server) => {
+                retry.reset("Control pipe created");
+                return InitialPipe::Bound(server);
             }
             Err(e) => {
-                tracing::error!("Failed to create control pipe: {e}");
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                continue;
+                // FILE_FLAG_FIRST_PIPE_INSTANCE reports ERROR_ACCESS_DENIED
+                // when the pipe name is already owned by another process.
+                if is_pipe_conflict(&e) && control_pipe_is_live().await {
+                    tracing::warn!(
+                        "Control pipe is already served by another WallpaperAIService instance; this duplicate process will exit"
+                    );
+                    return InitialPipe::Duplicate;
+                }
+                let delay = retry.on_error(&e, "Failed to create control pipe");
+                if sleep_or_stop(delay, stop).await {
+                    return InitialPipe::Stopped;
+                }
             }
+        }
+    }
+}
+
+pub async fn run_pipe_server(state: Arc<AppState>, initial: NamedPipeServer) {
+    let mut next = Some(initial);
+    let mut create_retry = RetryState::new();
+    let mut connect_retry = RetryState::new();
+    loop {
+        let mut server = match next.take() {
+            Some(s) => s,
+            None => match create_server_pipe(false) {
+                Ok(s) => {
+                    create_retry.reset("Control pipe recreated");
+                    s
+                }
+                Err(e) => {
+                    let delay = create_retry.on_error(&e, "Failed to create control pipe");
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            },
         };
         if let Err(e) = server.connect().await {
-            tracing::warn!("Control pipe connect failed: {e}");
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            let delay = connect_retry.on_error(&e, "Control pipe connect failed");
+            tokio::time::sleep(delay).await;
             continue;
         }
+        connect_retry.reset("Control pipe connected");
         let st = state.clone();
         tokio::spawn(async move {
             handle_connection(st, server).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_conflict_classification() {
+        assert!(is_pipe_conflict(&io::Error::from_raw_os_error(ERROR_ACCESS_DENIED)));
+        assert!(is_pipe_conflict(&io::Error::from_raw_os_error(ERROR_PIPE_BUSY)));
+        assert!(!is_pipe_conflict(&io::Error::from_raw_os_error(2)));
+    }
+
+    #[test]
+    fn retry_backs_off_caps_and_throttles_logs() {
+        let mut retry = RetryState::new();
+        let err = io::Error::from_raw_os_error(ERROR_ACCESS_DENIED);
+        assert_eq!(retry.on_error(&err, "test"), Duration::from_millis(500));
+        assert_eq!(retry.attempts, 1);
+        assert_eq!(retry.suppressed, 0);
+        let mut last = Duration::ZERO;
+        for _ in 0..10 {
+            last = retry.on_error(&err, "test");
+        }
+        assert_eq!(last, PIPE_RETRY_MAX);
+        assert!(retry.attempts == 11);
+        assert!(retry.suppressed > 0);
+        retry.reset("recovered");
+        assert_eq!(retry.attempts, 0);
+        assert_eq!(retry.delay, PIPE_RETRY_INITIAL);
     }
 }
 
