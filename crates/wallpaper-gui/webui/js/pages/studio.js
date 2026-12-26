@@ -148,7 +148,11 @@ register('studio', {
     'lora.empty': 'No LoRA adapters in the library',
     'lora.emptyCta': 'Add in Settings',
     'lora.boundUnavailable': 'The LoRAs bound to this model are not available in the library',
+    'lora.boundUnavailableHint': 'Check the LoRA library in Settings or bind available adapters again.',
     'lora.noneBound': 'No LoRAs are bound to this model',
+    'lora.noneBoundHint': 'Bind adapters to this model in Settings — they will appear here.',
+    'lora.openSettings': 'Manage LoRA',
+    'lora.summaryNone': 'None bound',
     'lora.selected': '{count} of {max} selected',
     'lora.weight': 'Weight',
     'lora.weightAria': 'Weight for {name}',
@@ -328,7 +332,11 @@ register('studio', {
     'lora.empty': 'В библиотеке нет LoRA-адаптеров',
     'lora.emptyCta': 'Добавить в настройках',
     'lora.boundUnavailable': 'Привязанные к модели LoRA недоступны в библиотеке',
+    'lora.boundUnavailableHint': 'Проверьте библиотеку LoRA в настройках или привяжите доступные адаптеры заново.',
     'lora.noneBound': 'К этой модели не привязаны LoRA',
+    'lora.noneBoundHint': 'Привяжите адаптеры к модели в настройках — они появятся здесь.',
+    'lora.openSettings': 'Настроить LoRA',
+    'lora.summaryNone': 'Не привязаны',
     'lora.selected': 'Выбрано {count} из {max}',
     'lora.weight': 'Вес',
     'lora.weightAria': 'Вес для {name}',
@@ -672,8 +680,9 @@ function summaryFor(sec) {
   if (sec === 'sampler') return `${samplerLabel(form.sampler)} · ${samplerLabel(form.scheduler)}`;
   if (sec === 'engine') return backendLabel(form.backend);
   if (sec === 'lora') {
-    const bound = modelLorasFor(effectiveModelId()).length;
-    return `${enabledLoras().length} / ${bound}`;
+    const bound = modelLorasFor(effectiveModelId());
+    if (!bound.length) return t('studio.lora.summaryNone');
+    return `${enabledLoras().length} / ${bound.length}`;
   }
   if (sec === 'extra') {
     const on = [];
@@ -1036,7 +1045,16 @@ function loraSectionBody() {
       </div>`);
   }
   if (!rows.length) {
-    return `<p class="field-hint">${esc(t(bound.length ? 'studio.lora.boundUnavailable' : 'studio.lora.noneBound'))}</p>`;
+    const unavailable = bound.length > 0;
+    return `
+      <div class="studio-lora-empty${unavailable ? ' is-warn' : ''}">
+        <span class="studio-lora-empty-icon" aria-hidden="true">${icon(unavailable ? 'triangle-alert' : 'layers', 16)}</span>
+        <div class="studio-lora-empty-copy">
+          <div class="studio-lora-empty-title">${esc(t(unavailable ? 'studio.lora.boundUnavailable' : 'studio.lora.noneBound'))}</div>
+          <p class="studio-lora-empty-hint">${esc(t(unavailable ? 'studio.lora.boundUnavailableHint' : 'studio.lora.noneBoundHint'))}</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm studio-lora-empty-cta" data-act="open-loras">${icon('settings-2', 14)}<span>${esc(t('studio.lora.openSettings'))}</span></button>
+      </div>`;
   }
   return `
     <div class="studio-loras">${rows.join('')}</div>
