@@ -57,11 +57,9 @@ register('schedules', {
     everyDayFew: 'every {n} days',
     everyDayMany: 'every {n} days',
     everyN: 'every {n} min',
-    promptFromCategories: 'Prompts from selected categories',
-    promptFromDefaults: 'Default prompts from Settings',
     promptSeasonalAuto: 'Built-in seasonal prompt',
     promptNone: 'No prompt',
-    customCategory: 'Custom',
+    promptRandomList: 'Random prompt · {count}',
     flagApply: 'Apply',
     tipApply: 'The generated image is set as desktop wallpaper',
     tipApplyLock: 'The generated image is set as the lock screen',
@@ -107,21 +105,29 @@ register('schedules', {
     hWeekly: 'Runs on the selected days at this time.',
     hSeasonal: 'Runs on the first day of the season at this time. Auto uses the current season.',
     hInterval: 'Counts from the previous run; the first run happens after one interval.',
-    hRandom: 'Counts from the previous run; the prompt is picked for every run.',
+    hRandom: 'Counts from the previous run; each run takes its prompt from the Prompt section below.',
     fInterval: 'Interval',
     unitMin: 'min',
     intervalBad: 'Enter a whole number of minutes, 1 or more',
-    fCategories: 'Categories',
-    fCategoriesHintDefault: 'None selected — prompts are taken from Settings.',
-    fCategoriesHintOn: 'Prompts are picked from the selected categories.',
     fPrompt: 'Prompt',
-    fPromptFixed: 'Fixed prompt',
     promptPh: 'Describe the wallpaper to generate…',
-    promptPhFixed: 'Leave empty to pick prompts from categories',
     promptPhSeasonal: 'Leave empty for the built-in seasonal prompt',
     promptHintDefault: 'Used for every run of this schedule.',
-    promptHintFixed: 'When set, every run uses this prompt instead of random ones.',
     promptHintSeasonal: 'Empty — a built-in prompt for the selected season is used.',
+    promptModeAria: 'Prompt mode',
+    promptModeFixed: 'Single prompt',
+    promptModeRandom: 'Random prompts',
+    promptRandomHint: 'One prompt is picked at random for each run; each prompt can have its own negative prompt.',
+    promptListEmptyTitle: 'Prompt list is empty',
+    promptListEmptyText: 'Add one or more prompts — one will be picked at random on each run.',
+    promptAdd: 'Add prompt',
+    promptCount: 'Prompts: {count} · one is picked at random on each run',
+    promptEdit: 'Edit prompt',
+    promptDelete: 'Delete prompt',
+    promptNegativePreview: 'Negative: {text}',
+    promptDialogAddTitle: 'Add prompt',
+    promptDialogEditTitle: 'Edit prompt',
+    promptRequired: 'Enter a prompt.',
     fNegative: 'Negative prompt',
     negativePh: 'What to avoid, e.g. blurry, text, watermark',
     negativeHint: 'Empty — the negative prompt from Settings is used.',
@@ -192,6 +198,7 @@ register('schedules', {
     notFound: 'This schedule no longer exists',
     optUnknown: 'Current value (not in the list)',
     errPromptRequired: 'Enter a prompt for this schedule',
+    errPromptListEmpty: 'Add at least one prompt to the random prompt list',
     errSampler: 'Unknown sampler: {sampler}',
     errMode: 'Choose a schedule mode',
     errName: 'Schedule name must not be empty',
@@ -216,7 +223,7 @@ register('schedules', {
     errMaxCpu: 'CPU condition must be between 0 and 100 percent',
     errMinRam: 'Free RAM must be a whole number of megabytes, 0 or more',
     errMinIdle: 'Minimum idle minutes must be a whole number, 1 or more',
-    errPromptLong: 'Prompt is too long (max 8000 characters)',
+    errPromptLong: 'Prompt is too long (max 8000 bytes)',
   },
   ru: {
     eyebrow: 'Автоматизация',
@@ -256,11 +263,9 @@ register('schedules', {
     everyDayFew: 'каждые {n} дня',
     everyDayMany: 'каждые {n} дней',
     everyN: 'каждые {n} мин',
-    promptFromCategories: 'Промпты из выбранных категорий',
-    promptFromDefaults: 'Промпты по умолчанию из настроек',
     promptSeasonalAuto: 'Встроенный сезонный промпт',
     promptNone: 'Без промпта',
-    customCategory: 'Свой',
+    promptRandomList: 'Случайный промпт · {count}',
     flagApply: 'Обои',
     tipApply: 'Готовое изображение устанавливается на рабочий стол',
     tipApplyLock: 'Готовое изображение устанавливается на экран блокировки',
@@ -306,21 +311,29 @@ register('schedules', {
     hWeekly: 'В выбранные дни в указанное время.',
     hSeasonal: 'Запуск в первый день сезона в указанное время. «Авто» — текущий сезон.',
     hInterval: 'Отсчёт от предыдущего запуска; первый — через один интервал.',
-    hRandom: 'Отсчёт от предыдущего запуска; промпт выбирается для каждого запуска.',
+    hRandom: 'Отсчёт от предыдущего запуска; промпт для каждого запуска берётся из раздела «Промпт» ниже.',
     fInterval: 'Интервал',
     unitMin: 'мин',
     intervalBad: 'Укажите целое число минут, не меньше 1',
-    fCategories: 'Категории',
-    fCategoriesHintDefault: 'Ничего не выбрано — промпты берутся из настроек.',
-    fCategoriesHintOn: 'Промпты выбираются из отмеченных категорий.',
     fPrompt: 'Промпт',
-    fPromptFixed: 'Фиксированный промпт',
     promptPh: 'Опишите обои, которые нужно создать…',
-    promptPhFixed: 'Оставьте пустым, чтобы выбирать промпты из категорий',
     promptPhSeasonal: 'Оставьте пустым для встроенного сезонного промпта',
     promptHintDefault: 'Используется при каждом запуске расписания.',
-    promptHintFixed: 'Если заполнено, каждый запуск использует этот промпт вместо случайных.',
     promptHintSeasonal: 'Пусто — используется встроенный промпт для выбранного сезона.',
+    promptModeAria: 'Режим промпта',
+    promptModeFixed: 'Один промпт',
+    promptModeRandom: 'Случайные промпты',
+    promptRandomHint: 'При каждом запуске случайно выбирается один промпт; у каждого может быть свой негативный промпт.',
+    promptListEmptyTitle: 'Список промптов пуст',
+    promptListEmptyText: 'Добавьте один или несколько промптов — при каждом запуске будет выбираться один случайно.',
+    promptAdd: 'Добавить промпт',
+    promptCount: 'Промптов: {count} · при каждом запуске выбирается один случайно',
+    promptEdit: 'Изменить промпт',
+    promptDelete: 'Удалить промпт',
+    promptNegativePreview: 'Негативный: {text}',
+    promptDialogAddTitle: 'Добавить промпт',
+    promptDialogEditTitle: 'Изменить промпт',
+    promptRequired: 'Введите промпт.',
     fNegative: 'Негативный промпт',
     negativePh: 'Что избегать: например, размытие, текст, водяные знаки',
     negativeHint: 'Пусто — используется негативный промпт из настроек.',
@@ -391,6 +404,7 @@ register('schedules', {
     notFound: 'Это расписание больше не существует',
     optUnknown: 'Текущее значение (нет в списке)',
     errPromptRequired: 'Укажите промпт для расписания',
+    errPromptListEmpty: 'Добавьте хотя бы один промпт в список случайных промптов',
     errSampler: 'Неизвестный сэмплер: {sampler}',
     errMode: 'Выберите режим расписания',
     errName: 'Укажите название расписания',
@@ -415,7 +429,7 @@ register('schedules', {
     errMaxCpu: 'Загрузка CPU должна быть от 0 до 100%',
     errMinRam: 'Свободная память — целое число мегабайт, не меньше 0',
     errMinIdle: 'Минимальное время простоя — целое число минут, не меньше 1',
-    errPromptLong: 'Слишком длинный промпт (максимум 8000 символов)',
+    errPromptLong: 'Слишком длинный промпт (максимум 8000 байт)',
   },
 });
 
@@ -433,7 +447,6 @@ const WEEKDAYS = [
   { n: 1, key: 'mon' }, { n: 2, key: 'tue' }, { n: 3, key: 'wed' }, { n: 4, key: 'thu' },
   { n: 5, key: 'fri' }, { n: 6, key: 'sat' }, { n: 7, key: 'sun' },
 ];
-const CATEGORIES = ['Nature', 'Mountains', 'Cities', 'Cars', 'Cyberpunk', 'Space', 'Minimalism', 'Anime', 'Abstract'];
 const SEASONS = ['auto', 'spring', 'summer', 'autumn', 'winter'];
 const SEASON_ICONS = { auto: 'leaf', spring: 'flower-2', summer: 'sun', autumn: 'leaf', winter: 'snowflake' };
 const SAMPLERS = [
@@ -502,10 +515,19 @@ function seasonLabel(season) {
   return t(`common.season.${s}`);
 }
 
-function categoryLabel(cat) {
-  if (CATEGORIES.includes(cat)) return t(`common.category.${cat}`);
-  if (String(cat).startsWith('custom:')) return t('schedules.customCategory');
-  return String(cat);
+/** Normalizes `params.prompt_list` into editable `{ prompt, negative_prompt }` entries. */
+function promptListOf(p) {
+  const raw = Array.isArray(p && p.prompt_list) ? p.prompt_list : [];
+  return raw
+    .filter((e) => e && typeof e === 'object')
+    .map((e) => ({
+      prompt: String(e.prompt ?? ''),
+      negative_prompt: String(e.negative_prompt ?? ''),
+    }));
+}
+
+function promptListCount(p) {
+  return promptListOf(p).filter((e) => e.prompt.trim()).length;
 }
 
 function isValidHhmm(value) {
@@ -565,9 +587,10 @@ function summaryFor(s) {
       return at ? `${seasonText} · ${at}` : seasonText;
     }
     case 'random': {
-      const cats = (p.categories || []).map(categoryLabel);
-      const catsPart = cats.length ? cats.join(', ') : t('schedules.promptFromDefaults');
-      return `${intervalMinLabel(p.interval_minutes)} · ${catsPart}`;
+      const n = promptListCount(p);
+      return n > 0
+        ? `${intervalMinLabel(p.interval_minutes)} · ${t('schedules.promptRandomList', { count: n })}`
+        : intervalMinLabel(p.interval_minutes);
     }
     case 'interval':
       return intervalMinLabel(p.interval_minutes);
@@ -578,11 +601,8 @@ function summaryFor(s) {
 
 function promptFor(s) {
   const p = s.params || {};
-  if (s.mode === 'random') {
-    const custom = String(p.custom_prompt || '').trim();
-    if (custom) return custom;
-    return (p.categories || []).length ? t('schedules.promptFromCategories') : t('schedules.promptFromDefaults');
-  }
+  const listCount = promptListCount(p);
+  if (listCount > 0) return t('schedules.promptRandomList', { count: listCount });
   const prompt = String(s.prompt || '').trim();
   if (prompt) return prompt;
   if (s.mode === 'seasonal') return t('schedules.promptSeasonalAuto');
@@ -1087,9 +1107,9 @@ export default {
       return {
         id: '', createdAt: '', nextRunAt: null, lastRunAt: null,
         name: '', enabled: true, mode: 'daily', prompt: '', negative: '',
+        promptMode: 'fixed', promptList: [],
         date: isoDate(1), time: '09:00', weekdays: [1, 2, 3, 4, 5, 6, 7],
         season: 'auto', interval: '1440', origInterval: 1440, intervalTouched: false,
-        categories: [], origCategories: [],
         quiet: true, apply: true, applyTarget: defaultWallpaperTarget(),
         width: '', height: '', steps: '', seed: '', cfg: '',
         sampler: null, backend: null, modelId: null,
@@ -1102,7 +1122,7 @@ export default {
       const p = s.params || {};
       const mode = MODES.includes(s.mode) ? s.mode : 'daily';
       const str = (v) => (v === null || v === undefined ? '' : String(v));
-      const cats = Array.isArray(p.categories) ? p.categories.filter((c) => typeof c === 'string' && c) : [];
+      const promptList = promptListOf(p);
       const weekdays = Array.isArray(p.weekdays)
         ? [...new Set(p.weekdays.map(Number).filter((d) => Number.isInteger(d) && d >= 1 && d <= 7))]
         : [];
@@ -1126,8 +1146,10 @@ export default {
         name: s.name || '',
         enabled: Boolean(s.enabled),
         mode,
-        prompt: mode === 'random' ? (p.custom_prompt || '') : (s.prompt || ''),
-        negative: s.negative_prompt || '',
+        prompt: str(s.prompt),
+        negative: str(s.negative_prompt),
+        promptMode: promptList.length ? 'random' : 'fixed',
+        promptList,
         date: p.date || '',
         // Seasonal schedules fall back to 06:00 in the scheduler when time is empty,
         // so show that default instead of an unrelated 09:00.
@@ -1137,8 +1159,6 @@ export default {
         interval: String(origInterval),
         origInterval,
         intervalTouched: false,
-        categories: [...cats],
-        origCategories: [...cats],
         quiet: Boolean(p.quiet),
         apply: Boolean(p.apply_wallpaper),
         applyTarget: WALLPAPER_TARGETS.includes(p.wallpaper_target) ? p.wallpaper_target : defaultWallpaperTarget(),
@@ -1161,9 +1181,6 @@ export default {
     }
 
     function promptUi(mode) {
-      if (mode === 'random') {
-        return { label: t('schedules.fPromptFixed'), optional: true, ph: t('schedules.promptPhFixed'), hint: t('schedules.promptHintFixed') };
-      }
       if (mode === 'seasonal') {
         return { label: t('schedules.fPrompt'), optional: true, ph: t('schedules.promptPhSeasonal'), hint: t('schedules.promptHintSeasonal') };
       }
@@ -1277,30 +1294,105 @@ export default {
             <div class="sched-when-grid">${intervalFieldHtml(form)}</div>
             ${intervalHintHtml(form)}
             <div class="field-hint">${esc(t('schedules.hInterval'))}</div>`;
-        case 'random': {
-          const hasCats = form.categories.length > 0;
+        case 'random':
           return `
             <div class="sched-when-grid">${intervalFieldHtml(form)}</div>
             ${intervalHintHtml(form)}
-            <div class="field">
-              <span class="field-label">${esc(t('schedules.fCategories'))} <span class="optional">${esc(t('common.optional'))}</span></span>
-              <div class="sched-cats" role="group" aria-label="${esc(t('schedules.fCategories'))}">
-                ${CATEGORIES.map((c) => {
-                  const on = form.categories.includes(c);
-                  return `<button type="button" class="chip sched-cat${on ? ' active' : ''}" data-cat="${esc(c)}" aria-pressed="${on}">${on ? icon('check', 12) : ''}<span>${esc(t(`common.category.${c}`))}</span></button>`;
-                }).join('')}
-              </div>
-              <div class="field-hint" data-cat-hint>${esc(hasCats ? t('schedules.fCategoriesHintOn') : t('schedules.fCategoriesHintDefault'))}</div>
-            </div>
             <div class="field-hint">${esc(t('schedules.hRandom'))}</div>`;
-        }
         default:
           return '';
       }
     }
 
-    function editorBodyHtml(form, settings, genOpen, loraOpen) {
+    function promptModeToggleHtml(form) {
+      const fixed = form.promptMode !== 'random';
+      return `
+        <div class="sched-seg" role="group" aria-label="${esc(t('schedules.promptModeAria'))}">
+          <button type="button" class="sched-seg-btn${fixed ? ' is-on' : ''}" data-prompt-mode="fixed" aria-pressed="${fixed}">
+            ${icon('file-text', 14)}<span>${esc(t('schedules.promptModeFixed'))}</span>
+          </button>
+          <button type="button" class="sched-seg-btn${fixed ? '' : ' is-on'}" data-prompt-mode="random" aria-pressed="${!fixed}">
+            ${icon('wand-sparkles', 14)}<span>${esc(t('schedules.promptModeRandom'))}</span>
+          </button>
+        </div>`;
+    }
+
+    function promptPaneHtml(form) {
+      if (form.promptMode === 'random') {
+        const list = Array.isArray(form.promptList) ? form.promptList : [];
+        const cards = list.map((entry, idx) => {
+          const prompt = String(entry && entry.prompt != null ? entry.prompt : '');
+          const negative = String(entry && entry.negative_prompt != null ? entry.negative_prompt : '').trim();
+          return `
+            <div class="sched-plist-card" data-prompt-idx="${idx}">
+              <span class="sched-plist-num" aria-hidden="true">${idx + 1}</span>
+              <div class="sched-plist-text">
+                <div class="sched-plist-prompt">${esc(prompt)}</div>
+                ${negative ? `<div class="sched-plist-neg">${esc(t('schedules.promptNegativePreview', { text: negative }))}</div>` : ''}
+              </div>
+              <div class="sched-plist-actions">
+                <button type="button" class="btn-icon btn-sm" data-act="prompt-edit" data-idx="${idx}" aria-label="${esc(t('schedules.promptEdit'))}" data-tip="${esc(t('schedules.promptEdit'))}">${icon('pencil', 14)}</button>
+                <button type="button" class="btn-icon btn-sm sched-plist-del" data-act="prompt-delete" data-idx="${idx}" aria-label="${esc(t('schedules.promptDelete'))}" data-tip="${esc(t('schedules.promptDelete'))}">${icon('trash-2', 14)}</button>
+              </div>
+            </div>`;
+        }).join('');
+        const body = list.length
+          ? `<div class="sched-plist">
+              <div class="sched-plist-count">${esc(t('schedules.promptCount', { count: list.length }))}</div>
+              <div class="sched-plist-items">${cards}</div>
+              <button type="button" class="btn btn-secondary btn-sm sched-plist-add" data-act="prompt-add">
+                ${icon('plus', 14)}<span>${esc(t('schedules.promptAdd'))}</span>
+              </button>
+            </div>`
+          : `<div class="sched-plist-empty">
+              <span class="sched-plist-empty-icon" aria-hidden="true">${icon('sparkles', 21)}</span>
+              <div class="sched-plist-empty-title">${esc(t('schedules.promptListEmptyTitle'))}</div>
+              <div class="sched-plist-empty-text">${esc(t('schedules.promptListEmptyText'))}</div>
+              <button type="button" class="btn btn-secondary btn-sm" data-act="prompt-add">
+                ${icon('plus', 15)}<span>${esc(t('schedules.promptAdd'))}</span>
+              </button>
+            </div>`;
+        return `
+          <div class="sched-prompt-pane" data-prompt-pane="random">
+            <div class="sched-prompt-note">${icon('info', 13)}<span>${esc(t('schedules.promptRandomHint'))}</span></div>
+            ${body}
+          </div>`;
+      }
       const pUi = promptUi(form.mode);
+      const optional = pUi.optional ? ` <span class="optional">${esc(t('common.optional'))}</span>` : '';
+      return `
+        <div class="sched-prompt-pane" data-prompt-pane="fixed">
+          <div class="field">
+            <label class="field-label" for="sched-f-prompt">${esc(pUi.label)}${optional}</label>
+            <textarea class="textarea" id="sched-f-prompt" data-f="prompt" rows="3" placeholder="${esc(pUi.ph)}">${esc(form.prompt)}</textarea>
+            <div class="field-hint">${esc(pUi.hint)}</div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="sched-f-neg">${esc(t('schedules.fNegative'))} <span class="optional">${esc(t('common.optional'))}</span></label>
+            <textarea class="textarea sched-neg" id="sched-f-neg" data-f="negative" rows="2" placeholder="${esc(t('schedules.negativePh'))}">${esc(form.negative)}</textarea>
+            <div class="field-hint">${esc(t('schedules.negativeHint'))}</div>
+          </div>
+        </div>`;
+    }
+
+    function promptDialogBodyHtml(entry) {
+      const prompt = String(entry && entry.prompt != null ? entry.prompt : '');
+      const negative = String(entry && entry.negative_prompt != null ? entry.negative_prompt : '');
+      return `
+        <div class="sched-pd">
+          <div class="field">
+            <label class="field-label" for="sched-pd-prompt">${esc(t('schedules.fPrompt'))}</label>
+            <textarea class="textarea sched-pd-prompt" id="sched-pd-prompt" data-pd="prompt" rows="4" placeholder="${esc(t('schedules.promptPh'))}" data-autofocus>${esc(prompt)}</textarea>
+          </div>
+          <div class="field">
+            <label class="field-label" for="sched-pd-negative">${esc(t('schedules.fNegative'))} <span class="optional">${esc(t('common.optional'))}</span></label>
+            <textarea class="textarea sched-pd-neg" id="sched-pd-negative" data-pd="negative" rows="2" placeholder="${esc(t('schedules.negativePh'))}">${esc(negative)}</textarea>
+          </div>
+          <div class="field-error sched-pd-error" data-pd-error role="alert"></div>
+        </div>`;
+    }
+
+    function editorBodyHtml(form, settings, genOpen, loraOpen) {
       return `
         <div class="sched-form" novalidate>
           <div class="sched-form-error callout callout-danger hidden" role="alert" tabindex="-1">
@@ -1338,18 +1430,10 @@ export default {
             <div class="sched-when-body" data-when></div>
           </section>
 
-          <section class="sched-sec">
+          <section class="sched-sec" data-prompt-section>
             <div class="section-label">${esc(t('schedules.secPrompt'))}</div>
-            <div class="field">
-              <label class="field-label" for="sched-f-prompt" data-prompt-label>${esc(pUi.label)}${pUi.optional ? ` <span class="optional">${esc(t('common.optional'))}</span>` : ''}</label>
-              <textarea class="textarea" id="sched-f-prompt" data-f="prompt" rows="3" placeholder="${esc(pUi.ph)}">${esc(form.prompt)}</textarea>
-              <div class="field-hint" data-prompt-hint>${esc(pUi.hint)}</div>
-            </div>
-            <div class="field">
-              <label class="field-label" for="sched-f-neg">${esc(t('schedules.fNegative'))} <span class="optional">${esc(t('common.optional'))}</span></label>
-              <textarea class="textarea sched-neg" id="sched-f-neg" data-f="negative" rows="2" placeholder="${esc(t('schedules.negativePh'))}">${esc(form.negative)}</textarea>
-              <div class="field-hint">${esc(t('schedules.negativeHint'))}</div>
-            </div>
+            ${promptModeToggleHtml(form)}
+            <div class="sched-prompt-host" data-prompt-host>${promptPaneHtml(form)}</div>
           </section>
 
           <details class="sched-group sched-sec" data-group="gen" ${genOpen ? 'open' : ''}>
@@ -1708,6 +1792,7 @@ export default {
       const loraOpen = existing ? !form.useDefaultLoras : false;
       const selects = {};
       let saving = false;
+      let promptModal = null;
       const token = ++editorToken;
 
       const d = {
@@ -1737,7 +1822,16 @@ export default {
       const foot = handle.foot;
       const isCurrent = () => !destroyed && token === editorToken && handle.isOpen && drawer === d;
 
+      function closePromptModal() {
+        const m = promptModal;
+        promptModal = null;
+        if (m) {
+          try { m.close(); } catch { /* ignore */ }
+        }
+      }
+
       function cleanup() {
+        closePromptModal();
         for (const key of Object.keys(selects)) {
           try { selects[key]?.destroy?.(); } catch { /* ignore */ }
           delete selects[key];
@@ -1869,6 +1963,112 @@ export default {
         }
       }
 
+      function renderPromptSection() {
+        const host = qs('[data-prompt-host]', body);
+        if (!host) return;
+        host.innerHTML = promptPaneHtml(form);
+        host.classList.remove('is-invalid');
+        const active = form.promptMode === 'random' ? 'random' : 'fixed';
+        qsa('[data-prompt-mode]', body).forEach((b) => {
+          const on = b.dataset.promptMode === active;
+          b.classList.toggle('is-on', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+      }
+
+      function setPromptMode(next) {
+        const mode = next === 'random' ? 'random' : 'fixed';
+        if (form.promptMode === mode) return;
+        form.promptMode = mode;
+        renderPromptSection();
+      }
+
+      function removePromptAt(idx) {
+        if (!Array.isArray(form.promptList)) form.promptList = [];
+        if (!Number.isInteger(idx) || idx < 0 || idx >= form.promptList.length) return;
+        form.promptList.splice(idx, 1);
+        renderPromptSection();
+      }
+
+      function openPromptDialog(editIndex) {
+        if (promptModal) return;
+        const idx = Number.isInteger(editIndex) && editIndex >= 0 && editIndex < form.promptList.length ? editIndex : -1;
+        const editingEntry = idx >= 0;
+        const draft = editingEntry ? { ...form.promptList[idx] } : { prompt: '', negative_prompt: '' };
+        let handle = null;
+        handle = ui.showModal({
+          size: 'md',
+          className: 'sched-prompt-modal',
+          title: t(editingEntry ? 'schedules.promptDialogEditTitle' : 'schedules.promptDialogAddTitle'),
+          body: promptDialogBodyHtml(draft),
+          footer: `
+            <button type="button" class="btn btn-ghost" data-pd-act="cancel">${esc(t('common.action.cancel'))}</button>
+            <button type="button" class="btn btn-primary" data-pd-act="confirm">
+              ${icon(editingEntry ? 'check' : 'plus', 15)}<span>${esc(editingEntry ? t('common.action.save') : t('common.action.add'))}</span>
+            </button>`,
+          onClose: () => {
+            if (promptModal === handle) promptModal = null;
+          },
+          onMount: (h) => {
+            const promptEl = qs('[data-pd="prompt"]', h.body);
+            const negEl = qs('[data-pd="negative"]', h.body);
+            const errEl = qs('[data-pd-error]', h.body);
+            function clearPdError() {
+              promptEl?.classList.remove('is-invalid');
+              negEl?.classList.remove('is-invalid');
+              if (errEl) errEl.textContent = '';
+            }
+            function showPdError(message, field) {
+              clearPdError();
+              field?.classList.add('is-invalid');
+              if (errEl) errEl.textContent = message;
+              else ui.toast.error(message);
+              try { field?.focus({ preventScroll: true }); } catch { /* ignore */ }
+            }
+            function confirm() {
+              if (!handle.isOpen) return;
+              const prompt = String(promptEl?.value ?? '').trim();
+              const negative = String(negEl?.value ?? '').trim();
+              if (!prompt) {
+                showPdError(t('schedules.promptRequired'), promptEl);
+                return;
+              }
+              if (utf8Length(prompt) > MAX_PROMPT) {
+                showPdError(t('schedules.errPromptLong'), promptEl);
+                return;
+              }
+              if (utf8Length(negative) > MAX_PROMPT) {
+                showPdError(t('schedules.errPromptLong'), negEl);
+                return;
+              }
+              if (!Array.isArray(form.promptList)) form.promptList = [];
+              const entry = { prompt, negative_prompt: negative };
+              if (editingEntry) form.promptList[idx] = entry;
+              else form.promptList.push(entry);
+              promptModal = null;
+              handle.close(true);
+              renderPromptSection();
+            }
+            promptEl?.addEventListener('input', clearPdError);
+            negEl?.addEventListener('input', clearPdError);
+            h.foot.addEventListener('click', (event) => {
+              const btn = event.target instanceof Element ? event.target.closest('[data-pd-act]') : null;
+              if (!btn) return;
+              event.preventDefault();
+              if (btn.dataset.pdAct === 'cancel') handle.close(false);
+              else if (btn.dataset.pdAct === 'confirm') confirm();
+            });
+            promptEl?.addEventListener('keydown', (event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                confirm();
+              }
+            });
+          },
+        });
+        promptModal = handle;
+      }
+
       d.syncData = () => {
         if (!handle.isOpen) return;
         if (selects.model) selects.model.setOptions(modelOptions(form), form.modelId ?? '');
@@ -1889,7 +2089,7 @@ export default {
       function clearInvalid(el) {
         if (!el) return;
         el.classList?.remove('is-invalid');
-        const wrap = el.closest?.('.sched-days, .sched-cats, .sched-lora-list, .select');
+        const wrap = el.closest?.('.sched-days, .sched-prompt-host, .sched-lora-list, .select');
         wrap?.classList?.remove('is-invalid');
         if (wrap && wrap.classList.contains('select')) wrap.querySelector('.select-trigger')?.classList.remove('is-invalid');
       }
@@ -1946,18 +2146,8 @@ export default {
         });
         if (nextMode === 'once' && !isValidYmd(form.date)) form.date = isoDate(1);
         renderWhen();
-        const pUi = promptUi(nextMode);
-        const label = qs('[data-prompt-label]', body);
-        if (label) label.innerHTML = `${esc(pUi.label)}${pUi.optional ? ` <span class="optional">${esc(t('common.optional'))}</span>` : ''}`;
-        const ta = qs('#sched-f-prompt', body);
-        if (ta) {
-          ta.placeholder = pUi.ph;
-          clearInvalid(ta);
-        }
-        const hint = qs('[data-prompt-hint]', body);
-        if (hint) hint.textContent = pUi.hint;
+        renderPromptSection();
         clearInvalid(qs('.sched-days', body));
-        clearInvalid(qs('.sched-cats', body));
       }
 
       function toggleDay(n) {
@@ -1972,24 +2162,6 @@ export default {
           btn.setAttribute('aria-pressed', String(on));
         }
         clearInvalid(qs('.sched-days', body));
-      }
-
-      function toggleCategory(cat) {
-        if (!CATEGORIES.includes(cat)) return;
-        const set = new Set(form.categories);
-        if (set.has(cat)) set.delete(cat); else set.add(cat);
-        const extras = form.categories.filter((c) => !CATEGORIES.includes(c));
-        form.categories = [...CATEGORIES.filter((c) => set.has(c)), ...extras];
-        const btn = qsa('[data-cat]', body).find((b) => b.dataset.cat === cat);
-        const on = set.has(cat);
-        if (btn) {
-          btn.classList.toggle('active', on);
-          btn.setAttribute('aria-pressed', String(on));
-          btn.innerHTML = `${on ? icon('check', 12) : ''}<span>${esc(t(`common.category.${cat}`))}</span>`;
-        }
-        const hint = qs('[data-cat-hint]', body);
-        if (hint) hint.textContent = form.categories.length ? t('schedules.fCategoriesHintOn') : t('schedules.fCategoriesHintDefault');
-        clearInvalid(qs('.sched-cats', body));
       }
 
       function onBodyClick(event) {
@@ -2013,17 +2185,28 @@ export default {
           toggleDay(Number(dayBtn.dataset.day));
           return;
         }
-        const catBtn = target.closest('[data-cat]');
-        if (catBtn && body.contains(catBtn)) {
+        const pModeBtn = target.closest('[data-prompt-mode]');
+        if (pModeBtn && body.contains(pModeBtn)) {
           event.preventDefault();
-          toggleCategory(catBtn.dataset.cat);
+          setPromptMode(pModeBtn.dataset.promptMode);
           return;
         }
         const actBtn = target.closest('[data-act]');
-        if (actBtn && body.contains(actBtn) && actBtn.dataset.act === 'open-settings') {
+        if (!actBtn || !body.contains(actBtn)) return;
+        const act = actBtn.dataset.act;
+        if (act === 'open-settings') {
           event.preventDefault();
           teardownEditor();
           navigate('settings');
+        } else if (act === 'prompt-add') {
+          event.preventDefault();
+          openPromptDialog(null);
+        } else if (act === 'prompt-edit') {
+          event.preventDefault();
+          openPromptDialog(Number(actBtn.dataset.idx));
+        } else if (act === 'prompt-delete') {
+          event.preventDefault();
+          removePromptAt(Number(actBtn.dataset.idx));
         }
       }
 
@@ -2288,22 +2471,40 @@ export default {
           return invalid(t('schedules.errResolution'), height !== null ? heightEl : widthEl);
         }
 
+        const promptMode = form.promptMode === 'random' ? 'random' : 'fixed';
         const prompt = String(form.prompt ?? '').trim();
         const negative = String(form.negative ?? '').trim();
-        if (mode !== 'random' && mode !== 'seasonal' && !prompt) {
-          return invalid(t('schedules.errPromptRequired'), promptEl);
-        }
-        if (utf8Length(prompt) > MAX_PROMPT || utf8Length(negative) > MAX_PROMPT) {
-          return invalid(t('schedules.errPromptLong'), utf8Length(prompt) > MAX_PROMPT ? promptEl : negEl);
+        let promptOut = '';
+        let negativeOut = '';
+        const promptListOut = [];
+        if (promptMode === 'random') {
+          const hostEl = qs('[data-prompt-host]', body);
+          const list = Array.isArray(form.promptList) ? form.promptList : [];
+          if (!list.length) return invalid(t('schedules.errPromptListEmpty'), hostEl);
+          for (const entry of list) {
+            const entryPrompt = String(entry && entry.prompt != null ? entry.prompt : '').trim();
+            const entryNeg = String(entry && entry.negative_prompt != null ? entry.negative_prompt : '').trim();
+            if (!entryPrompt) return invalid(t('schedules.errPromptListEmpty'), hostEl);
+            if (utf8Length(entryPrompt) > MAX_PROMPT || utf8Length(entryNeg) > MAX_PROMPT) {
+              return invalid(t('schedules.errPromptLong'), hostEl);
+            }
+            promptListOut.push({ prompt: entryPrompt, negative_prompt: entryNeg });
+          }
+        } else {
+          if (mode !== 'seasonal' && !prompt) {
+            return invalid(t('schedules.errPromptRequired'), promptEl);
+          }
+          if (utf8Length(prompt) > MAX_PROMPT || utf8Length(negative) > MAX_PROMPT) {
+            return invalid(t('schedules.errPromptLong'), utf8Length(prompt) > MAX_PROMPT ? promptEl : negEl);
+          }
+          promptOut = prompt;
+          negativeOut = negative;
         }
 
         const timeOut = (mode === 'interval' || mode === 'random')
           ? (isValidHhmm(normalizeTime(form.time)) ? normalizeTime(form.time) : '09:00')
           : timeNorm;
         const seasonOut = SEASONS.includes(form.season) ? form.season : 'auto';
-        const categoriesOut = mode === 'random'
-          ? [...form.categories]
-          : [...(form.origCategories || [])];
         const modelId = form.modelId ? String(form.modelId) : null;
         const applyTarget = WALLPAPER_TARGETS.includes(form.applyTarget) ? form.applyTarget : 'desktop';
 
@@ -2313,7 +2514,7 @@ export default {
           weekdays: weekdaysOut,
           season: seasonOut,
           interval_minutes: intervalValue,
-          categories: categoriesOut,
+          prompt_list: promptListOut,
           quiet: Boolean(form.quiet),
           apply_wallpaper: Boolean(form.apply),
           wallpaper_target: applyTarget,
@@ -2323,7 +2524,6 @@ export default {
           seed,
           cfg_scale: cfg,
           sampler,
-          custom_prompt: mode === 'random' ? (prompt || null) : null,
           backend,
           model_id: modelId,
           loras,
@@ -2339,8 +2539,8 @@ export default {
           name,
           mode,
           enabled: Boolean(form.enabled),
-          prompt: mode === 'random' ? '' : prompt,
-          negative_prompt: negative,
+          prompt: promptOut,
+          negative_prompt: negativeOut,
           params,
           next_run_at: existing ? (existing.next_run_at ?? null) : null,
           last_run_at: existing ? (existing.last_run_at ?? null) : null,

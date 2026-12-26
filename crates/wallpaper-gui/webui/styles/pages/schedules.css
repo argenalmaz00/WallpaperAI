@@ -698,27 +698,6 @@
   border-color: var(--danger);
 }
 
-.sched-cats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  border-radius: 10px;
-}
-
-.sched-cat {
-  height: 30px;
-  padding: 0 10px;
-}
-
-.sched-cat .icon {
-  flex: none;
-}
-
-.sched-cats.is-invalid .sched-cat {
-  border-color: var(--danger);
-}
-
 .sched-every-hint {
   display: inline-flex;
   align-items: center;
@@ -752,6 +731,275 @@
 
 .sched-form .textarea.sched-neg {
   min-height: 60px;
+}
+
+/* Prompt mode toggle + random prompt list */
+.sched-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+
+.sched-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-1) ease, color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+
+.sched-seg-btn .icon {
+  flex: none;
+  color: var(--text-3);
+  transition: color var(--dur-1) ease;
+}
+
+.sched-seg-btn:hover {
+  color: var(--text);
+}
+
+.sched-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.sched-seg-btn.is-on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+.sched-seg-btn.is-on[data-prompt-mode="fixed"] .icon {
+  color: var(--accent);
+}
+
+.sched-seg-btn.is-on[data-prompt-mode="random"] .icon {
+  color: var(--iris);
+}
+
+.sched-prompt-host {
+  min-width: 0;
+}
+
+.sched-prompt-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sched-prompt-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--iris-soft);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.sched-prompt-note .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--iris);
+}
+
+.sched-plist-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 22px 18px 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+  min-width: 0;
+  transition: border-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+
+.sched-plist-empty-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: var(--iris-soft);
+  color: var(--iris);
+}
+
+.sched-plist-empty-title {
+  margin-top: 12px;
+  font-size: var(--fs-md);
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.sched-plist-empty-text {
+  margin-top: 4px;
+  max-width: 40ch;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.sched-plist-empty .btn {
+  margin-top: 14px;
+}
+
+.sched-plist {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sched-plist-count {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sched-plist-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sched-plist-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+  transition: border-color var(--dur-1) ease, box-shadow var(--dur-1) ease;
+}
+
+.sched-plist-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-1);
+}
+
+.sched-plist-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--iris-soft);
+  color: var(--iris);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.sched-plist-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sched-plist-prompt {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.sched-plist-neg {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.sched-plist-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: -2px;
+}
+
+.sched-plist-del:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.sched-plist-add {
+  margin-top: 2px;
+}
+
+.sched-prompt-host.is-invalid .sched-plist-empty {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.sched-prompt-host.is-invalid .sched-plist-count {
+  color: var(--danger);
+}
+
+.sched-prompt-host.is-invalid .sched-plist-card {
+  border-color: var(--danger);
+}
+
+/* Add / edit prompt dialog */
+.sched-pd {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.sched-pd .field {
+  gap: 6px;
+}
+
+.sched-pd .textarea {
+  min-height: 98px;
+}
+
+.sched-pd .textarea.sched-pd-neg {
+  min-height: 64px;
+}
+
+.sched-pd-error:empty {
+  display: none;
 }
 
 /* Collapsible groups (Generation, LoRA) */
@@ -1302,6 +1550,29 @@
     width: 36px;
     padding: 0;
   }
+
+  .sched-seg-btn {
+    padding: 0 9px;
+  }
+
+  .sched-plist-empty {
+    padding: 18px 14px 16px;
+  }
+
+  .sched-plist-card {
+    gap: 8px;
+    padding: 9px 7px 9px 9px;
+  }
+
+  .sched-plist-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+  }
+
+  .sched-prompt-modal {
+    padding: 14px;
+  }
 }
 
 /* Reduced motion for interactive transforms */
@@ -1313,7 +1584,11 @@
   .sched-day,
   .sched-lora-row,
   .sched-group-chev,
-  .sched-lora-box {
+  .sched-lora-box,
+  .sched-seg-btn,
+  .sched-seg-btn .icon,
+  .sched-plist-empty,
+  .sched-plist-card {
     transition: none;
   }
 }

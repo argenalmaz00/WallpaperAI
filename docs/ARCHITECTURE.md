@@ -32,7 +32,7 @@ client. Closing the GUI never stops a running job.
 | `wallpaper-core` | library | Shared types (`Job`, `GenerationParams`, `Schedule`, `Settings`, `ModelRecord`, `HistoryRecord`, ...), path resolution, settings persistence, SQLite database, system metrics. |
 | `wallpaper-ipc` | library + `examples/wai-cli.rs` | Length-prefixed JSON protocol types, named-pipe server/client transport with pipe ACL, diagnostic CLI. |
 | `wallpaper-inference` | `WallpaperAIInferenceWorker.exe` | `stable-diffusion.dll` FFI (`libloading`), engine abstraction, worker event loop, device/model probes, Windows process priority handling for quiet mode. |
-| `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, random, interval), seasonal prompts, random category prompts. |
+| `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, random, interval), seasonal prompts, per-schedule prompt selection (fixed prompt or random prompt list with entry negative prompts). |
 | `wallpaper-service` | `WallpaperAIService.exe` | SCM service + `--console` mode, IPC server dispatch, job runner/queue, worker supervisor, scheduler loop, idle-generation loop, rotating logs, agent action queue. |
 | `wallpaper-agent` | `WallpaperAIUserAgent.exe` | Per-user interactive-session process: wallpaper application (`SystemParametersInfoW`), tray icon/menu, autostart via Run key, forwards tray actions to GUI/service. |
 | `wallpaper-gui` | `WallpaperAI.exe` | Tauri 2 + WebView2 GUI; static ES-module frontend in `crates/wallpaper-gui/webui` embedded into the binary. All data comes from the service over IPC. Single-instance mutex and activation events. |
@@ -361,7 +361,9 @@ inference, or cloud API is part of the product.
   - **Schedules** — list of schedules with enable switch, next/last run,
     pause/resume all, run now, and a right-side drawer editor covering all six
     modes (`once`, `daily`, `weekly`, `seasonal`, `random`, `interval`) with
-    date, time and weekday controls, prompt / negative prompt, parameter
+    date, time and weekday controls, prompt choice for every mode (fixed
+    prompt / negative prompt or a per-schedule random prompt list whose entries
+    each have a required prompt and optional negative prompt), parameter
     overrides, model/backend/LoRA overrides and launch conditions (idle, lock,
     CPU/RAM thresholds, quiet mode, apply wallpaper).
   - **Activity** — Overview (service, worker, scheduler and agent status, job
@@ -414,11 +416,26 @@ inference, or cloud API is part of the product.
 
 - `wallpaper-scheduler` computes `next_run` in local time from the stored
   `Schedule` fields (`mode`, time, date, weekday mask, interval, season,
-  category/custom prompt, quiet, apply, enabled).
+  quiet, apply, enabled). Prompt resolution is independent of the timing mode:
+  when `params.prompt_list` is non-empty one valid entry is picked uniformly
+  at random together with its `negative_prompt`; otherwise the fixed
+  `Schedule.prompt` is used (except a `seasonal` schedule with an empty fixed
+  prompt, which uses the built-in seasonal prompt for its season/hemisphere).
 - Modes: `once` (specific date and time), `daily`, `weekly`, `seasonal`
   (auto season from calendar/hemisphere or forced season), `random`
-  (interval + optional category/custom prompt, uses random built-in prompts),
+  (interval-based timing mode without built-in prompt categories),
   `interval` (every N minutes). Random/interval jobs default to quiet mode.
+- Prompt choice applies to every timing mode: a fixed prompt / negative
+  prompt, or a non-empty `params.prompt_list` of
+  `SchedulePrompt { prompt, negative_prompt }` entries. Every entry prompt
+  must be non-empty (trimmed) and prompt/negative prompt values are capped at
+  8000 UTF-8 bytes; an empty fixed prompt is rejected for every mode except
+  `seasonal` (which keeps the built-in seasonal prompt fallback). `random`
+  mode with neither a fixed prompt nor a list entry is therefore invalid.
+  Negative prompt precedence per run: chosen entry negative (non-empty
+  trimmed) > schedule negative (non-empty trimmed) > global
+  `settings.negative_prompt`. Idle/lock background triggers (no schedule) use
+  the fixed global `settings.prompt` / `settings.negative_prompt`.
 - `RunScheduleNow` enqueues immediately without changing the next scheduled
   run. `PauseScheduling` stops automatic enqueueing while manual generation and
   manual run-now still work.
@@ -471,6 +488,13 @@ inference, or cloud API is part of the product.
   `default_loras`, `auto_fit_desktop`, `upscale_to_desktop`,
   `lock_generation_enabled`, `copy_imports_to_library` defaulting to `true`,
   `language` defaulting to `auto`, and `history_limit` defaulting to `100`).
+  Legacy schedule `params_json` keys `categories` and `custom_prompt` are
+  read only for migration (`Schedule::normalize_legacy_prompts` runs on DB
+  load and before schedule save: `custom_prompt` becomes the fixed prompt,
+  `custom:` category entries become `prompt_list` entries, built-in category
+  names are dropped, and both legacy keys are never serialized back). Legacy
+  settings keys `random_categories` / `random_custom_prompts` are ignored on
+  load and disappear on the next save.
 - History records store prompt, negative prompt, parameters, output path,
   status, backend, elapsed time and timestamps. Deleting history can optionally
   delete the image file; retention pruning also removes old history rows and

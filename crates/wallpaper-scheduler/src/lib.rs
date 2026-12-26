@@ -1,10 +1,11 @@
-//! Pure scheduling logic: next-run computation, seasonal prompts and random
-//! prompt selection. No I/O happens here so everything is unit testable.
+//! Pure scheduling logic: next-run computation, seasonal prompts and
+//! per-schedule prompt selection. No I/O happens here so everything is unit
+//! testable.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
 use rand::seq::SliceRandom;
 use rand::Rng;
-use wallpaper_core::{RandomPrompt, Schedule};
+use wallpaper_core::Schedule;
 
 /// Compute the next execution time of `schedule` after `now`.
 ///
@@ -156,124 +157,59 @@ pub fn seasonal_prompt(season: &str, hemisphere: &str) -> &'static str {
     }
 }
 
-/// Resolve the prompt used for a schedule run.
-pub fn schedule_prompt(schedule: &Schedule, hemisphere: &str, rng: &mut impl Rng) -> String {
+/// Prompt and optional negative prompt resolved for a single schedule run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptPick {
+    pub prompt: String,
+    pub negative_prompt: String,
+}
+
+/// Resolve the prompt pair used for a schedule run.
+///
+/// - A non-empty `params.prompt_list` takes precedence for every timing mode:
+///   one entry with a non-empty trimmed prompt is picked uniformly at random
+///   and its prompt/negative prompt are returned (both trimmed). Blank entries
+///   are ignored defensively; if none are valid the rules below apply.
+/// - A seasonal schedule with an empty fixed prompt uses the built-in seasonal
+///   prompt for the schedule's season (or the current season) and hemisphere.
+/// - Otherwise the schedule's fixed `prompt` is used with an empty negative
+///   override (the schedule/global negative prompt is applied by the caller).
+pub fn pick_schedule_prompt(
+    schedule: &Schedule,
+    hemisphere: &str,
+    rng: &mut impl Rng,
+) -> PromptPick {
     let params = &schedule.params;
-    if schedule.mode == "random" {
-        if let Some(custom) = params.custom_prompt.as_ref().filter(|p| !p.trim().is_empty()) {
-            return custom.clone();
-        }
-        let custom: Vec<RandomPrompt> = params
-            .categories
-            .iter()
-            .filter(|c| c.starts_with("custom:"))
-            .map(|c| RandomPrompt {
-                category: c.clone(),
-                prompt: c.trim_start_matches("custom:").to_string(),
-            })
-            .collect();
-        return random_prompt(&params.categories, &custom, rng);
+    let candidates: Vec<_> = params
+        .prompt_list
+        .iter()
+        .filter(|entry| !entry.prompt.trim().is_empty())
+        .collect();
+    if let Some(entry) = candidates.choose(rng) {
+        return PromptPick {
+            prompt: entry.prompt.trim().to_string(),
+            negative_prompt: entry.negative_prompt.trim().to_string(),
+        };
     }
     if schedule.mode == "seasonal" && schedule.prompt.trim().is_empty() {
         let season = match params.season.as_str() {
             "spring" | "summer" | "autumn" | "winter" => params.season.clone(),
             _ => current_season(Local::now().date_naive()).0.to_string(),
         };
-        return seasonal_prompt(&season, hemisphere).to_string();
+        return PromptPick {
+            prompt: seasonal_prompt(&season, hemisphere).to_string(),
+            negative_prompt: String::new(),
+        };
     }
-    schedule.prompt.clone()
+    PromptPick {
+        prompt: schedule.prompt.clone(),
+        negative_prompt: String::new(),
+    }
 }
 
-/// Pick a random prompt from the built-in category prompts.
-pub fn random_prompt(
-    categories: &[String],
-    custom: &[RandomPrompt],
-    rng: &mut impl Rng,
-) -> String {
-    let mut pool: Vec<String> = Vec::new();
-    for c in categories {
-        if c.starts_with("custom:") {
-            pool.push(c.trim_start_matches("custom:").to_string());
-            continue;
-        }
-        if let Some(list) = category_prompts(c) {
-            pool.extend(list.iter().map(|s| s.to_string()));
-        }
-    }
-    pool.extend(custom.iter().map(|c| c.prompt.clone()));
-    if pool.is_empty() {
-        pool.extend(
-            category_prompts("Nature")
-                .unwrap_or(&[])
-                .iter()
-                .map(|s| s.to_string()),
-        );
-    }
-    pool.choose(rng).cloned().unwrap_or_else(|| {
-        "Beautiful natural landscape, cinematic lighting, ultra detailed photography".to_string()
-    })
-}
-
-/// Built-in prompt collection per category.
-pub fn category_prompts(category: &str) -> Option<&'static [&'static str]> {
-    let list: &'static [&'static str] = match category {
-        "Nature" => &[
-            "Misty pine forest at dawn, sunbeams through the trees, ultra detailed photography",
-            "Wild river valley with green hills, dramatic clouds, golden hour, ultra detailed",
-            "Lavender field at sunset, warm light, distant mountains, ultra detailed photography",
-            "Tropical waterfall in a jungle, turquoise pool, lush foliage, ultra detailed",
-        ],
-        "Mountains" => &[
-            "Snowy mountain peak above a sea of clouds at sunrise, ultra detailed landscape",
-            "Alpine lake reflecting jagged peaks, clear water, morning light, ultra detailed",
-            "Rocky mountain ridge in autumn, low clouds, dramatic light, ultra detailed",
-            "Mountain road winding through a valley, morning fog, cinematic, ultra detailed",
-        ],
-        "Cities" => &[
-            "Night city skyline with lights reflecting in the river, long exposure, ultra detailed",
-            "Rainy street in an old European city, warm shop windows, reflections, ultra detailed",
-            "Tokyo crossing at night, neon signs, motion blur, cinematic photography",
-            "Quiet canal houses at blue hour, calm water, warm windows, ultra detailed",
-        ],
-        "Cars" => &[
-            "Black sports car on a mountain road at sunset, low angle, cinematic lighting",
-            "Classic muscle car in a neon lit garage, wet concrete, reflections, ultra detailed",
-            "Off road SUV on a desert trail, dust in the air, golden hour, ultra detailed",
-            "Electric concept car in a minimalist studio, soft reflections, ultra detailed",
-        ],
-        "Cyberpunk" => &[
-            "Cyberpunk alley in the rain, neon signs, holographic ads, cinematic, ultra detailed",
-            "Futuristic city above the clouds, flying vehicles, purple sky, ultra detailed",
-            "Cyberpunk street market at night, glowing stalls, dense atmosphere, ultra detailed",
-            "Neon lit rooftop overlooking a megacity, fog, cinematic lighting, ultra detailed",
-        ],
-        "Space" => &[
-            "Nebula with vivid colors and dense star fields, deep space, ultra detailed",
-            "Ringed planet seen from a moon, ice geysers, dramatic light, ultra detailed",
-            "Astronaut floating above Earth at night, city lights below, ultra detailed",
-            "Spiral galaxy seen through a telescope, dust lanes, deep space, ultra detailed",
-        ],
-        "Minimalism" => &[
-            "Minimalist beige wall with a single plant shadow, soft light, ultra clean composition",
-            "Single white staircase on a concrete wall, geometric shadows, minimalist photography",
-            "Calm sea horizon in pastel colors, minimal composition, soft gradient",
-            "One chair in an empty bright room, long shadow, minimalist photography",
-        ],
-        "Anime" => &[
-            "Anime style girl on a rooftop at sunset, city below, warm colors, detailed background",
-            "Anime landscape with a train crossing a green valley, clouds, detailed background",
-            "Anime style night street with lanterns, rain, reflections, detailed background",
-            "Anime style sky with huge clouds above a small town, summer, detailed background",
-        ],
-        "Abstract" => &[
-            "Abstract flowing shapes in deep purple and gold, smooth gradients, ultra detailed render",
-            "Liquid metal waves, iridescent reflections, dark background, 3d render",
-            "Geometric paper layers with soft shadows, pastel palette, minimalist render",
-            "Glowing particles forming a wave, dark background, cinematic, 3d render",
-        ],
-        _ => return None,
-    };
-    Some(list)
+/// Resolve the prompt text used for a schedule run.
+pub fn schedule_prompt(schedule: &Schedule, hemisphere: &str, rng: &mut impl Rng) -> String {
+    pick_schedule_prompt(schedule, hemisphere, rng).prompt
 }
 
 /// Conditions that must be satisfied before a background/scheduled job may be
@@ -448,22 +384,94 @@ mod tests {
     }
 
     #[test]
-    fn random_prompt_is_from_selected_category() {
+    fn fixed_prompt_is_used_for_daily_and_random_modes_without_a_list() {
+        use wallpaper_core::SchedulePrompt;
         let mut rng = rand::thread_rng();
-        let cats = vec!["Space".to_string()];
-        for _ in 0..20 {
-            let p = random_prompt(&cats, &[], &mut rng);
-            assert!(category_prompts("Space").unwrap().contains(&p.as_str()));
-        }
+        let daily = schedule("daily");
+        let pick = pick_schedule_prompt(&daily, "north", &mut rng);
+        assert_eq!(pick.prompt, "p");
+        assert_eq!(pick.negative_prompt, "");
+        assert_eq!(schedule_prompt(&daily, "north", &mut rng), "p");
+
+        let mut random = schedule("random");
+        random.params.interval_minutes = 60;
+        // Legacy fields are never consulted even if someone constructs them.
+        random.params.custom_prompt = Some("legacy custom".into());
+        random.params.categories = vec!["Space".into(), "custom:legacy".into()];
+        random.params.prompt_list = vec![SchedulePrompt { prompt: "  ".into(), negative_prompt: "x".into() }];
+        let pick = pick_schedule_prompt(&random, "north", &mut rng);
+        assert_eq!(pick.prompt, "p");
+        assert_eq!(pick.negative_prompt, "");
     }
 
     #[test]
-    fn custom_prompt_wins_for_random_mode() {
-        let mut s = schedule("random");
-        s.params.interval_minutes = 60;
-        s.params.custom_prompt = Some("my custom prompt".into());
+    fn single_entry_prompt_list_returns_entry_prompt_and_negative() {
+        use wallpaper_core::SchedulePrompt;
+        let mut s = schedule("daily");
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "  misty valley  ".into(),
+            negative_prompt: "  blurry  ".into(),
+        }];
         let mut rng = rand::thread_rng();
-        assert_eq!(schedule_prompt(&s, "north", &mut rng), "my custom prompt");
+        let pick = pick_schedule_prompt(&s, "north", &mut rng);
+        assert_eq!(pick.prompt, "misty valley");
+        assert_eq!(pick.negative_prompt, "blurry");
+        assert_eq!(schedule_prompt(&s, "north", &mut rng), "misty valley");
+    }
+
+    #[test]
+    fn multi_entry_prompt_list_picks_entries_with_their_negative_prompt() {
+        use wallpaper_core::SchedulePrompt;
+        let mut s = schedule("random");
+        s.params.interval_minutes = 30;
+        s.params.prompt_list = vec![
+            SchedulePrompt { prompt: "first".into(), negative_prompt: "neg one".into() },
+            SchedulePrompt { prompt: "   ".into(), negative_prompt: "ignored".into() },
+            SchedulePrompt { prompt: "second".into(), negative_prompt: String::new() },
+        ];
+        let mut rng = rand::thread_rng();
+        let mut seen_first = false;
+        let mut seen_second = false;
+        for _ in 0..200 {
+            let pick = pick_schedule_prompt(&s, "north", &mut rng);
+            match pick.prompt.as_str() {
+                "first" => {
+                    assert_eq!(pick.negative_prompt, "neg one");
+                    seen_first = true;
+                }
+                "second" => {
+                    assert_eq!(pick.negative_prompt, "");
+                    seen_second = true;
+                }
+                other => panic!("unexpected prompt picked: {other}"),
+            }
+        }
+        assert!(seen_first && seen_second, "both valid entries should be reachable");
+    }
+
+    #[test]
+    fn seasonal_prompt_falls_back_only_with_empty_fixed_prompt() {
+        use wallpaper_core::SchedulePrompt;
+        let mut rng = rand::thread_rng();
+        let mut s = schedule("seasonal");
+        s.prompt.clear();
+        s.params.season = "winter".into();
+        let pick = pick_schedule_prompt(&s, "north", &mut rng);
+        assert_eq!(pick.prompt, seasonal_prompt("winter", "north"));
+        assert_eq!(pick.negative_prompt, "");
+        assert_ne!(
+            schedule_prompt(&s, "north", &mut rng),
+            schedule_prompt(&s, "south", &mut rng)
+        );
+
+        // A prompt list still wins over the seasonal fallback.
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "list entry".into(),
+            negative_prompt: "list negative".into(),
+        }];
+        let pick = pick_schedule_prompt(&s, "north", &mut rng);
+        assert_eq!(pick.prompt, "list entry");
+        assert_eq!(pick.negative_prompt, "list negative");
     }
 
     #[test]

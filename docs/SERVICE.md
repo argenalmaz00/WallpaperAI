@@ -208,7 +208,11 @@ whether the user is present:
   spacing; `source = "idle"`). Lock generation (`lock_generation_enabled`)
   fires on an unlocked→locked transition in the presence snapshot, after the
   same checks except idle time, retries while locked, and has a 5-minute
-  cooldown (`source = "lock"`). Schedules additionally evaluate their own
+  cooldown (`source = "lock"`). Both triggers enqueue quiet jobs using the
+  fixed global `settings.prompt` / `settings.negative_prompt` (with the
+  built-in default landscape prompt only when `settings.prompt` is blank);
+  they never use a schedule's random prompt list. Schedules additionally
+  evaluate their own
   `require_idle` / `min_idle_minutes` / `require_locked` / `max_cpu_percent` /
   `min_free_ram_mb` conditions (see `docs/ARCHITECTURE.md` and
   `docs/IPC_PROTOCOL.md`).

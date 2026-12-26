@@ -66,8 +66,21 @@ Two local-only protocols exist. Neither binds a network socket.
 Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 `invalid_request`, `not_found`, `busy`, `model_error`.
 
-### Schema extensions for LoRA, desktop fit, per-schedule options and run conditions
+### Schema extensions for LoRA, desktop fit, per-schedule prompts/options and run conditions
 
+- Per-schedule prompts: `Schedule.prompt` / `Schedule.negative_prompt` hold the
+  fixed prompt pair; `ScheduleParams.prompt_list: Vec<SchedulePrompt>` (default
+  empty) holds a per-schedule random prompt list with
+  `SchedulePrompt { prompt, negative_prompt }` (both strings, default empty;
+  `prompt` is required when listed). For every timing mode, one valid entry is
+  picked uniformly at random per run with its `negative_prompt` (non-empty
+  trimmed) taking precedence over the schedule then the global negative
+  prompt. Legacy `ScheduleParams.categories` / `custom_prompt` keys are read
+  only for deserializing old rows (normalized on DB load and schedule save;
+  `custom_prompt` becomes the fixed prompt, `custom:` categories become
+  `prompt_list` entries, built-in categories are dropped) and are never
+  written back. Legacy `Settings.random_categories` /
+  `random_custom_prompts` keys are ignored on load and omitted on save.
 - Extension fields (all optional/serde-defaulted so older payloads stay
   valid): `GenerationParams` adds `loras: Vec<LoraRef { lora_id, path, weight }>`,
   `use_model_loras: bool` (default `false`; when `true` the service merges the
@@ -100,7 +113,13 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 - The service rejects a `GENERATE_IMAGE` whose LoRA id is not in the library,
   whose LoRA file is missing, or whose `fit_to_desktop` target cannot be
   resolved; `ScheduleParams` are validated on create/update (`backend` value,
-  LoRA count/weights, CPU range 0–100, idle minutes ≥ 1).
+  LoRA count/weights, CPU range 0–100, idle minutes ≥ 1; every prompt-list
+  entry needs a non-empty prompt and all prompts/negative prompts are limited
+  to 8000 UTF-8 bytes; with an empty prompt list a fixed prompt is required
+  for all modes except `seasonal`, which may stay empty for the built-in
+  seasonal prompt — so `random` mode with an empty prompt and an empty list is
+  rejected). Schedule create/update responses return the normalized schedules
+  without legacy prompt fields.
 
 ### Agent polling and wallpaper actions
 

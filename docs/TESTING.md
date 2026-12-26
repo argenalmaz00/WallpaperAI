@@ -13,22 +13,25 @@ cargo test -p wallpaper-gui --bin WallpaperAI
 ```
 
 `wallpaper-core` covers settings/defaults and the resource fields, CPU core
-mask parsing/formatting, quiet core selection, loading old settings files,
-`default_loras` sanitisation, `language`/`history_limit` sanitisation, LoRA CRUD
-in SQLite, old schedule params and `prune_history` (14 tests);
-`wallpaper-inference` covers `plan_fit` (downscale, native crop without
-upscaling, no upscale for larger sources) and the Lanczos3 desktop fit (5
-tests); `wallpaper-scheduler` covers next-run computation, seasonal/random
-prompt selection and `evaluate_conditions` (14 tests); the service binary tests
-cover backend-monitor helpers (2 tests), `schedule_params` per-schedule
-backend/model/LoRA/condition overrides + schedule validation (3 tests) and
-runner/state logic including worker restart, VRAM precheck and notification
-selection (11 tests total); the GUI binary tests (11 tests) cover LoRA
-selection/weight helpers, desktop-matched generation defaults, generate-form
-parameter building, language resolution (`i18n::tests::*`), settings form
-`language`/`history_limit` validation and localized image-details text. The
-workspace test run has 65 tests (agent 10, core 14, GUI 11, inference 5,
-scheduler 14, service 11).
+mask parsing/formatting, quiet core selection, loading old settings files
+(including ignoring legacy `random_categories` / `random_custom_prompts` keys
+and dropping them on save), `default_loras` sanitisation,
+`language`/`history_limit` sanitisation, LoRA/model binding CRUD in SQLite,
+old schedule params, legacy random schedule prompt migration
+(`custom_prompt`/`categories` → fixed prompt or `prompt_list`, legacy keys
+never serialized back), schedule prompt-list validation and `prune_history`
+(22 tests); `wallpaper-inference` covers `plan_fit` (downscale, native crop
+without upscaling, no upscale for larger sources) and the Lanczos3 desktop fit
+(5 tests); `wallpaper-ipc` covers protocol/transport helpers (3 tests);
+`wallpaper-scheduler` covers next-run computation, seasonal fallback and
+fixed/random prompt-list selection with entry negative prompts plus
+`evaluate_conditions` (16 tests); the service binary tests cover
+backend-monitor helpers (2 tests), `schedule_params` per-schedule
+backend/model/LoRA/condition overrides and negative prompt precedence
+(entry > schedule > global), schedule validation and runner/state logic
+including worker restart, VRAM precheck and notification selection (22 tests).
+The workspace test run has 78 tests (agent 10, core 22, inference 5, IPC 3,
+scheduler 16, service 22).
 
 On this machine `cargo test --workspace --lib` first failed with
 `LNK1181: cannot open input file "wtsapi32.lib"` because the selected Windows
@@ -663,11 +666,21 @@ switched in Settings → Language):
   mode-specific fields appear as expected (Once: date + time; Daily: time;
   Weekly: weekdays + time; Seasonal: time + season; Interval/Random: interval)
   and that model/backend/LoRA rows fit at both widths.
+- **Prompt choice (all modes):** for Daily and Random (and a spot check in
+  another mode) switch between the fixed prompt and the random prompt list;
+  add, edit and remove list entries with their own optional negative prompts,
+  save, reopen and verify `prompt` / `negative_prompt` or `params.prompt_list`
+  in the isolated DB/CLI; submitting an empty list or a blank entry is blocked
+  client-side and the backend rejects a schedule with an empty list plus empty
+  prompt (except seasonal fixed-empty fallback). Legacy schedules with
+  `custom_prompt` / `custom:` categories appear migrated after load, and legacy
+  DB fields disappear from `params_json` after saving.
 - **Cancel creation (no DB change):** open `New schedule`, fill a draft, close
   via `Cancel` and via the `X`; the dialog closes, the schedule list and the
   `schedules` table in `wallpaper.db` remain unchanged.
 - **Create schedule:** create a schedule with non-default fields (mode,
-  prompt/negative prompt, size/steps, backend/model/LoRA, conditions) via
+  prompt/negative prompt or prompt list with per-entry negative prompts,
+  size/steps, backend/model/LoRA, conditions) via
   `Create schedule`; the dialog closes, the list refreshes, a toast appears,
   and the new row's fields in the isolated DB and `wai-cli` schedule listing
   match what was entered.

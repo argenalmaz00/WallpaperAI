@@ -39,7 +39,7 @@ register('settings', {
     subGeneration: 'Default prompt, sampling, compute engine and image size.',
     subWallpaper: 'How images are applied, fitted and rotated on your desktop.',
     subPerformance: 'CPU usage, priority and quiet mode limits.',
-    subBackground: 'Idle and lock triggers, power rules and random prompts.',
+    subBackground: 'Idle and lock triggers and power rules.',
     subStorage: 'Folders, history size and import behaviour.',
     subAdvanced: 'VAE weights, seasons and automation.',
     subAbout: 'Version, logs and data folders.',
@@ -190,7 +190,7 @@ register('settings', {
     subGeneration: 'Промпт по умолчанию, сэмплирование, движок и размер изображения.',
     subWallpaper: 'Как изображения применяются, вписываются и сменяются на рабочем столе.',
     subPerformance: 'Нагрузка на процессор, приоритет и ограничения тихого режима.',
-    subBackground: 'Запуск по простою и блокировке, питание и случайные промпты.',
+    subBackground: 'Запуск по простою и блокировке и правила питания.',
     subStorage: 'Папки, размер истории и поведение при импорте.',
     subAdvanced: 'VAE, сезоны и автоматизация.',
     subAbout: 'Версия, журналы и папки с данными.',
@@ -630,21 +630,6 @@ register('settings', {
     awayMinutes: 'Away after',
     awayMinutesHint: 'Minutes without input before you count as away.',
     awayMinutesTip: 'When you are away or the desktop is locked, background jobs temporarily ignore quiet mode and run at full power after the usual checks. 1–240 minutes.',
-    randomGroup: 'Random prompts',
-    randomGroupSub: 'Used by schedules in Random mode and by idle or lock generations.',
-    catsTitle: 'Categories',
-    catsAria: 'Random prompt categories',
-    catsTip: 'Random schedules draw prompts from the selected categories. If you clear them all, the service restores all nine when you save.',
-    catsNone: 'None selected — all nine categories will be used after saving.',
-    catsCount: 'Selected: {count} of 9',
-    customTitle: 'Custom prompts',
-    customTip: 'Extra prompts added to the random pool alongside the category prompts.',
-    customHint: 'Saved with your settings and used whenever random prompts are drawn.',
-    customEmpty: 'No custom prompts yet.',
-    customPlaceholder: 'Describe a scene to add…',
-    customRemove: 'Remove prompt',
-    customRequired: 'Enter a prompt first.',
-    customAria: 'New custom prompt',
 
     // Storage
     foldersGroup: 'Folders',
@@ -767,21 +752,6 @@ register('settings', {
     awayMinutes: 'Считать отошедшим через',
     awayMinutesHint: 'Минут без ввода, после которых вы считаетесь отошедшим.',
     awayMinutesTip: 'Когда вы отошли или рабочий стол заблокирован, фоновые задачи временно игнорируют тихий режим и после обычных проверок получают полную мощность. 1–240 минут.',
-    randomGroup: 'Случайные промпты',
-    randomGroupSub: 'Используются расписаниями в случайном режиме, а также генерациями при простое и блокировке.',
-    catsTitle: 'Категории',
-    catsAria: 'Категории случайных промптов',
-    catsTip: 'Случайные расписания берут промпты из выбранных категорий. Если снять все, служба восстановит все девять при сохранении.',
-    catsNone: 'Ничего не выбрано — после сохранения будут использоваться все девять категорий.',
-    catsCount: 'Выбрано: {count} из 9',
-    customTitle: 'Свои промпты',
-    customTip: 'Дополнительные промпты, которые добавляются к промптам категорий в случайном пуле.',
-    customHint: 'Сохраняются в настройках и используются при каждом случайном выборе промпта.',
-    customEmpty: 'Своих промптов пока нет.',
-    customPlaceholder: 'Опишите сцену, чтобы добавить…',
-    customRemove: 'Удалить промпт',
-    customRequired: 'Сначала введите промпт.',
-    customAria: 'Новый свой промпт',
 
     // Storage
     foldersGroup: 'Папки',
@@ -885,7 +855,6 @@ register('settings', {
    Constants
    ========================================================================== */
 const MAX_LORAS = 16;
-const RANDOM_CATEGORIES = ['Nature', 'Mountains', 'Cities', 'Cars', 'Cyberpunk', 'Space', 'Minimalism', 'Anime', 'Abstract'];
 const SAMPLERS = ['euler', 'euler_a', 'heun', 'dpm2', 'dpm++2s_a', 'dpm++2m', 'dpm++2mv2', 'ipndm', 'ipndm_v', 'lcm', 'ddim_trailing', 'er_sde'];
 const SCHEDULERS = ['discrete', 'karras', 'exponential', 'ays', 'gits', 'sgm_uniform', 'simple', 'normal', 'ddim_uniform', 'beta', 'kl_optimal'];
 const FITS = ['fill', 'fit', 'stretch', 'center', 'tile', 'span'];
@@ -1025,11 +994,6 @@ function formFromSettings(srcSettings) {
     pause_on_battery: src.pause_on_battery !== false,
     lock_generation_enabled: Boolean(src.lock_generation_enabled),
     away_minutes: String(src.away_minutes ?? 5),
-    random_categories: Array.isArray(src.random_categories) ? src.random_categories.map(String) : [],
-    random_custom_prompts: (Array.isArray(src.random_custom_prompts) ? src.random_custom_prompts : []).map((p) => ({
-      category: p && p.category ? String(p.category) : '',
-      prompt: p && p.prompt ? String(p.prompt) : '',
-    })),
     history_limit: String(src.history_limit ?? 0),
     vae_path: String(src.vae_path ?? ''),
     models_dir: String(src.models_dir ?? '').trim(),
@@ -1105,10 +1069,6 @@ function serializeSource(f) {
     pause_on_battery: Boolean(src.pause_on_battery),
     lock_generation_enabled: Boolean(src.lock_generation_enabled),
     away_minutes: rawInt(src.away_minutes, NaN),
-    random_categories: (src.random_categories || []).map(String),
-    random_custom_prompts: (src.random_custom_prompts || [])
-      .map((p) => ({ category: String((p && p.category) || ''), prompt: String((p && p.prompt) ?? '').trim() }))
-      .filter((p) => p.prompt !== ''),
     history_limit: rawInt(src.history_limit, 0),
     vae_path: String(src.vae_path ?? '').trim(),
     models_dir: String(src.models_dir ?? '').trim(),
@@ -1407,7 +1367,6 @@ export default {
     if (params && typeof params.tab === 'string') activeTab = normalizeTab(params.tab);
 
     let fieldErrors = {};
-    let newCustomPrompt = '';
     let importModelBusy = false;
     let probeBusyId = null;
     let removeModelBusyId = null;
@@ -1708,7 +1667,6 @@ export default {
       activeTab = next;
       persistSession('settingsTab', activeTab);
       if (!opts.keepErrors) fieldErrors = {};
-      newCustomPrompt = '';
       if (navEl) {
         navEl.querySelectorAll('.set-nav-item').forEach((btn) => {
           const on = btn.dataset.tab === activeTab;
@@ -1818,9 +1776,6 @@ export default {
         lastSigs.monitors = monitorsSig();
       } else if (activeTab === 'performance') {
         refreshQuietMeta();
-      } else if (activeTab === 'background') {
-        renderCustomPrompts();
-        updateCatsHint();
       } else if (activeTab === 'advanced') {
         const http = paneEl.querySelector('[data-switch="http_api_enabled"]');
         if (http) http.disabled = true;
@@ -1832,14 +1787,10 @@ export default {
     }
 
     /* --------------------------- Dirty & errors ----------------------------- */
-    function dirtyKey(src) {
-      return JSON.stringify({ ...src, random_categories: [...(src.random_categories || [])].sort() });
-    }
-
     function isDirty() {
       const s = getState().settings;
       if (!form || !s) return false;
-      return dirtyKey(serializeSource(form)) !== dirtyKey(serializeSource(formFromSettings(s)));
+      return JSON.stringify(serializeSource(form)) !== JSON.stringify(serializeSource(formFromSettings(s)));
     }
 
     function buildNext() {
@@ -1913,7 +1864,6 @@ export default {
         if (!lastDirty) {
           form = formFromSettings(s);
           fieldErrors = {};
-          newCustomPrompt = '';
           renderPane();
           updateSaveUi();
         } else {
@@ -2265,12 +2215,6 @@ export default {
     }
 
     function renderBackgroundPane() {
-      const cats = new Set(form.random_categories);
-      const count = form.random_categories.length;
-      const chips = RANDOM_CATEGORIES.map((c) => {
-        const on = cats.has(c);
-        return `<button type="button" class="chip${on ? ' active' : ''}" aria-pressed="${on}" data-act="toggle-category" data-cat="${esc(c)}">${on ? icon('check', 12) : ''}<span>${esc(t(`common.category.${c}`))}</span></button>`;
-      }).join('');
       return `
         <section class="set-group">
           <div class="set-group-head has-border">
@@ -2309,33 +2253,6 @@ export default {
             <div class="set-pad">
               <div class="set-fields">
                 ${numField({ field: 'away_minutes', label: t('settings.awayMinutes'), value: form.away_minutes, hint: t('settings.awayMinutesHint'), tip: t('settings.awayMinutesTip'), unit: t('settings.unitMinShort') })}
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="set-group">
-          <div class="set-group-head">
-            <div>
-              <div class="set-group-title">${esc(t('settings.randomGroup'))}</div>
-              <div class="set-group-sub">${esc(t('settings.randomGroupSub'))}</div>
-            </div>
-          </div>
-          <div class="set-group-body">
-            <div class="set-fields">
-              <div class="field">
-                <div class="field-label"><span>${esc(t('settings.catsTitle'))}</span>${ui.infoTip(t('settings.catsTip'))}</div>
-                <div class="set-cat-chips" role="group" aria-label="${esc(t('settings.catsAria'))}">${chips}</div>
-                <div class="set-inline-hint${count === 0 ? ' is-warn' : ''}" data-cats-hint>${esc(count === 0 ? t('settings.catsNone') : t('settings.catsCount', { count }))}</div>
-              </div>
-              <div class="field">
-                <div class="field-label"><span>${esc(t('settings.customTitle'))}</span>${ui.infoTip(t('settings.customTip'))}</div>
-                <div class="field-hint">${esc(t('settings.customHint'))}</div>
-                <div data-custom-list></div>
-                <div class="set-custom-add">
-                  <input class="input" type="text" data-custom-input value="${esc(newCustomPrompt)}" placeholder="${esc(t('settings.customPlaceholder'))}" aria-label="${esc(t('settings.customAria'))}" autocomplete="off" spellcheck="false">
-                  <button type="button" class="btn btn-secondary" data-act="add-custom">${icon('plus', 15)}<span>${esc(t('common.action.add'))}</span></button>
-                </div>
-                <div class="field-error" data-custom-err></div>
               </div>
             </div>
           </div>
@@ -3424,7 +3341,6 @@ export default {
       const s = getState().settings || {};
       form = formFromSettings(s);
       fieldErrors = {};
-      newCustomPrompt = '';
       try { actions.applyThemeSetting(s.theme || 'system'); } catch { /* ignore */ }
       renderPane();
       updateSaveUi();
@@ -3491,7 +3407,6 @@ export default {
         ui.toast.success(t('common.toast.settingsSaved'));
         if (destroyed) return;
         form = formFromSettings(saved || getState().settings || {});
-        newCustomPrompt = '';
         saving = false;
         lastDirty = false;
         renderPane();
@@ -3582,84 +3497,7 @@ export default {
       afterChange();
     }
 
-    /* ----------------------- Random prompts & paths ------------------------- */
-    function customCategoryLabel(cat) {
-      if (!cat) return '';
-      return RANDOM_CATEGORIES.includes(cat) ? t(`common.category.${cat}`) : cat;
-    }
-
-    function renderCustomPrompts() {
-      const host = paneEl?.querySelector('[data-custom-list]');
-      if (!host) return;
-      const list = form.random_custom_prompts || [];
-      if (!list.length) {
-        host.innerHTML = `<div class="set-custom-empty">${esc(t('settings.customEmpty'))}</div>`;
-        return;
-      }
-      host.innerHTML = `<div class="set-custom-list">${list.map((p, i) => {
-        const cat = customCategoryLabel(p.category);
-        return `
-          <div class="set-custom-item">
-            ${cat ? `<span class="set-custom-cat">${esc(cat)}</span>` : ''}
-            <span class="set-custom-text">${esc(p.prompt)}</span>
-            <button type="button" class="btn-icon" data-act="remove-custom" data-idx="${i}" aria-label="${esc(t('settings.customRemove'))}" data-tip="${esc(t('settings.customRemove'))}">${icon('x', 14)}</button>
-          </div>`;
-      }).join('')}</div>`;
-    }
-
-    function addCustomPrompt() {
-      if (!paneEl) return;
-      const input = paneEl.querySelector('[data-custom-input]');
-      const err = paneEl.querySelector('[data-custom-err]');
-      const value = String(input ? input.value : newCustomPrompt).trim();
-      if (!value) {
-        if (err) err.textContent = t('settings.customRequired');
-        try { input?.focus(); } catch { /* ignore */ }
-        return;
-      }
-      if (err) err.textContent = '';
-      form.random_custom_prompts.push({ category: '', prompt: value });
-      newCustomPrompt = '';
-      if (input) {
-        input.value = '';
-        try { input.focus(); } catch { /* ignore */ }
-      }
-      renderCustomPrompts();
-      afterChange();
-    }
-
-    function removeCustomPrompt(idx) {
-      const list = form.random_custom_prompts || [];
-      if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) return;
-      list.splice(idx, 1);
-      renderCustomPrompts();
-      afterChange();
-    }
-
-    function updateCatsHint() {
-      const el = paneEl?.querySelector('[data-cats-hint]');
-      if (!el) return;
-      const n = form.random_categories.length;
-      el.textContent = n === 0 ? t('settings.catsNone') : t('settings.catsCount', { count: n });
-      el.classList.toggle('is-warn', n === 0);
-    }
-
-    function toggleCategory(cat, chipEl) {
-      if (!RANDOM_CATEGORIES.includes(cat)) return;
-      const list = form.random_categories;
-      const idx = list.indexOf(cat);
-      const on = idx < 0;
-      if (on) list.push(cat);
-      else list.splice(idx, 1);
-      if (chipEl) {
-        chipEl.classList.toggle('active', on);
-        chipEl.setAttribute('aria-pressed', on ? 'true' : 'false');
-        chipEl.innerHTML = `${on ? icon('check', 12) : ''}<span>${esc(t(`common.category.${cat}`))}</span>`;
-      }
-      updateCatsHint();
-      afterChange();
-    }
-
+    /* ------------------------------- Paths ---------------------------------- */
     function refreshStorageRow(key, focusAct = '') {
       if (!paneEl || activeTab !== 'storage') return;
       if (!STORAGE_KEYS.includes(key)) return;
@@ -3815,12 +3653,6 @@ export default {
         importLora();
       } else if (act === 'remove-lora') {
         removeLora(actEl.dataset.id);
-      } else if (act === 'toggle-category') {
-        toggleCategory(actEl.dataset.cat, actEl);
-      } else if (act === 'add-custom') {
-        addCustomPrompt();
-      } else if (act === 'remove-custom') {
-        removeCustomPrompt(Number(actEl.dataset.idx));
       } else if (act === 'copy-path') {
         onCopyPath(actEl.dataset.key);
       } else if (act === 'open-path') {
@@ -3841,12 +3673,6 @@ export default {
       if (!(el instanceof HTMLElement)) return;
       if (el.matches('[data-lora-weight]')) {
         onLoraWeightInput(el);
-        return;
-      }
-      if (el.matches('[data-custom-input]')) {
-        newCustomPrompt = el.value;
-        const err = paneEl?.querySelector('[data-custom-err]');
-        if (err && el.value.trim()) err.textContent = '';
         return;
       }
       const field = el.dataset.field;
@@ -3907,11 +3733,6 @@ export default {
           setTheme(THEMES[nextIdx], { focus: true });
         }
         return;
-      }
-
-      if (target.matches('[data-custom-input]') && event.key === 'Enter' && !event.isComposing) {
-        event.preventDefault();
-        addCustomPrompt();
       }
     }
 

@@ -835,49 +835,7 @@
   .set-mloras-modal .modal-foot .btn { flex: 1 1 auto; justify-content: center; }
 }
 
-/* Random categories + custom prompts */
-.set-cat-chips { display: flex; flex-wrap: wrap; gap: 7px; }
-.set-cat-chips .chip { height: 30px; padding: 0 12px; gap: 5px; }
-.set-cat-chips .chip .icon { font-size: 12px; }
-
-.set-custom-list { display: flex; flex-direction: column; gap: 6px; }
-.set-custom-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 9px 9px 12px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border-hairline);
-  min-width: 0;
-}
-.set-custom-text {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  color: var(--text);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  padding-top: 2px;
-}
-.set-custom-item .btn-icon { width: 28px; height: 28px; border-radius: 8px; flex: none; margin: -1px -1px 0 0; }
-.set-custom-cat {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--r-full);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: var(--fs-2xs);
-  font-weight: 650;
-  white-space: nowrap;
-  margin-top: 2px;
-}
-.set-custom-add { display: flex; gap: 8px; align-items: center; min-width: 0; }
-.set-custom-add > .input { flex: 1; min-width: 0; }
-.set-custom-add > .btn { flex: none; }
+/* Empty-state text inside settings cards */
 .set-custom-empty { font-size: var(--fs-sm); color: var(--text-3); padding: 6px 2px 2px; line-height: 1.5; }
 
 /* Remove model dialog */

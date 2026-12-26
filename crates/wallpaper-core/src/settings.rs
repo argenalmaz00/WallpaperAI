@@ -1,19 +1,7 @@
 use crate::paths;
-use crate::types::{LoraRef, PromptPreset, RandomPrompt, WallpaperTarget};
+use crate::types::{LoraRef, PromptPreset, WallpaperTarget};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-
-pub const RANDOM_CATEGORIES: &[&str] = &[
-    "Nature",
-    "Mountains",
-    "Cities",
-    "Cars",
-    "Cyberpunk",
-    "Space",
-    "Minimalism",
-    "Anime",
-    "Abstract",
-];
 
 /// Persistent configuration. Stored in `%ProgramData%\WallpaperAI\settings.json`
 /// and owned by the backend service.
@@ -108,11 +96,9 @@ pub struct Settings {
     pub rotation_enabled: bool,
     pub rotation_interval_minutes: u32,
 
-    // ---- Seasons & random prompts ----
+    // ---- Seasons ----
     pub hemisphere: String,
     pub season_override: String,
-    pub random_categories: Vec<String>,
-    pub random_custom_prompts: Vec<RandomPrompt>,
 
     // ---- UI / notifications ----
     /// UI theme: `system` (follow Windows light/dark mode), `light`, `dark`.
@@ -178,8 +164,6 @@ impl Default for Settings {
             rotation_interval_minutes: 30,
             hemisphere: "north".into(),
             season_override: "auto".into(),
-            random_categories: RANDOM_CATEGORIES.iter().map(|s| s.to_string()).collect(),
-            random_custom_prompts: Vec::new(),
             theme: "system".into(),
             language: "auto".into(),
             history_limit: 100,
@@ -271,9 +255,6 @@ impl Settings {
             self.language = "auto".into();
         }
         self.history_limit = self.history_limit.clamp(0, 100_000);
-        if self.random_categories.is_empty() {
-            self.random_categories = RANDOM_CATEGORIES.iter().map(|s| s.to_string()).collect();
-        }
         self.http_api_enabled = false; // optional feature disabled in this build
     }
 }
@@ -520,6 +501,26 @@ mod tests {
         s.sanitize();
         assert_eq!(s.language, "en");
         assert_eq!(s.history_limit, 25);
+    }
+
+    #[test]
+    fn legacy_random_prompt_settings_keys_are_ignored_and_dropped_on_save() {
+        let json = r#"{
+            "hemisphere": "south",
+            "season_override": "winter",
+            "random_categories": ["Space", "custom:misty valley"],
+            "random_custom_prompts": [{"category": "custom:forest", "prompt": "sunlit pines"}]
+        }"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.hemisphere, "south");
+        assert_eq!(s.season_override, "winter");
+        // Prompt defaults remain the single fixed prompt pair.
+        assert!(!s.prompt.trim().is_empty());
+        assert!(!s.negative_prompt.trim().is_empty());
+        let out = serde_json::to_string(&s).unwrap();
+        assert!(!out.contains("random_categories"));
+        assert!(!out.contains("random_custom_prompts"));
+        assert!(!out.contains("custom:"));
     }
 
     #[test]

@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Maximum prompt or negative prompt length in UTF-8 bytes (matches the GUI).
+pub const MAX_PROMPT_BYTES: usize = 8000;
+
 pub fn now_rfc3339() -> String {
     chrono::Local::now().to_rfc3339()
 }
@@ -256,7 +259,7 @@ impl GenerationParams {
         if self.prompt.trim().is_empty() {
             return Err("Prompt must not be empty".into());
         }
-        if self.prompt.len() > 8000 || self.negative_prompt.len() > 8000 {
+        if self.prompt.len() > MAX_PROMPT_BYTES || self.negative_prompt.len() > MAX_PROMPT_BYTES {
             return Err("Prompt is too long (max 8000 characters)".into());
         }
         if self.width < 64 || self.height < 64 {
@@ -328,12 +331,6 @@ impl GenerationParams {
         let runtime = if on_gpu { 1200 } else { 700 };
         weights + compute + runtime
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct RandomPrompt {
-    pub category: String,
-    pub prompt: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -469,6 +466,18 @@ fn default_limit() -> u32 {
     100
 }
 
+/// One entry in a schedule's random prompt list.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct SchedulePrompt {
+    /// Prompt text; must be non-empty (trimmed) when the schedule is saved.
+    #[serde(default)]
+    pub prompt: String,
+    /// Optional negative prompt override for this entry (empty = fall back to
+    /// the schedule's then the global negative prompt).
+    #[serde(default)]
+    pub negative_prompt: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ScheduleParams {
@@ -482,8 +491,17 @@ pub struct ScheduleParams {
     pub season: String,
     /// Interval for random generation.
     pub interval_minutes: u32,
-    /// Random prompt categories, empty = use settings.
+    /// Legacy random prompt categories from older schedule rows. Accepted on
+    /// deserialization and migrated by `Schedule::normalize_legacy_prompts`
+    /// (custom entries become `prompt_list` entries, built-in categories are
+    /// dropped); never serialized back into `params_json`.
+    #[serde(default, skip_serializing)]
     pub categories: Vec<String>,
+    /// Random prompt list for this schedule. Empty = use the fixed
+    /// `Schedule.prompt`; non-empty = each run picks one entry uniformly at
+    /// random. Applies to every timing mode.
+    #[serde(default)]
+    pub prompt_list: Vec<SchedulePrompt>,
     pub quiet: bool,
     pub apply_wallpaper: bool,
     /// Per-schedule apply destination override: `desktop`, `lock` or `both`.
@@ -496,7 +514,10 @@ pub struct ScheduleParams {
     pub seed: Option<i64>,
     pub cfg_scale: Option<f32>,
     pub sampler: Option<String>,
-    /// Optional fixed prompt for random mode (otherwise picked from collection).
+    /// Legacy fixed prompt for random mode from older schedule rows. Migrated
+    /// into `Schedule.prompt` by `Schedule::normalize_legacy_prompts` and never
+    /// serialized back into `params_json`.
+    #[serde(default, skip_serializing)]
     pub custom_prompt: Option<String>,
     /// Inference backend for runs of this schedule: None = use the global
     /// setting, `auto` = engine preference (installed GPU build first), or
@@ -556,6 +577,46 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    /// Migrate legacy random-mode prompt fields (`params.custom_prompt` and
+    /// `params.categories`, including `custom:<text>` entries) to the
+    /// per-schedule prompt model.
+    ///
+    /// - For `mode == "random"` with an empty `prompt`, a non-empty
+    ///   `custom_prompt` becomes the fixed `prompt` (categories are ignored).
+    /// - Otherwise, when the prompt list is empty, `custom:<text>` entries in
+    ///   `categories` become `prompt_list` entries with a trimmed non-empty
+    ///   text; built-in category names are dropped.
+    /// - The legacy fields are always cleared, so the migration is idempotent
+    ///   and they are never written back to the database.
+    pub fn normalize_legacy_prompts(&mut self) {
+        let params = &mut self.params;
+        if self.mode == "random" && self.prompt.trim().is_empty() {
+            let legacy_custom = params
+                .custom_prompt
+                .clone()
+                .filter(|p| !p.trim().is_empty());
+            if let Some(custom) = legacy_custom {
+                self.prompt = custom;
+            } else if params.prompt_list.is_empty() {
+                let mut migrated = Vec::new();
+                for raw in &params.categories {
+                    if let Some(rest) = raw.trim().strip_prefix("custom:") {
+                        let text = rest.trim();
+                        if !text.is_empty() {
+                            migrated.push(SchedulePrompt {
+                                prompt: text.to_string(),
+                                negative_prompt: String::new(),
+                            });
+                        }
+                    }
+                }
+                params.prompt_list = migrated;
+            }
+        }
+        params.categories.clear();
+        params.custom_prompt = None;
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let mode = self.mode.as_str();
         if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "random" | "interval") {
@@ -616,8 +677,32 @@ impl Schedule {
         if self.params.min_idle_minutes == Some(0) {
             return Err("Minimum idle minutes must be at least 1".into());
         }
-        if mode == "seasonal" && self.prompt.trim().is_empty() && !matches!(self.params.season.as_str(), "auto" | "") {
-            // Built-in seasonal prompts are used when prompt is empty.
+        if !self.params.prompt_list.is_empty() {
+            for (idx, entry) in self.params.prompt_list.iter().enumerate() {
+                if entry.prompt.trim().is_empty() {
+                    return Err(format!("Prompt list entry {} is empty", idx + 1));
+                }
+                if entry.prompt.len() > MAX_PROMPT_BYTES {
+                    return Err(format!(
+                        "Prompt list entry {} prompt is too long (max 8000 characters)",
+                        idx + 1
+                    ));
+                }
+                if entry.negative_prompt.len() > MAX_PROMPT_BYTES {
+                    return Err(format!(
+                        "Prompt list entry {} negative prompt is too long (max 8000 characters)",
+                        idx + 1
+                    ));
+                }
+            }
+        } else if mode != "seasonal" && self.prompt.trim().is_empty() {
+            if mode == "random" {
+                return Err(
+                    "Prompt must not be empty (enter a prompt or add at least one prompt list entry)"
+                        .into(),
+                );
+            }
+            return Err("Prompt must not be empty".into());
         }
         if mode == "once" {
             if let (Ok(d), true) = (
@@ -833,6 +918,158 @@ pub struct AgentPoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sched(mode: &str) -> Schedule {
+        Schedule {
+            id: "s1".into(),
+            name: "test".into(),
+            mode: mode.into(),
+            enabled: true,
+            prompt: "fixed prompt".into(),
+            negative_prompt: String::new(),
+            params: ScheduleParams {
+                time: "09:00".into(),
+                ..ScheduleParams::default()
+            },
+            next_run_at: None,
+            last_run_at: None,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn normalize_legacy_prompts_migrates_and_clears_legacy_fields() {
+        // Legacy custom_prompt wins over categories and becomes the fixed prompt.
+        let mut s = sched("random");
+        s.prompt.clear();
+        s.params.custom_prompt = Some("custom fixed".into());
+        s.params.categories = vec!["Space".into(), "custom:other".into()];
+        s.normalize_legacy_prompts();
+        assert_eq!(s.prompt, "custom fixed");
+        assert!(s.params.prompt_list.is_empty());
+        assert!(s.params.categories.is_empty());
+        assert!(s.params.custom_prompt.is_none());
+
+        // custom:<text> categories become prompt_list entries; built-ins drop.
+        let mut s = sched("random");
+        s.prompt = "   ".into();
+        s.params.categories = vec![
+            "Space".into(),
+            "custom:  misty valley  ".into(),
+            "custom:".into(),
+            "custom:golden field".into(),
+        ];
+        s.normalize_legacy_prompts();
+        assert!(s.prompt.trim().is_empty());
+        assert_eq!(
+            s.params.prompt_list,
+            vec![
+                SchedulePrompt { prompt: "misty valley".into(), negative_prompt: String::new() },
+                SchedulePrompt { prompt: "golden field".into(), negative_prompt: String::new() },
+            ]
+        );
+        assert!(s.params.categories.is_empty());
+
+        // Idempotent: second run keeps the migrated list.
+        let snapshot = s.params.prompt_list.clone();
+        s.normalize_legacy_prompts();
+        assert_eq!(s.params.prompt_list, snapshot);
+
+        // Existing prompt_list is never overwritten by legacy categories.
+        let mut s = sched("random");
+        s.prompt.clear();
+        s.params.prompt_list =
+            vec![SchedulePrompt { prompt: "keep".into(), negative_prompt: "neg".into() }];
+        s.params.categories = vec!["custom:ignored".into()];
+        s.normalize_legacy_prompts();
+        assert_eq!(s.params.prompt_list.len(), 1);
+        assert_eq!(s.params.prompt_list[0].prompt, "keep");
+        assert!(s.params.categories.is_empty());
+
+        // Non-random schedules keep their fixed prompt and drop legacy fields.
+        let mut s = sched("daily");
+        s.params.custom_prompt = Some("legacy".into());
+        s.params.categories = vec!["custom:legacy".into()];
+        s.normalize_legacy_prompts();
+        assert_eq!(s.prompt, "fixed prompt");
+        assert!(s.params.prompt_list.is_empty());
+        assert!(s.params.categories.is_empty());
+        assert!(s.params.custom_prompt.is_none());
+    }
+
+    #[test]
+    fn schedule_prompt_list_roundtrips_without_legacy_keys() {
+        let mut s = sched("daily");
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "forest".into(),
+            negative_prompt: "blur".into(),
+        }];
+        s.params.categories = vec!["Space".into()];
+        s.params.custom_prompt = Some("legacy".into());
+        let json = serde_json::to_string(&s.params).unwrap();
+        assert!(json.contains("prompt_list"));
+        assert!(!json.contains("categories"));
+        assert!(!json.contains("custom_prompt"));
+        let back: ScheduleParams = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.prompt_list, s.params.prompt_list);
+        assert!(back.categories.is_empty());
+        assert!(back.custom_prompt.is_none());
+    }
+
+    #[test]
+    fn schedule_validation_enforces_prompt_and_prompt_list_rules() {
+        // Fixed prompt required for every mode except seasonal.
+        let mut s = sched("daily");
+        s.prompt.clear();
+        assert!(s.validate().unwrap_err().contains("Prompt must not be empty"));
+        s.mode = "random".into();
+        s.params.interval_minutes = 30;
+        let err = s.validate().unwrap_err();
+        assert!(err.contains("Prompt must not be empty"), "{err}");
+        s.mode = "seasonal".into();
+        assert!(s.validate().is_ok());
+
+        // Plain random mode with a fixed prompt stays valid (no categories).
+        let mut s = sched("random");
+        s.params.interval_minutes = 30;
+        assert!(s.validate().is_ok());
+
+        // A non-empty list supplies prompts for every mode, even seasonal.
+        let mut s = sched("seasonal");
+        s.prompt.clear();
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "entry".into(),
+            negative_prompt: "neg".into(),
+        }];
+        assert!(s.validate().is_ok());
+
+        // Every entry prompt is required; the error names the entry index.
+        s.params.prompt_list = vec![
+            SchedulePrompt { prompt: "ok".into(), negative_prompt: String::new() },
+            SchedulePrompt { prompt: "   ".into(), negative_prompt: String::new() },
+        ];
+        let err = s.validate().unwrap_err();
+        assert!(err.contains("Prompt list entry 2"), "{err}");
+        assert!(err.contains("empty"), "{err}");
+
+        // Entry prompt/negative prompt limits (8000 bytes).
+        let mut s = sched("daily");
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "x".repeat(MAX_PROMPT_BYTES + 1),
+            negative_prompt: String::new(),
+        }];
+        assert!(s.validate().unwrap_err().contains("too long"));
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "x".into(),
+            negative_prompt: "y".repeat(MAX_PROMPT_BYTES + 1),
+        }];
+        assert!(s.validate().unwrap_err().contains("negative prompt is too long"));
+        s.params.prompt_list = vec![SchedulePrompt {
+            prompt: "x".repeat(MAX_PROMPT_BYTES),
+            negative_prompt: "y".repeat(MAX_PROMPT_BYTES),
+        }];
+        assert!(s.validate().is_ok());
+    }
 
     #[test]
     fn background_predicate_selects_quiet_and_background_jobs_only() {

@@ -60,7 +60,7 @@ fn map_history(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRecord> {
 fn map_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
     let params_json: String = row.get(6)?;
     let params: ScheduleParams = serde_json::from_str(&params_json).unwrap_or_default();
-    Ok(Schedule {
+    let mut schedule = Schedule {
         id: row.get(0)?,
         name: row.get(1)?,
         mode: row.get(2)?,
@@ -71,7 +71,11 @@ fn map_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         next_run_at: row.get(7)?,
         last_run_at: row.get(8)?,
         created_at: row.get(9)?,
-    })
+    };
+    // Old rows may still carry legacy random-mode prompt fields; migrate them
+    // defensively on every read so callers only see the prompt-list model.
+    schedule.normalize_legacy_prompts();
+    Ok(schedule)
 }
 
 fn map_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelRecord> {
@@ -738,8 +742,82 @@ mod tests {
         let got = db.get_schedule("s1").unwrap();
         assert!(got.params.backend.is_none());
         assert!(got.params.loras.is_none());
+        assert!(got.params.prompt_list.is_empty());
+        assert!(got.params.categories.is_empty());
+        assert!(got.params.custom_prompt.is_none());
         assert!(!got.params.require_idle);
         assert_eq!(got.params.max_cpu_percent, 0.0);
+    }
+
+    fn insert_legacy_schedule(db: &Db, id: &str, mode: &str, prompt: &str, params_json: &str) {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO schedules (id,name,mode,enabled,prompt,negative_prompt,params_json,next_run_at,last_run_at,created_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![id, "legacy", mode, 1, prompt, "", params_json, None::<String>, None::<String>, now_rfc3339()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn legacy_random_schedule_categories_migrate_to_prompt_list_on_load() {
+        let db = Db::open_in_memory().unwrap();
+        insert_legacy_schedule(
+            &db,
+            "s-cats",
+            "random",
+            "",
+            r#"{"time":"09:00","interval_minutes":60,"categories":["Space","custom:misty valley","custom:   ","custom:golden field"],"custom_prompt":null}"#,
+        );
+        let got = db.get_schedule("s-cats").unwrap();
+        assert_eq!(got.prompt, "");
+        assert_eq!(
+            got.params.prompt_list,
+            vec![
+                SchedulePrompt {
+                    prompt: "misty valley".into(),
+                    negative_prompt: String::new(),
+                },
+                SchedulePrompt {
+                    prompt: "golden field".into(),
+                    negative_prompt: String::new(),
+                },
+            ]
+        );
+        assert!(got.params.categories.is_empty());
+        assert!(got.params.custom_prompt.is_none());
+
+        // Saving the migrated schedule never writes the legacy keys back.
+        db.upsert_schedule(&got).unwrap();
+        let raw: String = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT params_json FROM schedules WHERE id='s-cats'", [], |r| r.get(0))
+            .unwrap();
+        assert!(raw.contains("prompt_list"));
+        assert!(!raw.contains("categories"));
+        assert!(!raw.contains("custom_prompt"));
+        let reloaded = db.get_schedule("s-cats").unwrap();
+        assert_eq!(reloaded.params.prompt_list, got.params.prompt_list);
+    }
+
+    #[test]
+    fn legacy_random_schedule_custom_prompt_migrates_to_fixed_prompt() {
+        let db = Db::open_in_memory().unwrap();
+        insert_legacy_schedule(
+            &db,
+            "s-custom",
+            "random",
+            "",
+            r#"{"time":"09:00","interval_minutes":60,"categories":["Space","custom:other"],"custom_prompt":"my fixed prompt"}"#,
+        );
+        let got = db.get_schedule("s-custom").unwrap();
+        assert_eq!(got.prompt, "my fixed prompt");
+        assert!(got.params.prompt_list.is_empty());
+        assert!(got.params.categories.is_empty());
+        assert!(got.params.custom_prompt.is_none());
+        assert!(got.validate().is_ok());
     }
 
     #[test]

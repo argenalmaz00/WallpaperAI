@@ -7,8 +7,9 @@
 //! must allow it and any per-schedule / per-trigger CPU, RAM, idle or lock
 //! checks must pass.
 
+use crate::runner::FireError;
 use crate::state::{new_id, AppState, Presence};
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDateTime};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -24,6 +25,9 @@ const SCHEDULE_LATE_GRACE_SECS: i64 = 15 * 60;
 const SCHEDULE_RETRY_SECS: u64 = 30;
 /// Cooldown between lock-triggered generations.
 const LOCK_COOLDOWN_SECS: u64 = 5 * 60;
+/// Backoff before re-evaluating a lock-triggered generation that was deferred
+/// because of insufficient memory (the 5-minute cooldown is not consumed).
+const TRIGGER_MEMORY_RETRY_SECS: u64 = 30;
 
 pub async fn run_background_loops(state: Arc<AppState>) {
     let mut last_sched_tick = Instant::now() - Duration::from_secs(60);
@@ -33,6 +37,7 @@ pub async fn run_background_loops(state: Arc<AppState>) {
     let mut idle_next_allowed = Instant::now();
     let mut lock_next_allowed = Instant::now();
     let mut lock_pending = false;
+    let mut lock_memory_retry_at: Option<Instant> = None;
     let mut was_locked = false;
     let mut sched_retry: HashMap<String, Instant> = HashMap::new();
 
@@ -96,10 +101,12 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         let locked_now = presence.has_user && presence.locked;
         if !locked_now {
             lock_pending = false;
+            lock_memory_retry_at = None;
         }
         if locked_now && !was_locked && settings.lock_generation_enabled {
             if Instant::now() >= lock_next_allowed {
                 lock_pending = true;
+                lock_memory_retry_at = None;
                 tracing::info!(
                     "Desktop locked: evaluating lock-triggered background generation (pre-checks: paused={paused}, busy={busy}, cpu={:.1}%, free RAM={} MB)",
                     metrics.cpu_percent,
@@ -111,20 +118,46 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         }
         was_locked = locked_now;
         if lock_pending && locked_now {
-            let req = sched::RunConditions {
-                max_cpu_percent: settings.idle_cpu_below,
-                min_free_ram_mb: settings.idle_min_free_ram_mb,
-                ..Default::default()
-            };
-            let input = condition_input(&presence, paused, busy, &metrics, &settings);
-            match sched::evaluate_conditions(&req, &input) {
-                Ok(()) => {
-                    lock_pending = false;
-                    lock_next_allowed = Instant::now() + Duration::from_secs(LOCK_COOLDOWN_SECS);
-                    fire_trigger_job(&state, &settings, "lock");
-                }
-                Err(reason) => {
-                    tracing::debug!("Lock-triggered generation deferred: {reason}");
+            let now = Instant::now();
+            // A memory refusal retries after a short backoff without dropping
+            // the pending lock trigger or consuming the 5-minute cooldown.
+            if lock_memory_retry_at.map(|t| now < t).unwrap_or(false) {
+                tracing::debug!(
+                    "Lock-triggered generation still deferred: waiting for free memory before retrying"
+                );
+            } else {
+                let req = sched::RunConditions {
+                    max_cpu_percent: settings.idle_cpu_below,
+                    min_free_ram_mb: settings.idle_min_free_ram_mb,
+                    ..Default::default()
+                };
+                let input = condition_input(&presence, paused, busy, &metrics, &settings);
+                match sched::evaluate_conditions(&req, &input) {
+                    Ok(()) => match fire_trigger_job(&state, &settings, "lock") {
+                        Ok(()) => {
+                            lock_pending = false;
+                            lock_memory_retry_at = None;
+                            lock_next_allowed = Instant::now() + Duration::from_secs(LOCK_COOLDOWN_SECS);
+                        }
+                        Err(FireError::Memory(reason)) => {
+                            lock_memory_retry_at = Some(
+                                Instant::now()
+                                    + Duration::from_secs(TRIGGER_MEMORY_RETRY_SECS),
+                            );
+                            tracing::info!(
+                                "Lock-triggered generation deferred: waiting for free memory (will re-check in {}s): {reason}",
+                                TRIGGER_MEMORY_RETRY_SECS
+                            );
+                        }
+                        Err(FireError::Other(e)) => {
+                            lock_pending = false;
+                            lock_memory_retry_at = None;
+                            tracing::warn!("Lock-triggered generation could not be queued: {e}");
+                        }
+                    },
+                    Err(reason) => {
+                        tracing::debug!("Lock-triggered generation deferred: {reason}");
+                    }
                 }
             }
         }
@@ -147,9 +180,26 @@ pub async fn run_background_loops(state: Arc<AppState>) {
             if conditions {
                 let since = *idle_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= Duration::from_secs(30) {
-                    idle_since = None;
-                    idle_next_allowed = Instant::now() + Duration::from_secs(30 * 60);
-                    fire_trigger_job(&state, &settings, "idle");
+                    match fire_trigger_job(&state, &settings, "idle") {
+                        Ok(()) => {
+                            idle_since = None;
+                            idle_next_allowed = Instant::now() + Duration::from_secs(30 * 60);
+                        }
+                        Err(FireError::Memory(reason)) => {
+                            // Not enough memory right now: restart the 30s hold
+                            // and retry later without consuming the 30-minute
+                            // idle cooldown.
+                            idle_since = Some(Instant::now());
+                            tracing::info!(
+                                "Background generation (idle) deferred: waiting for free memory (will re-check after the 30s hold): {reason}"
+                            );
+                        }
+                        Err(FireError::Other(e)) => {
+                            idle_since = None;
+                            idle_next_allowed = Instant::now() + Duration::from_secs(30 * 60);
+                            tracing::warn!("Background generation (idle) skipped: {e}");
+                        }
+                    }
                 }
             } else {
                 idle_since = None;
@@ -237,6 +287,7 @@ fn tick_schedules(
         }
         // ---- Pre-run condition checks (mandatory, before enqueueing) ----
         let p = &s.params;
+        let require_locked = p.require_locked;
         let busy = {
             let inner = state.inner.lock().unwrap();
             inner.active.is_some() || !inner.queue.is_empty()
@@ -249,52 +300,125 @@ fn tick_schedules(
             min_free_ram_mb: p.min_free_ram_mb,
         };
         let input = condition_input(presence, paused, busy, metrics, settings);
+        let late = due_at
+            .map(|d| (now_local - d).num_seconds().max(0))
+            .unwrap_or(0);
         if let Err(reason) = sched::evaluate_conditions(&req, &input) {
-            let late = due_at
-                .map(|d| (now_local - d).num_seconds().max(0))
-                .unwrap_or(0);
             // A locked-trigger schedule waits for the lock; other schedules
             // retry for a grace window and then skip this occurrence.
-            if p.require_locked || late <= SCHEDULE_LATE_GRACE_SECS {
-                retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
-                tracing::info!(
-                    "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
-                    s.name,
-                    late
-                );
-            } else {
-                retry.remove(&s.id);
-                s.last_run_at = Some(now_local.to_rfc3339());
-                if s.mode == "once" {
-                    s.enabled = false;
-                    s.next_run_at = None;
-                } else {
-                    sched::refresh_next_run(&mut s, now_naive);
+            match late_fire_action(require_locked, late) {
+                FireAction::Defer => {
+                    retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
+                    tracing::info!(
+                        "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
+                        s.name,
+                        late
+                    );
                 }
-                if let Err(e) = state.db.upsert_schedule(&s) {
-                    tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
+                FireAction::Skip => {
+                    retry.remove(&s.id);
+                    advance_schedule_state(&mut s, now_local, now_naive);
+                    if let Err(e) = state.db.upsert_schedule(&s) {
+                        tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
+                    }
+                    tracing::warn!(
+                        "Schedule '{}' skipped: pre-run condition not met after {}s grace: {reason}",
+                        s.name,
+                        late
+                    );
                 }
-                tracing::warn!(
-                    "Schedule '{}' skipped: pre-run condition not met after {}s grace: {reason}",
-                    s.name,
-                    late
-                );
             }
             continue;
         }
         retry.remove(&s.id);
         let _ = state.sync_owner();
-        s.last_run_at = Some(now_local.to_rfc3339());
-        if s.mode == "once" {
-            s.enabled = false;
-            s.next_run_at = None;
-        } else {
-            sched::refresh_next_run(&mut s, now_naive);
+        match crate::runner::fire_schedule(state, &s, &mut rng) {
+            Ok(()) => {
+                advance_schedule_state(&mut s, now_local, now_naive);
+                if let Err(e) = state.db.upsert_schedule(&s) {
+                    tracing::warn!("Failed to update schedule '{}': {e}", s.name);
+                }
+            }
+            Err(FireError::Memory(reason)) => {
+                // Memory shortage is transient: defer (and retry) within the
+                // late grace window, then skip this occurrence after the grace
+                // so the schedule never gets stuck or tight-loops.
+                match memory_fire_action(require_locked, late) {
+                    FireAction::Defer => {
+                        retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
+                        tracing::info!(
+                            "Schedule '{}' deferred (waiting for free memory, late {}s): {reason}",
+                            s.name,
+                            late
+                        );
+                    }
+                    FireAction::Skip => {
+                        retry.remove(&s.id);
+                        advance_schedule_state(&mut s, now_local, now_naive);
+                        if let Err(e) = state.db.upsert_schedule(&s) {
+                            tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
+                        }
+                        tracing::warn!(
+                            "Schedule '{}' skipped: not enough memory after {}s grace: {reason}",
+                            s.name,
+                            late
+                        );
+                    }
+                }
+            }
+            Err(FireError::Other(e)) => {
+                // Hard enqueue failure (invalid params, missing model/engine,
+                // quiet budget, ...): advance the schedule so it does not
+                // tight-loop, and report the failure.
+                retry.remove(&s.id);
+                advance_schedule_state(&mut s, now_local, now_naive);
+                if let Err(e2) = state.db.upsert_schedule(&s) {
+                    tracing::warn!("Failed to update schedule '{}': {e2}", s.name);
+                }
+                tracing::warn!(
+                    "Schedule '{}' could not enqueue a job for this occurrence: {e}",
+                    s.name
+                );
+            }
         }
-        if let Err(e) = state.db.upsert_schedule(&s) {
-            tracing::warn!("Failed to update schedule '{}': {e}", s.name);
-        }
-        crate::runner::fire_schedule(state, &s, &mut rng);
+    }
+}
+
+/// What to do with a due schedule occurrence that cannot run right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FireAction {
+    /// Retry after [`SCHEDULE_RETRY_SECS`] without advancing the schedule.
+    Defer,
+    /// Advance/skip this occurrence (and log it).
+    Skip,
+}
+
+/// Decide whether a due schedule occurrence that cannot run now is deferred
+/// (retry later) or skipped: schedules with `require_locked` wait for the lock
+/// event; others defer within the late grace window and skip after it.
+fn late_fire_action(require_locked: bool, late_secs: i64) -> FireAction {
+    if require_locked || late_secs <= SCHEDULE_LATE_GRACE_SECS {
+        FireAction::Defer
+    } else {
+        FireAction::Skip
+    }
+}
+
+/// Same grace-window decision for a memory refusal (transient), applied after
+/// the pre-run conditions passed.
+fn memory_fire_action(require_locked: bool, late_secs: i64) -> FireAction {
+    late_fire_action(require_locked, late_secs)
+}
+
+/// Mark a schedule occurrence as handled: record `last_run_at` and either
+/// disable a one-shot schedule or compute its next run.
+fn advance_schedule_state(s: &mut Schedule, now_local: DateTime<Local>, now_naive: NaiveDateTime) {
+    s.last_run_at = Some(now_local.to_rfc3339());
+    if s.mode == "once" {
+        s.enabled = false;
+        s.next_run_at = None;
+    } else {
+        sched::refresh_next_run(s, now_naive);
     }
 }
 
@@ -337,15 +461,24 @@ fn rotate_wallpaper(state: &Arc<AppState>, settings: &Settings) {
     }
 }
 
+/// Fallback prompt for idle/lock background jobs when `settings.prompt` is
+/// blank (job validation requires a non-empty prompt).
+const DEFAULT_BACKGROUND_PROMPT: &str =
+    "Beautiful natural landscape, cinematic lighting, ultra detailed photography";
+
 /// Background job triggered by the idle timer (`source = "idle"`) or the
-/// desktop lock event (`source = "lock"`).
-fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
-    let mut rng = rand::thread_rng();
-    let prompt = sched::random_prompt(
-        &settings.random_categories,
-        &settings.random_custom_prompts,
-        &mut rng,
-    );
+/// desktop lock event (`source = "lock"`). Uses the fixed global
+/// `settings.prompt` / `settings.negative_prompt`.
+fn fire_trigger_job(
+    state: &Arc<AppState>,
+    settings: &Settings,
+    source: &str,
+) -> Result<(), FireError> {
+    let prompt = if settings.prompt.trim().is_empty() {
+        DEFAULT_BACKGROUND_PROMPT.to_string()
+    } else {
+        settings.prompt.clone()
+    };
     let params = GenerationParams {
         prompt,
         negative_prompt: settings.negative_prompt.clone(),
@@ -372,13 +505,31 @@ fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
         target_width: 0,
         target_height: 0,
     };
+    let check_params = params.clone();
+    if let Some(reason) = state.memory_refusal(&check_params) {
+        tracing::info!("Background generation ({source}) deferred: {reason}");
+        return Err(FireError::Memory(reason));
+    }
     match state.enqueue_job(params, -1) {
-        Ok(job) => tracing::info!(
-            "Background generation ({source}) started: job {} ({})",
-            job.id,
-            job.params.prompt
-        ),
-        Err(e) => tracing::debug!("Background generation ({source}) skipped: {e}"),
+        Ok(job) => {
+            tracing::info!(
+                "Background generation ({source}) started: job {} ({})",
+                job.id,
+                job.params.prompt
+            );
+            Ok(())
+        }
+        Err(e) => {
+            // Memory may have changed between the pre-check and enqueue (or
+            // the GPU->CPU fallback was no longer viable): classify it as a
+            // transient memory refusal so the trigger retries later.
+            if let Some(reason) = state.memory_refusal(&check_params) {
+                tracing::info!("Background generation ({source}) deferred: {reason}");
+                return Err(FireError::Memory(reason));
+            }
+            tracing::warn!("Background generation ({source}) could not be started: {e}");
+            Err(FireError::Other(e))
+        }
     }
 }
 
@@ -386,4 +537,75 @@ fn fire_trigger_job(state: &Arc<AppState>, settings: &Settings, source: &str) {
 #[allow(dead_code)]
 fn _unused() -> String {
     new_id()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wallpaper_core::{Schedule, ScheduleParams};
+
+    fn sample_schedule(mode: &str) -> Schedule {
+        Schedule {
+            id: "sched-1".into(),
+            name: "Test".into(),
+            mode: mode.into(),
+            enabled: true,
+            prompt: "schedule prompt".into(),
+            negative_prompt: String::new(),
+            params: ScheduleParams::default(),
+            next_run_at: None,
+            last_run_at: None,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn fire_action_defers_within_grace_and_skips_after_it() {
+        // Within the grace window (or for require_locked schedules, which wait
+        // for the lock event): defer and retry.
+        assert_eq!(late_fire_action(false, 0), FireAction::Defer);
+        assert_eq!(
+            late_fire_action(false, SCHEDULE_LATE_GRACE_SECS),
+            FireAction::Defer
+        );
+        assert_eq!(
+            late_fire_action(true, SCHEDULE_LATE_GRACE_SECS + 1),
+            FireAction::Defer
+        );
+        assert_eq!(late_fire_action(true, 86_400), FireAction::Defer);
+        // Past the grace window: skip this occurrence (never tight-loop).
+        assert_eq!(
+            late_fire_action(false, SCHEDULE_LATE_GRACE_SECS + 1),
+            FireAction::Skip
+        );
+        // Memory refusal uses the same defer/skip decision.
+        assert_eq!(memory_fire_action(false, 10), FireAction::Defer);
+        assert_eq!(
+            memory_fire_action(false, SCHEDULE_LATE_GRACE_SECS + 1),
+            FireAction::Skip
+        );
+        assert_eq!(memory_fire_action(true, 86_400), FireAction::Defer);
+        assert_eq!(TRIGGER_MEMORY_RETRY_SECS, 30);
+        assert_eq!(SCHEDULE_RETRY_SECS, 30);
+    }
+
+    #[test]
+    fn advance_schedule_state_advances_periodic_and_disables_once() {
+        let now_local = Local::now();
+        let now_naive = now_local.naive_local();
+        // Periodic schedule gets a new next_run_at and keeps enabled.
+        let mut periodic = sample_schedule("daily");
+        periodic.params.time = "09:30".into();
+        advance_schedule_state(&mut periodic, now_local, now_naive);
+        assert!(periodic.enabled);
+        assert!(periodic.last_run_at.is_some());
+        assert!(periodic.next_run_at.is_some());
+        // One-shot schedule is disabled and cleared.
+        let mut once = sample_schedule("once");
+        once.next_run_at = Some(now_local.to_rfc3339());
+        advance_schedule_state(&mut once, now_local, now_naive);
+        assert!(!once.enabled);
+        assert!(once.next_run_at.is_none());
+        assert!(once.last_run_at.is_some());
+    }
 }

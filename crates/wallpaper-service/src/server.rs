@@ -245,8 +245,10 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::RunScheduleNow { id } => match state.db.get_schedule(&id) {
             Some(s) => {
                 let mut rng = rand::thread_rng();
-                crate::runner::fire_schedule(state, &s, &mut rng);
-                Response::Ok
+                match crate::runner::fire_schedule(state, &s, &mut rng) {
+                    Ok(()) => Response::Ok,
+                    Err(e) => Response::error("schedule_failed", e.message()),
+                }
             }
             None => Response::error("not_found", "Schedule not found"),
         },
@@ -330,6 +332,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
 }
 
 fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) -> Response {
+    schedule.normalize_legacy_prompts();
     schedule.params.sanitize();
     if let Err(e) = schedule.validate() {
         return Response::error("invalid_schedule", e);

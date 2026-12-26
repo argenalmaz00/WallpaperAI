@@ -950,41 +950,91 @@ impl AppState {
         requested: Option<&str>,
         backend_key: &str,
     ) -> Result<String, String> {
-        let want = requested
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .or_else(|| {
-                let s = settings.device.trim();
-                if s.is_empty() {
-                    None
-                } else {
-                    Some(s.to_string())
-                }
-            });
-        let Some(want) = want else {
+        let want = effective_device_request(backend_key, requested, &settings.device);
+        if want.is_empty() {
             return Ok(String::new());
-        };
+        }
         let dir = self.app_home.join("engines").join(backend_key);
         if !dir.join("stable-diffusion.dll").is_file() {
             return Ok(String::new());
         }
         let devices = self.probe_engine(&dir, backend_key)?;
-        if let Some(d) = devices
-            .iter()
-            .find(|d| d.id.eq_ignore_ascii_case(&want) || d.name.eq_ignore_ascii_case(&want))
-        {
-            return Ok(d.name.clone());
+        // Only devices that actually belong to the selected backend may match:
+        // a GPU engine build also lists the CPU device, and `device = "CPU"`
+        // on a GPU backend must never silently run on the CPU while being
+        // labelled as GPU.
+        let d = match_backend_device(&devices, backend_key, want)?;
+        Ok(d.name.clone())
+    }
+
+    /// Pre-enqueue memory feasibility check for a set of generation params.
+    ///
+    /// Returns `Some(reason)` only when the job cannot start at all: neither
+    /// the resolved backend nor the CPU fallback has enough free memory (or
+    /// the CPU engine is missing for a CPU-resolved job). Returns `None` when
+    /// the resolved backend is viable *or* when a GPU job can automatically
+    /// fall back to the CPU backend (`enqueue_job` performs that switch and
+    /// reports hard errors). Independent of quiet mode / presence boost:
+    /// memory safety always applies.
+    pub fn memory_refusal(&self, params: &GenerationParams) -> Option<String> {
+        let settings = self.settings_snapshot();
+        let model = self.resolve_model(&settings, Some(&params.model_id))?;
+        let (backend_key, engine_dir) = self.resolve_backend(&settings, params.backend.as_deref());
+        if !engine_dir.join("stable-diffusion.dll").is_file() {
+            // Let the normal enqueue path report the missing engine.
+            return None;
         }
-        let available: Vec<String> = devices.iter().map(|d| d.id.clone()).collect();
-        Err(format!(
-            "The device '{want}' is not available for the {backend_key} backend (available: {})",
-            if available.is_empty() {
-                "none".to_string()
-            } else {
-                available.join(", ")
-            }
-        ))
+        let presence = self.presence();
+        let (_total, avail_ram_mb) = sysinfo::quick_memory_mb();
+        match self.memory_decision(
+            &settings,
+            params,
+            model.size_bytes,
+            &backend_key,
+            &engine_dir,
+            &presence,
+            avail_ram_mb,
+        ) {
+            MemoryDecision::Refuse(reason) => Some(reason),
+            MemoryDecision::Run | MemoryDecision::FallbackToCpu(_) => None,
+        }
+    }
+
+    /// Gather live memory/engine facts for a resolved backend and evaluate the
+    /// pure [`decide_memory`] decision.
+    #[allow(clippy::too_many_arguments)]
+    fn memory_decision(
+        &self,
+        settings: &Settings,
+        params: &GenerationParams,
+        model_size_bytes: u64,
+        backend_key: &str,
+        engine_dir: &Path,
+        presence: &Presence,
+        avail_ram_mb: u64,
+    ) -> MemoryDecision {
+        let cpu_installed = self
+            .app_home
+            .join("engines")
+            .join("cpu")
+            .join("stable-diffusion.dll")
+            .is_file();
+        let requested =
+            effective_device_request(backend_key, params.device.as_deref(), &settings.device).to_string();
+        let gpu_probe = if backend_key.eq_ignore_ascii_case("cpu") {
+            None
+        } else {
+            Some(self.probe_engine_fresh_in(engine_dir, backend_key, presence.session_id))
+        };
+        decide_memory(
+            backend_key,
+            params,
+            model_size_bytes,
+            gpu_probe.as_ref(),
+            &requested,
+            avail_ram_mb,
+            cpu_installed,
+        )
     }
 
     pub fn queue_len(&self) -> usize {
@@ -1050,16 +1100,52 @@ impl AppState {
             params.target_width = w.max(64);
             params.target_height = h.max(64);
         }
-        let (backend_key, engine_dir) = self.resolve_backend(&settings, params.backend.as_deref());
+        let (mut backend_key, engine_dir) = self.resolve_backend(&settings, params.backend.as_deref());
         if !engine_dir.join("stable-diffusion.dll").is_file() {
             return Err(format!(
                 "The selected {backend_key} inference engine is not installed (missing {})",
                 engine_dir.join("stable-diffusion.dll").display()
             ));
         }
+        let presence = self.presence();
+        // Memory feasibility (always enforced, independent of quiet mode and
+        // presence boost): a GPU job that cannot fit in VRAM or host RAM is
+        // switched to the installed CPU engine when that is viable; otherwise
+        // the job is refused with the measured reasons.
+        let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
+        match self.memory_decision(
+            &settings,
+            &params,
+            model.size_bytes,
+            &backend_key,
+            &engine_dir,
+            &presence,
+            avail_ram_mb,
+        ) {
+            MemoryDecision::Run => {}
+            MemoryDecision::FallbackToCpu(reason) => {
+                let cpu_dir = self.app_home.join("engines").join("cpu");
+                let cpu_dll = cpu_dir.join("stable-diffusion.dll");
+                if !cpu_dll.is_file() {
+                    return Err(format!(
+                        "Not enough memory to start generation: GPU backend '{backend_key}' cannot run ({reason}); CPU fallback is also unavailable (the CPU inference engine is not installed: {} is missing).",
+                        cpu_dll.display()
+                    ));
+                }
+                tracing::warn!(
+                    "Job for model '{}' on {}x{}: {reason}; falling back to the CPU backend",
+                    model.file_name,
+                    params.width,
+                    params.height
+                );
+                params.backend = Some("cpu".to_string());
+                params.device = None;
+                backend_key = "cpu".to_string();
+            }
+            MemoryDecision::Refuse(reason) => return Err(reason),
+        }
         // Reject unknown device selections early instead of failing inside the worker.
         let _ = self.resolve_device(&settings, params.device.as_deref(), &backend_key)?;
-        let presence = self.presence();
         let quiet = (params.quiet || settings.quiet_mode) && !presence.boost;
         if quiet && settings.quiet_memory_limit_mb > 0 {
             let on_gpu = backend_key != "cpu";
@@ -1358,6 +1444,272 @@ impl AppState {
     }
 }
 
+/// Safety reserves (MiB) used by the pre-flight memory checks.
+pub const RAM_MARGIN_MB: u64 = 256;
+pub const VRAM_MARGIN_MB: u64 = 256;
+const MIB: u64 = 1024 * 1024;
+
+/// Effective device request for a resolved backend: an explicit per-job device
+/// wins, then the global setting. The CPU engine has no selectable GPU device,
+/// so for the CPU backend the global (GPU) device preference is ignored; an
+/// explicit per-job device is still honoured/validated.
+pub fn effective_device_request<'a>(
+    backend_key: &str,
+    params_device: Option<&'a str>,
+    settings_device: &'a str,
+) -> &'a str {
+    let explicit = params_device.map(str::trim).filter(|s| !s.is_empty());
+    if backend_key.eq_ignore_ascii_case("cpu") {
+        return explicit.unwrap_or("");
+    }
+    explicit.unwrap_or_else(|| settings_device.trim())
+}
+
+/// Find the device matching `want` (id or name, case-insensitive) among the
+/// devices that actually belong to `backend_key`. A GPU engine build also
+/// lists the CPU device; that entry must never satisfy a GPU device request.
+pub fn match_backend_device<'a>(
+    devices: &'a [DeviceInfo],
+    backend_key: &str,
+    want: &str,
+) -> Result<&'a DeviceInfo, String> {
+    let backend_devices: Vec<&DeviceInfo> = devices
+        .iter()
+        .filter(|d| d.backend.eq_ignore_ascii_case(backend_key))
+        .collect();
+    if let Some(d) = backend_devices
+        .iter()
+        .copied()
+        .find(|d| d.id.eq_ignore_ascii_case(want) || d.name.eq_ignore_ascii_case(want))
+    {
+        return Ok(d);
+    }
+    let available: Vec<String> = backend_devices.iter().map(|d| d.id.clone()).collect();
+    let other_backends: Vec<String> = devices
+        .iter()
+        .filter(|d| !d.backend.eq_ignore_ascii_case(backend_key))
+        .map(|d| format!("{} [{}]", d.name, d.backend))
+        .collect();
+    let mut msg = format!(
+        "The device '{want}' is not available for the {backend_key} backend (available: {})",
+        if available.is_empty() {
+            "none".to_string()
+        } else {
+            available.join(", ")
+        }
+    );
+    if !other_backends.is_empty() {
+        msg.push_str(&format!(
+            "; devices of other backends cannot be used: {}",
+            other_backends.join(", ")
+        ));
+    }
+    Err(msg)
+}
+
+/// Free VRAM (MiB) required for a GPU attempt: model weights + GPU working
+/// memory estimate + safety reserve.
+pub fn gpu_required_vram_mb(params: &GenerationParams, model_size_bytes: u64) -> u64 {
+    params.estimated_total_memory_mb(model_size_bytes, true) + VRAM_MARGIN_MB
+}
+
+/// Host RAM (MiB) required for a GPU attempt: GPU working memory estimate
+/// (the weights live in VRAM) + safety reserve.
+pub fn gpu_required_host_ram_mb(params: &GenerationParams) -> u64 {
+    params.estimated_runtime_memory_mb(true) + RAM_MARGIN_MB
+}
+
+/// Host RAM (MiB) required for a CPU attempt: model weights + CPU working
+/// memory estimate + safety reserve.
+pub fn cpu_required_ram_mb(params: &GenerationParams, model_size_bytes: u64) -> u64 {
+    params.estimated_total_memory_mb(model_size_bytes, false) + RAM_MARGIN_MB
+}
+
+/// Strict GPU feasibility check.
+///
+/// The GPU attempt is viable only when a device of `backend_key` is found
+/// (matching `requested_device` by id/name, or the first such device with
+/// known memory when empty), its memory is known (`total_bytes > 0`), it
+/// reports at least `required_vram_mb` free VRAM and the host has
+/// `required_host_ram_mb` free RAM (with a known, non-zero value). Unknown
+/// memory, empty device lists and devices of other backends are never treated
+/// as viable. Returns the validated device.
+pub fn evaluate_gpu_memory(
+    devices: &[DeviceInfo],
+    backend_key: &str,
+    requested_device: &str,
+    required_vram_mb: u64,
+    required_host_ram_mb: u64,
+    avail_ram_mb: u64,
+) -> Result<DeviceInfo, String> {
+    let backend_devices: Vec<&DeviceInfo> = devices
+        .iter()
+        .filter(|d| d.backend.eq_ignore_ascii_case(backend_key))
+        .collect();
+    if backend_devices.is_empty() {
+        let seen = if devices.is_empty() {
+            "no devices".to_string()
+        } else {
+            devices
+                .iter()
+                .map(|d| format!("{} [{}]", d.name, d.backend))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        return Err(format!(
+            "no {backend_key} GPU device is available (the engine exposes: {seen})"
+        ));
+    }
+    let want = requested_device.trim();
+    let dev = if want.is_empty() {
+        match backend_devices.iter().copied().find(|d| d.total_bytes > 0) {
+            Some(d) => d,
+            None => {
+                return Err(format!(
+                    "the {backend_key} GPU device(s) do not report their memory size (VRAM unknown): {}",
+                    backend_devices
+                        .iter()
+                        .map(|d| d.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+    } else {
+        match backend_devices
+            .iter()
+            .copied()
+            .find(|d| d.id.eq_ignore_ascii_case(want) || d.name.eq_ignore_ascii_case(want))
+        {
+            Some(d) if d.total_bytes > 0 => d,
+            Some(d) => {
+                return Err(format!(
+                    "the {backend_key} GPU device '{}' does not report its memory size (VRAM unknown)",
+                    d.name
+                ));
+            }
+            None => {
+                let available: Vec<String> = backend_devices.iter().map(|d| d.id.clone()).collect();
+                return Err(format!(
+                    "the requested {backend_key} device '{want}' is not available (available: {})",
+                    available.join(", ")
+                ));
+            }
+        }
+    };
+    let free_mb = dev.free_bytes / MIB;
+    let total_mb = dev.total_bytes / MIB;
+    if dev.free_bytes == 0 || free_mb < required_vram_mb {
+        return Err(format!(
+            "{backend_key} device '{}' has {free_mb} MB free VRAM of {total_mb} MB, but {required_vram_mb} MB is required (model weights + working memory + {VRAM_MARGIN_MB} MB reserve)",
+            dev.name
+        ));
+    }
+    if avail_ram_mb == 0 {
+        return Err(format!(
+            "available host RAM could not be determined (the GPU attempt requires at least {required_host_ram_mb} MB of RAM including a {RAM_MARGIN_MB} MB reserve)"
+        ));
+    }
+    if avail_ram_mb < required_host_ram_mb {
+        return Err(format!(
+            "only {avail_ram_mb} MB free host RAM is available, but {required_host_ram_mb} MB is required for the GPU attempt (working memory + {RAM_MARGIN_MB} MB reserve)"
+        ));
+    }
+    Ok(dev.clone())
+}
+
+/// Strict CPU feasibility check: the CPU engine must be installed and the host
+/// must report enough free RAM for the full CPU estimate plus the reserve.
+pub fn evaluate_cpu_memory(
+    cpu_engine_installed: bool,
+    required_ram_mb: u64,
+    avail_ram_mb: u64,
+) -> Result<(), String> {
+    if !cpu_engine_installed {
+        return Err(
+            "the CPU inference engine is not installed (engines/cpu/stable-diffusion.dll is missing)"
+                .to_string(),
+        );
+    }
+    if avail_ram_mb == 0 {
+        return Err(format!(
+            "available host RAM could not be determined (the CPU backend requires about {required_ram_mb} MB including a {RAM_MARGIN_MB} MB reserve)"
+        ));
+    }
+    if avail_ram_mb < required_ram_mb {
+        return Err(format!(
+            "only {avail_ram_mb} MB free RAM is available, but about {required_ram_mb} MB is required on the CPU backend (model weights + working memory + {RAM_MARGIN_MB} MB reserve)"
+        ));
+    }
+    Ok(())
+}
+
+/// Result of the memory feasibility decision for a job whose backend has
+/// already been resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryDecision {
+    /// The resolved backend can run this job.
+    Run,
+    /// The resolved GPU backend is not viable, but the CPU fallback is; the
+    /// payload explains why the GPU attempt was rejected.
+    FallbackToCpu(String),
+    /// Neither the resolved backend nor the CPU fallback can run the job; the
+    /// payload is the user-facing reason.
+    Refuse(String),
+}
+
+/// Pure memory-feasibility decision.
+///
+/// * `resolved_backend`: backend key picked by `resolve_backend`.
+/// * `gpu_devices`: fresh probe result for the resolved GPU backend (`None`
+///   when the resolved backend is CPU).
+/// * `requested_device`: effective device request (empty = automatic).
+/// * `avail_ram_mb`: free host RAM in MiB (`0` = unknown, never viable).
+/// * `cpu_engine_installed`: whether the CPU engine DLL exists.
+pub fn decide_memory(
+    resolved_backend: &str,
+    params: &GenerationParams,
+    model_size_bytes: u64,
+    gpu_devices: Option<&Result<Vec<DeviceInfo>, String>>,
+    requested_device: &str,
+    avail_ram_mb: u64,
+    cpu_engine_installed: bool,
+) -> MemoryDecision {
+    if resolved_backend.eq_ignore_ascii_case("cpu") {
+        let need = cpu_required_ram_mb(params, model_size_bytes);
+        return match evaluate_cpu_memory(cpu_engine_installed, need, avail_ram_mb) {
+            Ok(()) => MemoryDecision::Run,
+            Err(cpu_reason) => MemoryDecision::Refuse(format!(
+                "Not enough memory to start generation on the CPU backend: {cpu_reason}. Close memory-heavy applications or lower the resolution."
+            )),
+        };
+    }
+    let gpu_result: Result<DeviceInfo, String> = match gpu_devices {
+        None => Err("GPU devices were not queried".to_string()),
+        Some(Err(e)) => Err(format!("GPU device probe failed: {e}")),
+        Some(Ok(devices)) => evaluate_gpu_memory(
+            devices,
+            resolved_backend,
+            requested_device,
+            gpu_required_vram_mb(params, model_size_bytes),
+            gpu_required_host_ram_mb(params),
+            avail_ram_mb,
+        ),
+    };
+    match gpu_result {
+        Ok(_) => MemoryDecision::Run,
+        Err(gpu_reason) => {
+            let cpu_need = cpu_required_ram_mb(params, model_size_bytes);
+            match evaluate_cpu_memory(cpu_engine_installed, cpu_need, avail_ram_mb) {
+                Ok(()) => MemoryDecision::FallbackToCpu(gpu_reason),
+                Err(cpu_reason) => MemoryDecision::Refuse(format!(
+                    "Not enough memory to start generation: GPU backend '{resolved_backend}' cannot run ({gpu_reason}); CPU fallback is also unavailable ({cpu_reason}). Close memory-heavy applications, lower the resolution, or install the CPU engine."
+                )),
+            }
+        }
+    }
+}
+
 /// Pick the quiet/background job shown in the agent's progress notification.
 fn pick_notification_job(active: Option<&Job>, queued: &[Job]) -> Option<Job> {
     if let Some(a) = active {
@@ -1421,8 +1773,36 @@ fn pick_backend(
 
 #[cfg(test)]
 mod tests {
-    use super::{backend_candidates, pick_backend, pick_notification_job};
+    use super::{
+        backend_candidates, cpu_required_ram_mb, decide_memory, effective_device_request,
+        evaluate_cpu_memory, evaluate_gpu_memory, gpu_required_host_ram_mb, gpu_required_vram_mb,
+        match_backend_device, pick_backend, pick_notification_job, DeviceInfo, MemoryDecision,
+        RAM_MARGIN_MB, VRAM_MARGIN_MB,
+    };
     use wallpaper_core::*;
+
+    fn dev(name: &str, backend: &str, free_mb: u64, total_mb: u64) -> DeviceInfo {
+        DeviceInfo {
+            id: name.to_ascii_lowercase(),
+            name: name.to_string(),
+            description: String::new(),
+            backend: backend.to_string(),
+            free_bytes: free_mb * 1024 * 1024,
+            total_bytes: total_mb * 1024 * 1024,
+            available: true,
+            unavailable_reason: String::new(),
+        }
+    }
+
+    fn params_at(width: u32, height: u32) -> GenerationParams {
+        let mut p = GenerationParams::default();
+        p.width = width;
+        p.height = height;
+        p
+    }
+
+    /// 2 GiB model -> 2048 MiB of weights.
+    const MODEL_2G: u64 = 2048 * 1024 * 1024;
 
     fn test_job(id: &str, source: &str, quiet: bool) -> Job {
         let mut params = GenerationParams::default();
@@ -1526,5 +1906,249 @@ mod tests {
             pick_backend(&backend_candidates("cpu"), &installed, &|_| true),
             Some("cpu")
         );
+    }
+
+    #[test]
+    fn gpu_memory_estimate_includes_weights_and_reserve() {
+        let p = params_at(1920, 1080);
+        // (1920*1080/256) * 3/4 + 1200 = 6075 + 1200
+        assert_eq!(p.estimated_runtime_memory_mb(true), 7275);
+        assert_eq!(gpu_required_vram_mb(&p, MODEL_2G), 7275 + 2048 + VRAM_MARGIN_MB);
+        assert_eq!(gpu_required_host_ram_mb(&p), 7275 + RAM_MARGIN_MB);
+        assert_eq!(
+            cpu_required_ram_mb(&p, MODEL_2G),
+            p.estimated_total_memory_mb(MODEL_2G, false) + RAM_MARGIN_MB
+        );
+        // The CPU estimate includes the model weights, unlike the GPU host-RAM one.
+        assert!(cpu_required_ram_mb(&p, MODEL_2G) > gpu_required_host_ram_mb(&p));
+        assert_eq!((RAM_MARGIN_MB, VRAM_MARGIN_MB), (256, 256));
+    }
+
+    #[test]
+    fn gpu_memory_requires_full_vram_plus_reserve() {
+        let p = params_at(1920, 1080);
+        let required = gpu_required_vram_mb(&p, MODEL_2G);
+        let host = gpu_required_host_ram_mb(&p);
+        // Exactly the required free VRAM is enough.
+        let exact = vec![dev("Vulkan0", "vulkan", required, 16384)];
+        assert!(evaluate_gpu_memory(&exact, "vulkan", "", required, host, 16384).is_ok());
+        // One MiB short is refused even though the old lenient 256 MB check
+        // would have allowed it.
+        let short = vec![dev("Vulkan0", "vulkan", required - 1, 16384)];
+        let msg = evaluate_gpu_memory(&short, "vulkan", "", required, host, 16384).expect_err("must reject");
+        assert!(msg.contains(&format!("{} MB free VRAM", required - 1)), "{msg}");
+        assert!(msg.contains(&format!("{required} MB is required")), "{msg}");
+        assert!(msg.contains("256 MB reserve"), "{msg}");
+        // Regression case from the bug report: 1920x1080 on an 8 GB card with
+        // ~4 GB free used to pass pre-flight; with a 2 GiB model it is now
+        // below the conservative total estimate + reserve.
+        let old = vec![dev("Vulkan0", "vulkan", 4072, 8188)];
+        let msg = evaluate_gpu_memory(&old, "vulkan", "", required, host, 16384).expect_err("must reject");
+        assert!(msg.contains("4072 MB free VRAM"), "{msg}");
+        assert!(msg.contains(&format!("{required} MB is required")), "{msg}");
+    }
+
+    #[test]
+    fn gpu_memory_unknown_or_wrong_backend_is_never_viable() {
+        let p = params_at(512, 512);
+        let model = 512 * 1024 * 1024u64;
+        let vram = gpu_required_vram_mb(&p, model);
+        let host = gpu_required_host_ram_mb(&p);
+        // Empty device list.
+        let msg = evaluate_gpu_memory(&[], "vulkan", "", vram, host, 16384).unwrap_err();
+        assert!(msg.contains("no vulkan GPU device"), "{msg}");
+        // Only the CPU device listed by a GPU engine build: never enough for GPU.
+        let cpu_only = vec![dev("CPU", "cpu", 16384, 16384)];
+        let msg = evaluate_gpu_memory(&cpu_only, "vulkan", "", vram, host, 16384).expect_err("cpu device must not satisfy vulkan");
+        assert!(msg.contains("no vulkan GPU device"), "{msg}");
+        assert!(msg.contains("CPU [cpu]"), "{msg}");
+        // Explicitly requesting "CPU" on a GPU backend is rejected.
+        let mixed = vec![dev("CPU", "cpu", 16384, 16384), dev("Vulkan0", "vulkan", 8192, 8192)];
+        let msg = evaluate_gpu_memory(&mixed, "vulkan", "CPU", vram, host, 16384).expect_err("cpu device request on gpu backend");
+        assert!(msg.contains("requested vulkan device 'CPU' is not available"), "{msg}");
+        assert!(msg.contains("vulkan0"), "{msg}");
+        // Zero total memory (unknown VRAM) is refused for automatic and explicit requests.
+        let unknown = vec![dev("Vulkan0", "vulkan", 0, 0)];
+        assert!(evaluate_gpu_memory(&unknown, "vulkan", "", vram, host, 16384).is_err());
+        let msg = evaluate_gpu_memory(&unknown, "vulkan", "Vulkan0", vram, host, 16384).unwrap_err();
+        assert!(msg.contains("does not report its memory size"), "{msg}");
+        // Zero free VRAM is refused even when total memory is known.
+        let exhausted = vec![dev("Vulkan0", "vulkan", 0, 8192)];
+        let msg = evaluate_gpu_memory(&exhausted, "vulkan", "", vram, host, 16384).unwrap_err();
+        assert!(msg.contains("0 MB free VRAM"), "{msg}");
+        // Automatic selection skips an entry with unknown memory.
+        let two = vec![dev("Vulkan0", "vulkan", 0, 0), dev("Vulkan1", "vulkan", 8000, 8000)];
+        let picked = evaluate_gpu_memory(&two, "vulkan", "", vram, host, 16384).expect("second device valid");
+        assert_eq!(picked.name, "Vulkan1");
+        // Host RAM is required for the GPU attempt too; 0 means unknown.
+        let good = vec![dev("Vulkan0", "vulkan", 8192, 8192)];
+        let msg = evaluate_gpu_memory(&good, "vulkan", "", vram, host, 0).unwrap_err();
+        assert!(msg.contains("host RAM could not be determined"), "{msg}");
+        let msg = evaluate_gpu_memory(&good, "vulkan", "", vram, host, host - 1).unwrap_err();
+        assert!(msg.contains(&format!("{} MB free host RAM", host - 1)), "{msg}");
+        assert!(msg.contains(&format!("{host} MB is required")), "{msg}");
+    }
+
+    #[test]
+    fn cpu_memory_requires_engine_and_full_estimate() {
+        let p = params_at(1920, 1080);
+        let need = cpu_required_ram_mb(&p, MODEL_2G);
+        assert!(evaluate_cpu_memory(true, need, need).is_ok());
+        let msg = evaluate_cpu_memory(true, need, need - 1).unwrap_err();
+        assert!(msg.contains(&format!("{} MB free RAM", need - 1)), "{msg}");
+        assert!(msg.contains(&format!("{need} MB is required")), "{msg}");
+        let msg = evaluate_cpu_memory(true, need, 0).unwrap_err();
+        assert!(msg.contains("host RAM could not be determined"), "{msg}");
+        let msg = evaluate_cpu_memory(false, need, need * 4).unwrap_err();
+        assert!(msg.contains("not installed"), "{msg}");
+    }
+
+    #[test]
+    fn memory_decision_falls_back_to_cpu_when_gpu_short_and_cpu_fits() {
+        let p = params_at(1920, 1080);
+        let vram_need = gpu_required_vram_mb(&p, MODEL_2G);
+        let cpu_need = cpu_required_ram_mb(&p, MODEL_2G);
+        // 8 GB card, ~4 GB free: not enough for the strict GPU estimate, but
+        // enough host RAM for the CPU fallback.
+        let short_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", 4072, 8188)]);
+        let avail = cpu_need + 1024;
+        match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", avail, true) {
+            MemoryDecision::FallbackToCpu(reason) => {
+                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains(&format!("{vram_need} MB is required")), "{reason}");
+            }
+            other => panic!("expected CPU fallback, got {other:?}"),
+        }
+        // Without the CPU engine the same job is refused with both reasons.
+        match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", avail, false) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("GPU backend 'vulkan' cannot run"), "{reason}");
+                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains("CPU fallback is also unavailable"), "{reason}");
+                assert!(reason.contains("not installed"), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // Both GPU and CPU memory insufficient: refusal names both with numbers.
+        match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", cpu_need - 1, true) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("GPU backend 'vulkan' cannot run"), "{reason}");
+                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains("CPU fallback is also unavailable"), "{reason}");
+                assert!(reason.contains(&format!("{} MB free RAM", cpu_need - 1)), "{reason}");
+                assert!(reason.contains(&format!("{cpu_need} MB is required")), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // Enough VRAM and RAM: run on the resolved GPU backend, even when the
+        // CPU engine is not installed.
+        let ok_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", vram_need + 100, 16384)]);
+        assert_eq!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&ok_gpu), "", cpu_need + 1024, true),
+            MemoryDecision::Run
+        );
+        assert_eq!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&ok_gpu), "", cpu_need + 1024, false),
+            MemoryDecision::Run
+        );
+        // A different backend's device cannot satisfy the GPU check.
+        let cuda_only: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("CUDA0", "cuda", 16384, 16384)]);
+        assert!(matches!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&cuda_only), "", avail, true),
+            MemoryDecision::FallbackToCpu(_)
+        ));
+        assert!(matches!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&cuda_only), "", avail, false),
+            MemoryDecision::Refuse(_)
+        ));
+        // An explicit GPU device that cannot be used (e.g. "CPU") triggers the
+        // same fallback/refusal handling instead of a hard GPU run.
+        let mixed: Result<Vec<DeviceInfo>, String> = Ok(vec![
+            dev("CPU", "cpu", 16384, 16384),
+            dev("Vulkan0", "vulkan", 16384, 16384),
+        ]);
+        assert!(matches!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&mixed), "CPU", avail, true),
+            MemoryDecision::FallbackToCpu(_)
+        ));
+    }
+
+    #[test]
+    fn memory_decision_treats_probe_errors_and_zero_ram_as_not_viable() {
+        let p = params_at(512, 512);
+        let model = 512 * 1024 * 1024u64;
+        let cpu_need = cpu_required_ram_mb(&p, model);
+        let probe_err: Result<Vec<DeviceInfo>, String> = Err("device probe timed out".into());
+        match decide_memory("vulkan", &p, model, Some(&probe_err), "", cpu_need, true) {
+            MemoryDecision::FallbackToCpu(reason) => {
+                assert!(reason.contains("GPU device probe failed: device probe timed out"), "{reason}");
+            }
+            other => panic!("expected fallback, got {other:?}"),
+        }
+        match decide_memory("vulkan", &p, model, Some(&probe_err), "", cpu_need - 1, true) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("GPU device probe failed"), "{reason}");
+                assert!(reason.contains("CPU fallback is also unavailable"), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // Missing probe result (None) for a GPU backend is never viable.
+        assert!(matches!(
+            decide_memory("vulkan", &p, model, None, "", cpu_need, true),
+            MemoryDecision::FallbackToCpu(_)
+        ));
+        // Unknown host RAM (0) is never viable for either backend.
+        let ok_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", 16384, 16384)]);
+        match decide_memory("vulkan", &p, model, Some(&ok_gpu), "", 0, true) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("host RAM could not be determined"), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        // CPU-resolved jobs enforce the CPU RAM rule and report it directly.
+        match decide_memory("cpu", &p, model, None, "", cpu_need - 1, true) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("CPU backend"), "{reason}");
+                assert!(reason.contains(&format!("{} MB free RAM", cpu_need - 1)), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
+        assert_eq!(decide_memory("cpu", &p, model, None, "", cpu_need, true), MemoryDecision::Run);
+        assert!(matches!(
+            decide_memory("cpu", &p, model, None, "", cpu_need, false),
+            MemoryDecision::Refuse(r) if r.contains("not installed")
+        ));
+        assert!(matches!(
+            decide_memory("cpu", &p, model, None, "", 0, true),
+            MemoryDecision::Refuse(r) if r.contains("host RAM could not be determined")
+        ));
+    }
+
+    #[test]
+    fn device_matching_is_restricted_to_the_requested_backend() {
+        let devs = vec![
+            dev("CPU", "cpu", 16384, 16384),
+            dev("Vulkan0", "vulkan", 8000, 8192),
+            dev("CUDA0", "cuda", 6000, 8192),
+        ];
+        // "CPU" must never be picked for a GPU backend even though the GPU
+        // engine build lists the CPU device.
+        let err = match_backend_device(&devs, "vulkan", "CPU").unwrap_err();
+        assert!(err.contains("not available for the vulkan backend"), "{err}");
+        assert!(err.contains("CPU [cpu]"), "{err}");
+        // Matching GPU devices by id or name is case-insensitive.
+        assert_eq!(match_backend_device(&devs, "vulkan", "vulkan0").unwrap().name, "Vulkan0");
+        assert_eq!(match_backend_device(&devs, "vulkan", "VULKAN0").unwrap().name, "Vulkan0");
+        assert_eq!(match_backend_device(&devs, "cuda", "cuda0").unwrap().name, "CUDA0");
+        // A CUDA device cannot satisfy a Vulkan request.
+        assert!(match_backend_device(&devs, "vulkan", "CUDA0").is_err());
+        // CPU backend resolves its own CPU device.
+        assert_eq!(match_backend_device(&devs, "cpu", "cpu").unwrap().name, "CPU");
+        // Effective device requests ignore the global GPU preference on CPU.
+        assert_eq!(effective_device_request("cpu", None, "Vulkan0"), "");
+        assert_eq!(effective_device_request("cpu", Some(" CPU "), "Vulkan0"), "CPU");
+        assert_eq!(effective_device_request("vulkan", None, " Vulkan0 "), "Vulkan0");
+        assert_eq!(effective_device_request("vulkan", Some("CUDA0"), "Vulkan0"), "CUDA0");
+        assert_eq!(effective_device_request("vulkan", Some("  "), "Vulkan0"), "Vulkan0");
     }
 }

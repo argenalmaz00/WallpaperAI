@@ -308,21 +308,12 @@ register('common', {
     'day.mon': 'Mon', 'day.tue': 'Tue', 'day.wed': 'Wed', 'day.thu': 'Thu', 'day.fri': 'Fri', 'day.sat': 'Sat', 'day.sun': 'Sun',
     'day.monFull': 'Monday', 'day.tueFull': 'Tuesday', 'day.wedFull': 'Wednesday', 'day.thuFull': 'Thursday', 'day.friFull': 'Friday', 'day.satFull': 'Saturday', 'day.sunFull': 'Sunday',
 
-    // Seasons + categories
+    // Seasons
     'season.auto': 'Auto',
     'season.spring': 'Spring',
     'season.summer': 'Summer',
     'season.autumn': 'Autumn',
     'season.winter': 'Winter',
-    'category.Nature': 'Nature',
-    'category.Mountains': 'Mountains',
-    'category.Cities': 'Cities',
-    'category.Cars': 'Cars',
-    'category.Cyberpunk': 'Cyberpunk',
-    'category.Space': 'Space',
-    'category.Minimalism': 'Minimalism',
-    'category.Anime': 'Anime',
-    'category.Abstract': 'Abstract',
   },
   ru: {
     'nav.groupCreate': 'Творчество',
@@ -549,14 +540,5 @@ register('common', {
     'season.summer': 'Лето',
     'season.autumn': 'Осень',
     'season.winter': 'Зима',
-    'category.Nature': 'Природа',
-    'category.Mountains': 'Горы',
-    'category.Cities': 'Города',
-    'category.Cars': 'Автомобили',
-    'category.Cyberpunk': 'Киберпанк',
-    'category.Space': 'Космос',
-    'category.Minimalism': 'Минимализм',
-    'category.Anime': 'Аниме',
-    'category.Abstract': 'Абстракция',
   },
 });
