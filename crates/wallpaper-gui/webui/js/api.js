@@ -107,7 +107,6 @@ const serverMessages = {
     'Date must be in YYYY-MM-DD format': 'Укажите дату в формате ГГГГ-ММ-ДД',
     'Select at least one weekday': 'Выберите хотя бы один день недели',
     'Interval must be at least 1 minute': 'Интервал — не меньше 1 минуты',
-    'Random generation interval must be at least 1 minute': 'Интервал случайной генерации — не меньше 1 минуты',
     'CPU condition must be between 0 and 100 percent': 'Загрузка CPU должна быть от 0 до 100%',
     'Minimum idle minutes must be at least 1': 'Минимальное время простоя — не меньше 1 минуты',
     'The selected date/time is in the past': 'Выбранные дата и время уже прошли',

@@ -301,7 +301,6 @@ register('common', {
     'mode.daily': 'Daily',
     'mode.weekly': 'Weekly',
     'mode.seasonal': 'Seasonal',
-    'mode.random': 'Random',
     'mode.interval': 'Interval',
 
     // Days
@@ -529,7 +528,6 @@ register('common', {
     'mode.daily': 'Ежедневно',
     'mode.weekly': 'По дням недели',
     'mode.seasonal': 'Сезонно',
-    'mode.random': 'Случайно',
     'mode.interval': 'Интервал',
 
     'day.mon': 'Пн', 'day.tue': 'Вт', 'day.wed': 'Ср', 'day.thu': 'Чт', 'day.fri': 'Пт', 'day.sat': 'Сб', 'day.sun': 'Вс',

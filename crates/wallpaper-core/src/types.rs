@@ -489,7 +489,7 @@ pub struct ScheduleParams {
     pub weekdays: Vec<u32>,
     /// `auto` or `spring` / `summer` / `autumn` / `winter`.
     pub season: String,
-    /// Interval for random generation.
+    /// Interval between runs for `interval` schedules.
     pub interval_minutes: u32,
     /// Legacy random prompt categories from older schedule rows. Accepted on
     /// deserialization and migrated by `Schedule::normalize_legacy_prompts`
@@ -565,7 +565,8 @@ impl ScheduleParams {
 pub struct Schedule {
     pub id: String,
     pub name: String,
-    /// `once`, `daily`, `weekly`, `seasonal`, `random`, `interval`
+    /// `once`, `daily`, `weekly`, `seasonal`, `interval` (legacy `random`
+    /// rows are migrated to `interval` by `normalize_legacy`)
     pub mode: String,
     pub enabled: bool,
     pub prompt: String,
@@ -617,9 +618,20 @@ impl Schedule {
         params.custom_prompt = None;
     }
 
+    /// Apply all migrations for schedule rows created by older versions:
+    /// legacy prompt fields and the removed `random` timing mode (which now
+    /// maps to `interval`; random prompt choice is represented by
+    /// `params.prompt_list`).
+    pub fn normalize_legacy(&mut self) {
+        self.normalize_legacy_prompts();
+        if self.mode == "random" {
+            self.mode = "interval".into();
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let mode = self.mode.as_str();
-        if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "random" | "interval") {
+        if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "interval") {
             return Err(format!("Unknown schedule mode: {}", self.mode));
         }
         if self.name.trim().is_empty() {
@@ -637,9 +649,6 @@ impl Schedule {
         }
         if mode == "interval" && self.params.interval_minutes == 0 {
             return Err("Interval must be at least 1 minute".into());
-        }
-        if mode == "random" && self.params.interval_minutes == 0 {
-            return Err("Random generation interval must be at least 1 minute".into());
         }
         if let Some(b) = self.params.backend.as_deref() {
             let b = b.trim().to_ascii_lowercase();
@@ -696,12 +705,6 @@ impl Schedule {
                 }
             }
         } else if mode != "seasonal" && self.prompt.trim().is_empty() {
-            if mode == "random" {
-                return Err(
-                    "Prompt must not be empty (enter a prompt or add at least one prompt list entry)"
-                        .into(),
-                );
-            }
             return Err("Prompt must not be empty".into());
         }
         if mode == "once" {
@@ -938,13 +941,14 @@ mod tests {
     }
 
     #[test]
-    fn normalize_legacy_prompts_migrates_and_clears_legacy_fields() {
+    fn normalize_legacy_migrates_random_mode_and_prompt_fields() {
         // Legacy custom_prompt wins over categories and becomes the fixed prompt.
         let mut s = sched("random");
         s.prompt.clear();
         s.params.custom_prompt = Some("custom fixed".into());
         s.params.categories = vec!["Space".into(), "custom:other".into()];
-        s.normalize_legacy_prompts();
+        s.normalize_legacy();
+        assert_eq!(s.mode, "interval");
         assert_eq!(s.prompt, "custom fixed");
         assert!(s.params.prompt_list.is_empty());
         assert!(s.params.categories.is_empty());
@@ -953,13 +957,15 @@ mod tests {
         // custom:<text> categories become prompt_list entries; built-ins drop.
         let mut s = sched("random");
         s.prompt = "   ".into();
+        s.params.interval_minutes = 60;
         s.params.categories = vec![
             "Space".into(),
             "custom:  misty valley  ".into(),
             "custom:".into(),
             "custom:golden field".into(),
         ];
-        s.normalize_legacy_prompts();
+        s.normalize_legacy();
+        assert_eq!(s.mode, "interval");
         assert!(s.prompt.trim().is_empty());
         assert_eq!(
             s.params.prompt_list,
@@ -970,27 +976,31 @@ mod tests {
         );
         assert!(s.params.categories.is_empty());
 
-        // Idempotent: second run keeps the migrated list.
+        // Idempotent: second run keeps the migrated list and mode.
         let snapshot = s.params.prompt_list.clone();
-        s.normalize_legacy_prompts();
+        s.normalize_legacy();
+        assert_eq!(s.mode, "interval");
         assert_eq!(s.params.prompt_list, snapshot);
 
         // Existing prompt_list is never overwritten by legacy categories.
         let mut s = sched("random");
         s.prompt.clear();
+        s.params.interval_minutes = 60;
         s.params.prompt_list =
             vec![SchedulePrompt { prompt: "keep".into(), negative_prompt: "neg".into() }];
         s.params.categories = vec!["custom:ignored".into()];
-        s.normalize_legacy_prompts();
+        s.normalize_legacy();
+        assert_eq!(s.mode, "interval");
         assert_eq!(s.params.prompt_list.len(), 1);
         assert_eq!(s.params.prompt_list[0].prompt, "keep");
         assert!(s.params.categories.is_empty());
 
-        // Non-random schedules keep their fixed prompt and drop legacy fields.
+        // Non-interval schedules keep their mode and fixed prompt; legacy fields drop.
         let mut s = sched("daily");
         s.params.custom_prompt = Some("legacy".into());
         s.params.categories = vec!["custom:legacy".into()];
-        s.normalize_legacy_prompts();
+        s.normalize_legacy();
+        assert_eq!(s.mode, "daily");
         assert_eq!(s.prompt, "fixed prompt");
         assert!(s.params.prompt_list.is_empty());
         assert!(s.params.categories.is_empty());
@@ -1022,15 +1032,20 @@ mod tests {
         let mut s = sched("daily");
         s.prompt.clear();
         assert!(s.validate().unwrap_err().contains("Prompt must not be empty"));
-        s.mode = "random".into();
+        s.mode = "interval".into();
         s.params.interval_minutes = 30;
         let err = s.validate().unwrap_err();
         assert!(err.contains("Prompt must not be empty"), "{err}");
         s.mode = "seasonal".into();
         assert!(s.validate().is_ok());
 
-        // Plain random mode with a fixed prompt stays valid (no categories).
-        let mut s = sched("random");
+        // The removed `random` timing mode is rejected outright.
+        let mut removed = sched("random");
+        removed.params.interval_minutes = 30;
+        assert!(removed.validate().unwrap_err().contains("Unknown schedule mode"));
+
+        // Interval mode with a fixed prompt stays valid (no prompt list needed).
+        let mut s = sched("interval");
         s.params.interval_minutes = 30;
         assert!(s.validate().is_ok());
 

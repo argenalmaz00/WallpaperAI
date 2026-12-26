@@ -17,8 +17,8 @@ mask parsing/formatting, quiet core selection, loading old settings files
 (including ignoring legacy `random_categories` / `random_custom_prompts` keys
 and dropping them on save), `default_loras` sanitisation,
 `language`/`history_limit` sanitisation, LoRA/model binding CRUD in SQLite,
-old schedule params, legacy random schedule prompt migration
-(`custom_prompt`/`categories` → fixed prompt or `prompt_list`, legacy keys
+old schedule params, legacy schedule migration (`mode: "random"` → `interval`,
+`custom_prompt`/`categories` → fixed prompt or `prompt_list`, legacy keys
 never serialized back), schedule prompt-list validation and `prune_history`
 (22 tests); `wallpaper-inference` covers `plan_fit` (downscale, native crop
 without upscaling, no upscale for larger sources) and the Lanczos3 desktop fit
@@ -662,19 +662,22 @@ switched in Settings → Language):
   disabled, backdrop clicks do not reach the page, the body scrolls while
   header and footer stay visible, and labels/model/adapter rows wrap without
   clipped text.
-- **Mode switching:** switch through all six modes and check that
+- **Mode switching:** switch through all five modes and check that
   mode-specific fields appear as expected (Once: date + time; Daily: time;
-  Weekly: weekdays + time; Seasonal: time + season; Interval/Random: interval)
-  and that model/backend/LoRA rows fit at both widths.
-- **Prompt choice (all modes):** for Daily and Random (and a spot check in
+  Weekly: weekdays + time; Seasonal: time + season; Interval: interval). There
+  must be no separate Random timing mode tile: random generation is chosen
+  only in the Prompt block. Check that model/backend/LoRA rows fit at both
+  widths.
+- **Prompt choice (all modes):** for Daily and Interval (and a spot check in
   another mode) switch between the fixed prompt and the random prompt list;
   add, edit and remove list entries with their own optional negative prompts,
   save, reopen and verify `prompt` / `negative_prompt` or `params.prompt_list`
   in the isolated DB/CLI; submitting an empty list or a blank entry is blocked
   client-side and the backend rejects a schedule with an empty list plus empty
   prompt (except seasonal fixed-empty fallback). Legacy schedules with
-  `custom_prompt` / `custom:` categories appear migrated after load, and legacy
-  DB fields disappear from `params_json` after saving.
+  `mode: "random"` open as Interval, and legacy `custom_prompt` / `custom:`
+  categories appear migrated after load; legacy DB fields disappear from
+  `params_json` after saving.
 - **Cancel creation (no DB change):** open `New schedule`, fill a draft, close
   via `Cancel` and via the `X`; the dialog closes, the schedule list and the
   `schedules` table in `wallpaper.db` remain unchanged.

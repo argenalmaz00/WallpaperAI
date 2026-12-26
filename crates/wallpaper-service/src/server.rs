@@ -332,7 +332,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
 }
 
 fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) -> Response {
-    schedule.normalize_legacy_prompts();
+    schedule.normalize_legacy();
     schedule.params.sanitize();
     if let Err(e) = schedule.validate() {
         return Response::error("invalid_schedule", e);

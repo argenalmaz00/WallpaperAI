@@ -75,11 +75,14 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
   `prompt` is required when listed). For every timing mode, one valid entry is
   picked uniformly at random per run with its `negative_prompt` (non-empty
   trimmed) taking precedence over the schedule then the global negative
-  prompt. Legacy `ScheduleParams.categories` / `custom_prompt` keys are read
-  only for deserializing old rows (normalized on DB load and schedule save;
-  `custom_prompt` becomes the fixed prompt, `custom:` categories become
-  `prompt_list` entries, built-in categories are dropped) and are never
-  written back. Legacy `Settings.random_categories` /
+  prompt. Legacy `Schedule.mode: "random"` is migrated to `"interval"` on DB
+  load and before schedule save (`Schedule::normalize_legacy`), since
+  randomness now lives only in the prompt list. Legacy
+  `ScheduleParams.categories` / `custom_prompt` keys are read only for
+  deserializing old rows by the same migration (`custom_prompt` becomes the
+  fixed prompt, `custom:` categories become `prompt_list` entries, built-in
+  categories are dropped) and are never written back. Legacy
+  `Settings.random_categories` /
   `random_custom_prompts` keys are ignored on load and omitted on save.
 - Extension fields (all optional/serde-defaulted so older payloads stay
   valid): `GenerationParams` adds `loras: Vec<LoraRef { lora_id, path, weight }>`,
@@ -117,9 +120,10 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
   entry needs a non-empty prompt and all prompts/negative prompts are limited
   to 8000 UTF-8 bytes; with an empty prompt list a fixed prompt is required
   for all modes except `seasonal`, which may stay empty for the built-in
-  seasonal prompt — so `random` mode with an empty prompt and an empty list is
-  rejected). Schedule create/update responses return the normalized schedules
-  without legacy prompt fields.
+  seasonal prompt). The `random` timing mode is no longer accepted on save
+  (unknown/removed modes are rejected) and legacy rows are migrated to
+  `interval` on load. Schedule create/update responses return the normalized
+  schedules without legacy mode or prompt fields.
 
 ### Agent polling and wallpaper actions
 

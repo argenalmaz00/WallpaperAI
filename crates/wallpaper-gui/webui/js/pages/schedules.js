@@ -105,7 +105,6 @@ register('schedules', {
     hWeekly: 'Runs on the selected days at this time.',
     hSeasonal: 'Runs on the first day of the season at this time. Auto uses the current season.',
     hInterval: 'Counts from the previous run; the first run happens after one interval.',
-    hRandom: 'Counts from the previous run; each run takes its prompt from the Prompt section below.',
     fInterval: 'Interval',
     unitMin: 'min',
     intervalBad: 'Enter a whole number of minutes, 1 or more',
@@ -207,8 +206,7 @@ register('schedules', {
     errPast: 'The selected date and time are in the past',
     errWeekdays: 'Select at least one weekday',
     errInterval: 'Interval must be at least 1 minute',
-    errIntervalRandom: 'Random generation interval must be at least 1 minute',
-    errBackend: 'Unknown backend for schedule: {backend}',
+        errBackend: 'Unknown backend for schedule: {backend}',
     errWidth: 'Width must be a whole number from 64 to 8192',
     errHeight: 'Height must be a whole number from 64 to 8192',
     errMult8: 'Width and height must be multiples of 8',
@@ -311,7 +309,6 @@ register('schedules', {
     hWeekly: 'В выбранные дни в указанное время.',
     hSeasonal: 'Запуск в первый день сезона в указанное время. «Авто» — текущий сезон.',
     hInterval: 'Отсчёт от предыдущего запуска; первый — через один интервал.',
-    hRandom: 'Отсчёт от предыдущего запуска; промпт для каждого запуска берётся из раздела «Промпт» ниже.',
     fInterval: 'Интервал',
     unitMin: 'мин',
     intervalBad: 'Укажите целое число минут, не меньше 1',
@@ -413,8 +410,7 @@ register('schedules', {
     errPast: 'Выбранные дата и время уже прошли',
     errWeekdays: 'Выберите хотя бы один день недели',
     errInterval: 'Интервал — не меньше 1 минуты',
-    errIntervalRandom: 'Интервал случайной генерации — не меньше 1 минуты',
-    errBackend: 'Неизвестный бэкенд расписания: {backend}',
+        errBackend: 'Неизвестный бэкенд расписания: {backend}',
     errWidth: 'Ширина — целое число от 64 до 8192',
     errHeight: 'Высота — целое число от 64 до 8192',
     errMult8: 'Ширина и высота должны быть кратны 8',
@@ -436,12 +432,12 @@ register('schedules', {
 /* ==========================================================================
    Constants + small pure helpers
    ========================================================================== */
-const MODES = ['once', 'daily', 'weekly', 'seasonal', 'random', 'interval'];
+const MODES = ['once', 'daily', 'weekly', 'seasonal', 'interval'];
 const MODE_ICONS = {
-  once: 'circle-play', daily: 'sun', weekly: 'calendar', seasonal: 'leaf', random: 'wand-sparkles', interval: 'repeat',
+  once: 'circle-play', daily: 'sun', weekly: 'calendar', seasonal: 'leaf', interval: 'repeat',
 };
 const MODE_TONES = {
-  once: 'accent', daily: 'warn', weekly: 'iris', seasonal: 'ok', random: 'iris', interval: 'info',
+  once: 'accent', daily: 'warn', weekly: 'iris', seasonal: 'ok', interval: 'info',
 };
 const WEEKDAYS = [
   { n: 1, key: 'mon' }, { n: 2, key: 'tue' }, { n: 3, key: 'wed' }, { n: 4, key: 'thu' },
@@ -572,7 +568,7 @@ function summaryFor(s) {
   const time = normalizeTime(p.time);
   const hasTime = isValidHhmm(time);
   const at = hasTime ? t('schedules.atTime', { time }) : '';
-  switch (s.mode) {
+  switch (s.mode === 'random' ? 'interval' : s.mode) {
     case 'once':
       return hasTime ? `${fmtYmd(p.date, langNow())} · ${time}` : fmtYmd(p.date, langNow());
     case 'daily':
@@ -585,12 +581,6 @@ function summaryFor(s) {
     case 'seasonal': {
       const seasonText = seasonLabel(p.season);
       return at ? `${seasonText} · ${at}` : seasonText;
-    }
-    case 'random': {
-      const n = promptListCount(p);
-      return n > 0
-        ? `${intervalMinLabel(p.interval_minutes)} · ${t('schedules.promptRandomList', { count: n })}`
-        : intervalMinLabel(p.interval_minutes);
     }
     case 'interval':
       return intervalMinLabel(p.interval_minutes);
@@ -1120,7 +1110,8 @@ export default {
 
     function formFromSchedule(s) {
       const p = s.params || {};
-      const mode = MODES.includes(s.mode) ? s.mode : 'daily';
+      const normalizedMode = s.mode === 'random' ? 'interval' : s.mode;
+      const mode = MODES.includes(normalizedMode) ? normalizedMode : 'daily';
       const str = (v) => (v === null || v === undefined ? '' : String(v));
       const promptList = promptListOf(p);
       const weekdays = Array.isArray(p.weekdays)
@@ -1129,7 +1120,7 @@ export default {
       const rawInterval = Number(p.interval_minutes);
       const hasRawInterval = Number.isFinite(rawInterval) && rawInterval >= 0;
       const rawInt = hasRawInterval ? Math.trunc(rawInterval) : null;
-      const usesInterval = mode === 'interval' || mode === 'random';
+      const usesInterval = mode === 'interval';
       const origInterval = rawInt !== null && (rawInt > 0 || usesInterval) ? rawInt : 1440;
       const loras = Array.isArray(p.loras)
         ? p.loras.map((r) => ({
@@ -1294,11 +1285,6 @@ export default {
             <div class="sched-when-grid">${intervalFieldHtml(form)}</div>
             ${intervalHintHtml(form)}
             <div class="field-hint">${esc(t('schedules.hInterval'))}</div>`;
-        case 'random':
-          return `
-            <div class="sched-when-grid">${intervalFieldHtml(form)}</div>
-            ${intervalHintHtml(form)}
-            <div class="field-hint">${esc(t('schedules.hRandom'))}</div>`;
         default:
           return '';
       }
@@ -2341,10 +2327,10 @@ export default {
         }
 
         let intervalValue;
-        if (mode === 'interval' || mode === 'random') {
+        if (mode === 'interval') {
           const n = parseUintStrict(form.interval);
           if (!Number.isInteger(n) || n < 1) {
-            return invalid(t(mode === 'random' ? 'schedules.errIntervalRandom' : 'schedules.errInterval'), intervalEl);
+            return invalid(t('schedules.errInterval'), intervalEl);
           }
           intervalValue = n;
         } else {
@@ -2501,7 +2487,7 @@ export default {
           negativeOut = negative;
         }
 
-        const timeOut = (mode === 'interval' || mode === 'random')
+        const timeOut = mode === 'interval'
           ? (isValidHhmm(normalizeTime(form.time)) ? normalizeTime(form.time) : '09:00')
           : timeNorm;
         const seasonOut = SEASONS.includes(form.season) ? form.season : 'auto';

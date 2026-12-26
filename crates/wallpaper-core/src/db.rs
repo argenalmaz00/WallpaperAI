@@ -72,9 +72,10 @@ fn map_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         last_run_at: row.get(8)?,
         created_at: row.get(9)?,
     };
-    // Old rows may still carry legacy random-mode prompt fields; migrate them
-    // defensively on every read so callers only see the prompt-list model.
-    schedule.normalize_legacy_prompts();
+    // Old rows may still carry legacy prompt fields or the removed `random`
+    // timing mode; migrate them defensively on every read so callers only see
+    // the current model (random prompt choice lives in `prompt_list`).
+    schedule.normalize_legacy();
     Ok(schedule)
 }
 
@@ -770,6 +771,7 @@ mod tests {
             r#"{"time":"09:00","interval_minutes":60,"categories":["Space","custom:misty valley","custom:   ","custom:golden field"],"custom_prompt":null}"#,
         );
         let got = db.get_schedule("s-cats").unwrap();
+        assert_eq!(got.mode, "interval");
         assert_eq!(got.prompt, "");
         assert_eq!(
             got.params.prompt_list,
@@ -813,6 +815,7 @@ mod tests {
             r#"{"time":"09:00","interval_minutes":60,"categories":["Space","custom:other"],"custom_prompt":"my fixed prompt"}"#,
         );
         let got = db.get_schedule("s-custom").unwrap();
+        assert_eq!(got.mode, "interval");
         assert_eq!(got.prompt, "my fixed prompt");
         assert!(got.params.prompt_list.is_empty());
         assert!(got.params.categories.is_empty());

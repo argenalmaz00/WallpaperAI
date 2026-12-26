@@ -262,12 +262,14 @@ claims of failure or success.
   (each with a required prompt and optional negative prompt) from which one
   entry is picked uniformly per run; an empty fixed prompt is rejected for
   every mode except `seasonal`, which keeps the built-in seasonal prompt
-  fallback. Old schedules using the removed global random categories or
-  `custom_prompt` are migrated on load/save (`custom_prompt` → fixed prompt,
-  `custom:` category entries → `prompt_list` entries); schedules that used
-  only built-in category names lose them and require the user to enter a
-  prompt or list before they can be saved again, while existing rows still
-  load. Idle/lock triggers use the fixed global prompt and negative prompt.
+  fallback. The separate random timing mode was removed; legacy schedules with
+  `mode: "random"` are migrated to `interval` on load and before save. Old
+  schedules using the removed global random categories or `custom_prompt` are
+  migrated on load/save (`custom_prompt` → fixed prompt, `custom:` category
+  entries → `prompt_list` entries); schedules that used only built-in category
+  names lose them and require the user to enter a prompt or list before they
+  can be saved again, while existing rows still load. Idle/lock triggers use
+  the fixed global prompt and negative prompt.
   A per-schedule `backend` of `auto` prefers CUDA → Vulkan → CPU
   among installed engines, skipping CUDA when its device probe exposes no CUDA
   device; an explicit `cuda` falls back to installed Vulkan/CPU when no CUDA

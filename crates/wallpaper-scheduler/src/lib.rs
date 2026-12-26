@@ -54,7 +54,7 @@ pub fn next_run(schedule: &Schedule, now: NaiveDateTime) -> Option<NaiveDateTime
             }
             None
         }
-        "interval" | "random" => {
+        "interval" => {
             let minutes = params.interval_minutes.max(1) as i64;
             let base = schedule
                 .last_run_at
@@ -384,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_prompt_is_used_for_daily_and_random_modes_without_a_list() {
+    fn fixed_prompt_is_used_for_daily_and_interval_modes_without_a_list() {
         use wallpaper_core::SchedulePrompt;
         let mut rng = rand::thread_rng();
         let daily = schedule("daily");
@@ -393,13 +393,13 @@ mod tests {
         assert_eq!(pick.negative_prompt, "");
         assert_eq!(schedule_prompt(&daily, "north", &mut rng), "p");
 
-        let mut random = schedule("random");
-        random.params.interval_minutes = 60;
+        let mut interval = schedule("interval");
+        interval.params.interval_minutes = 60;
         // Legacy fields are never consulted even if someone constructs them.
-        random.params.custom_prompt = Some("legacy custom".into());
-        random.params.categories = vec!["Space".into(), "custom:legacy".into()];
-        random.params.prompt_list = vec![SchedulePrompt { prompt: "  ".into(), negative_prompt: "x".into() }];
-        let pick = pick_schedule_prompt(&random, "north", &mut rng);
+        interval.params.custom_prompt = Some("legacy custom".into());
+        interval.params.categories = vec!["Space".into(), "custom:legacy".into()];
+        interval.params.prompt_list = vec![SchedulePrompt { prompt: "  ".into(), negative_prompt: "x".into() }];
+        let pick = pick_schedule_prompt(&interval, "north", &mut rng);
         assert_eq!(pick.prompt, "p");
         assert_eq!(pick.negative_prompt, "");
     }
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn multi_entry_prompt_list_picks_entries_with_their_negative_prompt() {
         use wallpaper_core::SchedulePrompt;
-        let mut s = schedule("random");
+        let mut s = schedule("interval");
         s.params.interval_minutes = 30;
         s.params.prompt_list = vec![
             SchedulePrompt { prompt: "first".into(), negative_prompt: "neg one".into() },
