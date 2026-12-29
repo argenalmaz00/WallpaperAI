@@ -27,17 +27,44 @@
   user-select: none;
 }
 
+/* Titlebar brand doubles as the sidebar collapse/expand control. */
 .tb-brand {
   width: var(--sidebar-w);
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 0 16px;
-  transition: width var(--dur-3) var(--ease-out), padding var(--dur-3) var(--ease-out);
+  padding: 0 10px 0 16px;
+  border-radius: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   white-space: nowrap;
+  -webkit-app-region: no-drag;
+  transition: width var(--dur-3) var(--ease-out), padding var(--dur-3) var(--ease-out), background var(--dur-1) ease;
 }
+.tb-brand:hover { background: var(--surface-hover); }
+.tb-brand:active { background: var(--surface-active); }
+.tb-brand:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 8px; }
+.tb-brand:disabled { cursor: default; background: transparent; }
+.tb-brand:disabled:hover, .tb-brand:disabled:active { background: transparent; }
+
+.tb-brand-toggle {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--text-3);
+  transition: background var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease;
+}
+.tb-brand-toggle .icon { font-size: 14px; }
+.tb-brand:hover .tb-brand-toggle,
+.tb-brand:focus-visible .tb-brand-toggle { color: var(--accent-ink); background: var(--accent-soft); }
 
 .brand-tile {
   width: 24px;
@@ -125,8 +152,11 @@
   transition: background var(--dur-1) ease, color var(--dur-1) ease, border-color var(--dur-1) ease, box-shadow var(--dur-2) ease;
 }
 .tb-pill:hover { background: var(--surface-3); color: var(--text); border-color: var(--border); }
-.tb-pill .dot { width: 6px; height: 6px; }
+/* Dot and labels sit above the full-height progress fill. */
+.tb-pill > .dot { width: 6px; height: 6px; position: relative; z-index: 2; }
 .tb-pill-body {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -162,18 +192,27 @@
 .tb-pill.is-busy:hover { border-color: var(--accent); background: var(--surface-3); }
 .tb-pill.is-warn { border-color: var(--warn-soft); }
 .tb-pill.is-warn .tb-pill-text { color: var(--warn); }
+.tb-pill.is-warn:hover { border-color: var(--warn); background: var(--surface-3); }
 .tb-pill.is-error { border-color: var(--danger-soft); }
 .tb-pill.is-error .tb-pill-text { color: var(--danger); }
+/* While the tinted fill runs behind the labels, keep title and sub in the
+   primary text colour so they stay legible over it in both themes. */
+.tb-pill.is-busy .tb-pill-text,
+.tb-pill.is-busy .tb-pill-sub,
+.tb-pill.has-bar .tb-pill-text,
+.tb-pill.has-bar .tb-pill-sub { color: var(--text); }
 
+/* Full-height progress fill behind the pill content. The pill is the track:
+   the translucent tint covers the whole 32px pill height (clipped by the pill
+   radius) and its width (or sliding 38% block) shows progress. */
 .tb-pill-bar {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--surface-3);
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
+  background: transparent;
 }
 .tb-pill-bar > i {
   display: block;
@@ -181,7 +220,12 @@
   width: 0;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  opacity: .34;
   transition: width var(--dur-3) var(--ease-out);
+}
+.tb-pill.is-warn .tb-pill-bar > i {
+  background: linear-gradient(90deg, var(--warn), #ffc266);
+  opacity: .30;
 }
 .tb-pill-bar.is-indeterminate > i {
   width: 38%;
@@ -344,47 +388,49 @@
 .side-service-title { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .side-service-sub { font-size: 10.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
 
-.side-collapse {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 9px;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  transition: background var(--dur-1) ease, color var(--dur-1) ease;
-  width: 100%;
-  text-align: left;
-}
-.side-collapse:hover { background: var(--surface-hover); color: var(--text); }
-.side-collapse .icon { font-size: 16px; flex: none; }
-
 /* Collapsed sidebar (manual class or narrow window) */
 .app.side-collapsed .sidebar { width: var(--sidebar-w-collapsed); padding-left: 10px; padding-right: 10px; }
-.app.side-collapsed .tb-brand { width: var(--sidebar-w-collapsed); padding: 0 24px; }
+.app.side-collapsed .tb-brand { width: var(--sidebar-w-collapsed); padding: 0 24px; gap: 0; justify-content: center; }
 .app.side-collapsed .tb-name { display: none; }
+/* Keep the toggle visible on the 72px rail as a small badge beside the logo. */
+.app.side-collapsed .tb-brand-toggle {
+  position: absolute;
+  right: 6px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  margin-left: 0;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-2);
+}
+.app.side-collapsed .tb-brand-toggle .icon { font-size: 11px; }
+.app.side-collapsed .tb-brand:hover .tb-brand-toggle,
+.app.side-collapsed .tb-brand:focus-visible .tb-brand-toggle {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
 .app.side-collapsed .nav-group-label { opacity: 0; height: 8px; padding: 0; }
 .app.side-collapsed .nav-item { padding: 0; justify-content: center; gap: 0; }
 .app.side-collapsed .nav-label,
 .app.side-collapsed .nav-badge,
-.app.side-collapsed .side-service-text,
-.app.side-collapsed .side-collapse span { display: none; }
+.app.side-collapsed .side-service-text { display: none; }
 .app.side-collapsed .side-service { justify-content: center; padding: 9px 0; }
-.app.side-collapsed .side-collapse { justify-content: center; padding: 0; }
 .app.side-collapsed .sidebar::after { content: ""; }
 
 @media (max-width: 1120px) {
   .sidebar { width: var(--sidebar-w-collapsed); padding-left: 10px; padding-right: 10px; }
-  .tb-brand { width: var(--sidebar-w-collapsed); padding: 0 24px; }
+  /* Narrow windows force the collapsed rail, so the brand toggle is disabled
+     (plain brand, no affordance) until the window is wide enough again. */
+  .tb-brand { width: var(--sidebar-w-collapsed); padding: 0 24px; gap: 0; justify-content: center; pointer-events: none; }
+  .tb-brand-toggle { display: none; }
   .tb-name { display: none; }
   .nav-group-label { opacity: 0; height: 8px; padding: 0; }
   .nav-item { padding: 0; justify-content: center; gap: 0; }
-  .nav-label, .nav-badge, .side-service-text, .side-collapse span { display: none; }
+  .nav-label, .nav-badge, .side-service-text { display: none; }
   .side-service { justify-content: center; padding: 9px 0; }
-  .side-collapse { justify-content: center; padding: 0; }
 }
 .app.side-collapsed .sidebar { width: var(--sidebar-w-collapsed); }
 .app:not(.side-collapsed) .sidebar { /* explicit expanded state wins only above 1120px via media query */ }
@@ -468,9 +514,10 @@
 
 /* Onboarding mode: keep the titlebar, hide the app sidebar */
 .app.onboarding .sidebar { display: none; }
-.app.onboarding .tb-brand { width: auto; padding: 0 16px; }
+.app.onboarding .tb-brand { width: auto; padding: 0 16px; gap: 9px; justify-content: flex-start; pointer-events: none; cursor: default; background: transparent; }
 .app.onboarding .tb-name { display: inline; }
-.app.onboarding .tb-cmd, .app.onboarding .tb-pill, .app.onboarding .side-collapse { display: none; }
+.app.onboarding .tb-brand-toggle { display: none; }
+.app.onboarding .tb-cmd, .app.onboarding .tb-pill { display: none; }
 
 /* Titlebar page name + status pill on narrow windows */
 @media (max-width: 1120px) {
@@ -700,10 +747,6 @@
   color: var(--text-2);
   font-size: 10px;
   font-weight: 650;
-}
-
-@media (max-width: 1120px) {
-  .side-collapse { display: none; }
 }
 
 /* Small helper animations */

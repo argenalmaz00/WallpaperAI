@@ -22,10 +22,11 @@
 <body>
   <div id="app" class="app">
     <header class="titlebar" id="titlebar">
-      <div class="tb-brand">
+      <button class="tb-brand" id="tb-brand" type="button" data-action="toggle-sidebar" data-tip="Свернуть панель" data-tip-side="bottom" aria-label="Свернуть панель" aria-controls="sidebar" aria-expanded="true">
         <span class="brand-tile" aria-hidden="true"><img class="brand-logo" src="assets/logo.png" alt=""></span>
         <span class="tb-name">Wallpaper AI</span>
-      </div>
+        <span class="tb-brand-toggle" aria-hidden="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons.svg#i-panel-left-close"></use></svg></span>
+      </button>
       <div class="tb-drag" id="tb-drag">
         <span class="tb-crumb">/</span>
         <span class="tb-page-name" id="tb-page-name">Студия</span>

@@ -271,16 +271,100 @@ function isToday(iso) {
   return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 }
 
+function jobIdOf(job) {
+  if (!job || typeof job !== 'object' || job.id === null || job.id === undefined) return '';
+  return String(job.id).trim();
+}
+
+function jobStatusOf(job) {
+  return String(job?.status || '').trim().toLowerCase();
+}
+
+function isLiveJobStatus(status) {
+  return status === 'running' || status === 'queued';
+}
+
+/**
+ * Canonical live-job view shared by the shell (Activity nav badge) and this
+ * page. The service mirrors the same rows in `status.active_job`,
+ * `status.queued_jobs` and the `jobs` list, so rows are deduplicated by id and
+ * terminal rows never count. Rows without an id fall back to object identity
+ * (counted once per object, never collapsed into a single anonymous bucket).
+ */
+export function liveJobs(state = getState()) {
+  const status = state?.status;
+  const listed = Array.isArray(state?.jobs) ? state.jobs : [];
+  const active = status?.active_job && typeof status.active_job === 'object' ? status.active_job : null;
+  const queuedList = Array.isArray(status?.queued_jobs) ? status.queued_jobs : [];
+
+  // Entries coming from status inherit their bucket when the payload omits `status`.
+  const sources = [];
+  if (active) sources.push([active, 'running']);
+  for (const job of queuedList) sources.push([job, 'queued']);
+  for (const job of listed) sources.push([job, '']);
+
+  const byId = new Map();
+  const terminalIds = new Set();
+  const anonymous = [];
+  const seenAnonymous = new Set();
+
+  for (const [job, implicit] of sources) {
+    if (!job || typeof job !== 'object') continue;
+    const explicit = jobStatusOf(job);
+    const id = jobIdOf(job);
+    if (isTerminal(explicit)) {
+      // A stale live snapshot must never resurrect a job that is already finished.
+      if (id) terminalIds.add(id);
+      continue;
+    }
+    const bucket = isLiveJobStatus(explicit) ? explicit : (explicit ? '' : implicit);
+    if (!bucket) continue;
+    if (id) {
+      const prev = byId.get(id);
+      // Prefer the more advanced live state when mirrored snapshots disagree.
+      if (!prev || (prev.bucket === 'queued' && bucket === 'running')) byId.set(id, { job, bucket });
+    } else if (!seenAnonymous.has(job)) {
+      seenAnonymous.add(job);
+      anonymous.push({ job, bucket });
+    }
+  }
+
+  const running = [];
+  const queued = [];
+  for (const [id, rec] of byId) {
+    if (terminalIds.has(id)) continue;
+    if (rec.bucket === 'queued') queued.push(rec.job);
+    else running.push(rec.job);
+  }
+  for (const rec of anonymous) {
+    if (rec.bucket === 'queued') queued.push(rec.job);
+    else running.push(rec.job);
+  }
+  return { running, queued };
+}
+
+export function liveJobCount(state = getState()) {
+  const { running, queued } = liveJobs(state);
+  return running.length + queued.length;
+}
+
 function jobBuckets(state) {
-  const jobs = state.jobs || [];
-  const running = jobs.filter((j) => j.status === 'running');
-  const queued = jobs.filter((j) => j.status === 'queued');
-  const finished = jobs.filter((j) => isTerminal(j.status));
+  const listed = Array.isArray(state?.jobs) ? state.jobs.filter((j) => j && typeof j === 'object') : [];
+  const { running, queued } = liveJobs(state);
+  const listedIds = new Set(listed.map(jobIdOf).filter(Boolean));
+  // Live rows that exist only in `status` (not yet mirrored in `jobs`) still belong in the UI.
+  const extras = [...running, ...queued].filter((j) => {
+    const id = jobIdOf(j);
+    return !id || !listedIds.has(id);
+  });
+  // Terminal rows always come from the jobs list; status snapshots only carry live work.
+  const finished = listed.filter((j) => isTerminal(jobStatusOf(j)));
+  const jobs = [...extras, ...listed];
   return { jobs, running, queued, finished };
 }
 
 function activeJobCount(state = getState()) {
-  return (state.jobs || []).filter((j) => j.status === 'running' || j.status === 'queued').length;
+  return liveJobCount(state);
 }
 
 function modelLabel(job, state) {
@@ -440,11 +524,9 @@ function statTile(label, value, sub, tone) {
 }
 
 function statsHtml(s) {
-  const jobs = s.jobs || [];
-  const running = jobs.filter((j) => j.status === 'running');
-  const queued = jobs.filter((j) => j.status === 'queued');
-  const completed = jobs.filter((j) => j.status === 'completed');
-  const failed = jobs.filter((j) => j.status === 'failed');
+  const { running, queued, finished } = jobBuckets(s);
+  const completed = finished.filter((j) => jobStatusOf(j) === 'completed');
+  const failed = finished.filter((j) => jobStatusOf(j) === 'failed');
   const today = (list, field) => list.filter((j) => isToday(j[field])).length;
   return `<section class="activity-stats" aria-label="${esc(t('activity.stats.eyebrow'))}">
     <div class="activity-section-head"><span class="eyebrow">${esc(t('activity.stats.eyebrow'))}</span></div>
@@ -579,9 +661,8 @@ function overviewHtml(s) {
 
 function overviewSig(s) {
   const st = s.status;
-  const jobs = s.jobs || [];
   const buckets = jobBuckets(s);
-  const count = (status, field) => jobs.filter((j) => j.status === status && isToday(j[field])).length;
+  const countToday = (list, field) => list.filter((j) => isToday(j[field])).length;
   return JSON.stringify([
     s.connected, s.service?.installed, s.service?.running,
     st ? [
@@ -592,8 +673,9 @@ function overviewSig(s) {
     ] : null,
     s.metrics, s.appMetrics,
     buckets.jobs.length, buckets.running.length, buckets.queued.length, buckets.finished.length,
-    count('completed', 'finished_at'), count('failed', 'finished_at'),
-    count('running', 'created_at'), count('queued', 'created_at'),
+    countToday(buckets.finished.filter((j) => jobStatusOf(j) === 'completed'), 'finished_at'),
+    countToday(buckets.finished.filter((j) => jobStatusOf(j) === 'failed'), 'finished_at'),
+    countToday(buckets.running, 'created_at'), countToday(buckets.queued, 'created_at'),
     s.boot?.version,
   ]);
 }
@@ -700,7 +782,7 @@ function queueHtml(s) {
 
 function queueSig(s) {
   const models = (s.models || []).map((m) => [m.id, m.file_name, m.is_default ? 1 : 0]);
-  const jobs = (s.jobs || []).map((j) => [
+  const jobs = jobBuckets(s).jobs.map((j) => [
     j.id, j.status, j.priority, j.attempts || 0, j.stage || '', j.error || '', j.created_at || '',
     j.started_at || '', j.finished_at || '', j.image_path || '', j.progress_total || 0,
     j.params?.prompt || '', modelLabel(j, s), j.params?.width || 0, j.params?.height || 0, j.params?.steps || 0,
@@ -907,7 +989,7 @@ export default {
     function patchQueueProgress(s) {
       const rows = bodyEl.querySelectorAll('[data-job-running]');
       if (!rows.length) return;
-      const byId = new Map((s.jobs || []).map((j) => [j.id, j]));
+      const byId = new Map(jobBuckets(s).jobs.map((j) => [jobIdOf(j), j]));
       rows.forEach((row) => {
         const job = byId.get(row.dataset.jobId);
         if (!job || job.status !== 'running') return;

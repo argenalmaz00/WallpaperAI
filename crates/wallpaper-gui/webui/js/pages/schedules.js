@@ -4,7 +4,7 @@ import { register, t } from '../i18n.js';
 import { getState, setState, subscribe } from '../store.js';
 import { request, humanError } from '../api.js';
 import {
-  refreshSchedules, refreshStatus, refreshModels, refreshLoras, forceTick,
+  refreshSchedules, refreshStatus, refreshJobs, refreshModels, refreshLoras, forceTick,
 } from '../actions.js';
 import { icon } from '../icons.js';
 import {
@@ -39,6 +39,10 @@ register('schedules', {
     summaryNoNext: 'no upcoming runs',
     summaryNone: 'No schedules yet',
     runNow: 'Run now',
+    jobRunning: 'Running',
+    jobQueued: 'Queued',
+    jobRunningTip: 'A wallpaper from this schedule is being generated right now',
+    jobQueuedTip: 'A wallpaper from this schedule is waiting in the generation queue',
     moreActions: 'More schedule actions',
     toggleAria: 'Enable or disable “{name}”',
     nextRun: 'Next run',
@@ -206,7 +210,7 @@ register('schedules', {
     errPast: 'The selected date and time are in the past',
     errWeekdays: 'Select at least one weekday',
     errInterval: 'Interval must be at least 1 minute',
-        errBackend: 'Unknown backend for schedule: {backend}',
+    errBackend: 'Unknown backend for schedule: {backend}',
     errWidth: 'Width must be a whole number from 64 to 8192',
     errHeight: 'Height must be a whole number from 64 to 8192',
     errMult8: 'Width and height must be multiples of 8',
@@ -243,6 +247,10 @@ register('schedules', {
     summaryNoNext: 'запусков не запланировано',
     summaryNone: 'Расписаний пока нет',
     runNow: 'Запустить сейчас',
+    jobRunning: 'Выполняется',
+    jobQueued: 'В очереди',
+    jobRunningTip: 'Обои по этому расписанию сейчас генерируются',
+    jobQueuedTip: 'Обои по этому расписанию ожидают в очереди на генерацию',
     moreActions: 'Другие действия',
     toggleAria: 'Включить или отключить «{name}»',
     nextRun: 'Следующий запуск',
@@ -410,7 +418,7 @@ register('schedules', {
     errPast: 'Выбранные дата и время уже прошли',
     errWeekdays: 'Выберите хотя бы один день недели',
     errInterval: 'Интервал — не меньше 1 минуты',
-        errBackend: 'Неизвестный backend расписания: {backend}',
+    errBackend: 'Неизвестный backend расписания: {backend}',
     errWidth: 'Ширина — целое число от 64 до 8192',
     errHeight: 'Высота — целое число от 64 до 8192',
     errMult8: 'Ширина и высота должны быть кратны 8',
@@ -643,6 +651,53 @@ function schedulesKey(list) {
   }
 }
 
+/**
+ * Active generation jobs per schedule: Map<scheduleId, 'running' | 'queued'>.
+ * A job belongs to a schedule via `params.schedule_id`; when several jobs match
+ * (or the polling snapshots disagree), `running` wins over `queued`.
+ */
+function scheduleJobStates(state) {
+  const bySchedule = new Map();
+  const inspect = (job) => {
+    if (!job) return;
+    const sid = String(job.params?.schedule_id ?? '');
+    if (!sid) return;
+    const status = String(job.status || '');
+    if (status !== 'running' && status !== 'queued') return;
+    const id = job.id != null
+      ? String(job.id)
+      : `${job.created_at || ''}:${job.params?.prompt || ''}`;
+    let jobs = bySchedule.get(sid);
+    if (!jobs) { jobs = new Map(); bySchedule.set(sid, jobs); }
+    const prev = jobs.get(id);
+    if (status === 'running' || !prev) jobs.set(id, status);
+  };
+  for (const job of state.jobs || []) inspect(job);
+  inspect(state.status?.active_job);
+  for (const job of state.status?.queued_jobs || []) inspect(job);
+  const result = new Map();
+  for (const [sid, jobs] of bySchedule) {
+    let active = 'queued';
+    for (const status of jobs.values()) {
+      if (status === 'running') { active = 'running'; break; }
+    }
+    result.set(sid, active);
+  }
+  return result;
+}
+
+function scheduleJobStateIn(state, scheduleId) {
+  return scheduleJobStates(state).get(String(scheduleId ?? '')) || '';
+}
+
+/** Fingerprint that changes only when a schedule row's job state changes. */
+function activeScheduleJobsKey(state) {
+  return [...scheduleJobStates(state).entries()]
+    .map(([sid, status]) => `${sid}:${status}`)
+    .sort()
+    .join('|');
+}
+
 /* ==========================================================================
    Page module
    ========================================================================== */
@@ -666,6 +721,7 @@ export default {
     let destroyed = false;
     let lastKey = null;
     let lastPaused = null;
+    let lastActiveKey = null;
     let pendingPause = false;
     let openMenu = null;
     let drawer = null;             // { handle, scheduleId, cleanup }
@@ -757,12 +813,20 @@ export default {
       })}</div>`;
     }
 
-    function rowHtml(s, paused) {
+    function rowHtml(s, paused, jobState = '') {
       const lang = langNow();
       const p = s.params || {};
       const enabled = Boolean(s.enabled);
       const busy = pendingToggle.has(s.id);
-      const running = pendingRun.has(s.id);
+      const runPending = pendingRun.has(s.id);
+      const jobActive = jobState === 'running' || jobState === 'queued';
+      const runBusy = runPending || jobActive;
+      const stateLabel = jobState === 'running'
+        ? t('schedules.jobRunning')
+        : jobActive ? t('schedules.jobQueued') : '';
+      const stateTip = jobState === 'running'
+        ? t('schedules.jobRunningTip')
+        : jobActive ? t('schedules.jobQueuedTip') : '';
       const tone = MODE_TONES[s.mode] || 'info';
       const modeText = modeLabel(s.mode);
       const summary = summaryFor(s);
@@ -795,8 +859,11 @@ export default {
         .replace('<button ', `<button data-act="toggle" ${busy ? 'disabled aria-busy="true" ' : ''}`);
 
       return `
-        <article class="sched-row tone-${tone}${enabled ? '' : ' is-off'}${busy ? ' is-busy' : ''}" role="listitem" data-id="${esc(s.id)}">
-          <div class="sched-tile tone-${tone}" aria-hidden="true">${icon(modeIcon(s.mode, p), 21)}</div>
+        <article class="sched-row tone-${tone}${enabled ? '' : ' is-off'}${busy || runPending ? ' is-busy' : ''}${jobState === 'running' ? ' is-running' : ''}${jobState === 'queued' ? ' is-queued' : ''}" role="listitem" data-id="${esc(s.id)}"${busy || runPending || jobActive ? ' aria-busy="true"' : ''}>
+          <div class="sched-tile tone-${tone}" aria-hidden="true">
+            ${icon(modeIcon(s.mode, p), 21)}
+            ${jobActive ? `<span class="sched-tile-spin is-${jobState}">${ui.spinner(13)}</span>` : ''}
+          </div>
 
           <div class="sched-main">
             <div class="sched-title-row">
@@ -805,6 +872,7 @@ export default {
             </div>
             <div class="sched-when-row">
               <span class="sched-mode-badge tone-${tone}">${esc(modeText)}</span>
+              ${jobActive ? `<span class="sched-run-state is-${jobState}" role="status" data-tip="${esc(stateTip)}">${ui.spinner(13)}<span>${esc(stateLabel)}</span></span>` : ''}
               <span class="sched-when truncate" title="${esc(summary)}">${esc(summary)}</span>
               ${flags.length ? `<span class="sched-flags">${flags.join('')}</span>` : ''}
             </div>
@@ -824,10 +892,10 @@ export default {
           </div>
 
           <div class="sched-row-actions">
-            <button type="button" class="btn-icon btn-sm sched-run-btn" data-act="run"
+            <button type="button" class="btn-icon btn-sm sched-run-btn${runBusy ? ' is-active' : ''}${jobState === 'queued' ? ' is-queued' : ''}" data-act="run"
               aria-label="${esc(t('schedules.runNow'))}" data-tip="${esc(t('schedules.runNow'))}"
-              ${running ? 'disabled aria-busy="true"' : ''}>
-              ${running ? ui.spinner(15) : icon('play', 15)}
+              ${runBusy ? 'disabled aria-busy="true"' : ''}>
+              ${runBusy ? ui.spinner(15) : icon('play', 15)}
             </button>
             <button type="button" class="btn-icon btn-sm" data-act="edit"
               aria-label="${esc(t('common.action.edit'))}" data-tip="${esc(t('common.action.edit'))}">
@@ -849,10 +917,11 @@ export default {
         bodyEl.innerHTML = `${paused ? pausedBarHtml() : ''}${emptyHtml()}`;
         return;
       }
+      const jobStates = scheduleJobStates(st);
       bodyEl.innerHTML = `
         ${paused ? pausedBarHtml() : ''}
         <div class="card sched-list" role="list" aria-label="${esc(t('common.nav.schedules'))}">
-          ${list.map((s) => rowHtml(s, paused)).join('')}
+          ${list.map((s) => rowHtml(s, paused, jobStates.get(String(s.id)) || '')).join('')}
         </div>`;
     }
 
@@ -861,6 +930,7 @@ export default {
       const st = getState();
       lastKey = schedulesKey(st.schedules || []);
       lastPaused = Boolean(st.status?.scheduler_paused);
+      lastActiveKey = activeScheduleJobsKey(st);
       const top = page.scrollTop;
       renderHead();
       renderBody();
@@ -869,6 +939,8 @@ export default {
 
     function renderChrome() {
       if (destroyed) return;
+      const st = getState();
+      lastActiveKey = activeScheduleJobsKey(st);
       const top = page.scrollTop;
       renderHead();
       renderBody();
@@ -961,12 +1033,22 @@ export default {
     }
 
     /** Reflect the in-flight "Run now" state on whichever row button is mounted. */
-    function setRunButtonState(id, running) {
+    function setRunButtonState(id, pending) {
       const row = qsa('.sched-row', bodyEl).find((r) => r.dataset.id === id);
+      const jobState = scheduleJobStateIn(getState(), id);
+      const busy = Boolean(pending) || jobState !== '';
+      if (row) {
+        if (pending) row.classList.add('is-busy');
+        else if (!pendingToggle.has(id)) row.classList.remove('is-busy');
+        if (busy || pendingToggle.has(id)) row.setAttribute('aria-busy', 'true');
+        else row.removeAttribute('aria-busy');
+      }
       const btn = row?.querySelector('[data-act="run"]');
       if (!btn) return;
-      btn.disabled = running;
-      if (running) {
+      btn.disabled = busy;
+      btn.classList.toggle('is-active', busy);
+      btn.classList.toggle('is-queued', jobState === 'queued');
+      if (busy) {
         btn.setAttribute('aria-busy', 'true');
         btn.innerHTML = ui.spinner(15);
       } else {
@@ -977,13 +1059,17 @@ export default {
 
     async function runNow(s) {
       if (pendingRun.has(s.id)) return;
+      if (scheduleJobStateIn(getState(), s.id)) return;
       pendingRun.add(s.id);
       setRunButtonState(s.id, true);
       try {
         await request({ cmd: 'RUN_SCHEDULE_NOW', id: s.id });
+        ui.toast.success(t('schedules.toastRunQueued', { name: s.name || '' }));
+        // Pull the freshly queued job immediately so the row shows its spinner
+        // and status without waiting for the next poll tick.
+        try { await refreshJobs(); } catch { /* polling will catch up */ }
         pendingRun.delete(s.id);
         if (!destroyed) setRunButtonState(s.id, false);
-        ui.toast.success(t('schedules.toastRunQueued', { name: s.name || '' }));
         forceTick();
       } catch (err) {
         pendingRun.delete(s.id);
@@ -999,8 +1085,9 @@ export default {
 
     function openRowMenu(s, anchor) {
       closeMenu();
+      const jobActive = Boolean(scheduleJobStateIn(getState(), s.id));
       openMenu = ui.showMenu([
-        { label: t('schedules.runNow'), icon: 'play', disabled: pendingRun.has(s.id), onClick: () => runNowById(s.id) },
+        { label: t('schedules.runNow'), icon: 'play', disabled: pendingRun.has(s.id) || jobActive, onClick: () => runNowById(s.id) },
         { label: t('common.action.edit'), icon: 'pencil', onClick: () => openEditor(s.id) },
         'sep',
         { label: t('common.action.delete'), icon: 'trash-2', danger: true, onClick: () => deleteSchedule(s.id) },
@@ -1078,6 +1165,9 @@ export default {
       let need = false;
       if (changed.has('schedules') && schedulesKey(st.schedules || []) !== lastKey) need = true;
       if (changed.has('status') && Boolean(st.status?.scheduler_paused) !== lastPaused) need = true;
+      if (changed.has('jobs') || changed.has('status')) {
+        if (activeScheduleJobsKey(st) !== lastActiveKey) need = true;
+      }
       if (need) {
         closeMenu();
         renderAll();

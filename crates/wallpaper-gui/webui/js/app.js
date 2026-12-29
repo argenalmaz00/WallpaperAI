@@ -12,7 +12,7 @@ import { esc, fmtDuration, statusTone } from './format.js';
 import pageStudio from './pages/studio.js';
 import pageHistory from './pages/history.js';
 import pageSchedules from './pages/schedules.js';
-import pageActivity from './pages/activity.js';
+import pageActivity, { liveJobCount } from './pages/activity.js';
 import pageSettings from './pages/settings.js';
 import pageWeather from './pages/weather.js';
 import pageSetup from './pages/setup.js';
@@ -47,18 +47,10 @@ function pageTitle(id) {
   return t(def.titleKey || `common.nav.${id}`);
 }
 
+// Canonical active+queued count: deduplicates status.active_job / queued_jobs
+// against the jobs list by id (see liveJobs in pages/activity.js).
 function countActiveJobs(s) {
-  const status = s.status;
-  let n = 0;
-  if (status?.active_job) n += 1;
-  for (const j of s.jobs || []) {
-    if (j.status === 'running' || j.status === 'queued') n += 1;
-  }
-  if (status?.active_job) {
-    // active_job is also usually present in jobs; avoid double counting
-    n = Math.min(n, (s.jobs || []).filter((j) => j.status === 'running' || j.status === 'queued').length + 1);
-  }
-  return Math.max(0, n);
+  return liveJobCount(s);
 }
 
 function activeJobOf(s) {
@@ -78,7 +70,7 @@ function renderNav() {
     nav.innerHTML = '';
     return;
   }
-  const queued = countActiveJobs(s);
+  const activeCount = countActiveJobs(s);
   const enabledSchedules = (s.schedules || []).filter((x) => x.enabled).length;
   const html = [];
   for (const group of NAV) {
@@ -87,7 +79,7 @@ function renderNav() {
       const def = pageDef(id);
       const label = pageTitle(id);
       let badge = '';
-      if (id === 'activity' && queued > 0) badge = `<span class="nav-badge">${queued}</span>`;
+      if (id === 'activity' && activeCount > 0) badge = `<span class="nav-badge">${activeCount}</span>`;
       if (id === 'schedules' && enabledSchedules > 0) badge = `<span class="nav-badge neutral">${enabledSchedules}</span>`;
       const active = s.page === id ? ' active' : '';
       html.push(`
@@ -100,6 +92,55 @@ function renderNav() {
     html.push('</div>');
   }
   nav.innerHTML = html.join('');
+}
+
+const SIDEBAR_FORCED_QUERY = '(max-width: 1120px)';
+
+/** True when the window is narrow enough that CSS forces the collapsed rail. */
+function sidebarForcedCollapsed() {
+  return typeof window.matchMedia === 'function' && window.matchMedia(SIDEBAR_FORCED_QUERY).matches;
+}
+
+/**
+ * Keeps the titlebar brand control in sync with sidebar state. The brand acts
+ * as collapse/expand toggle only when it can actually change the layout; on
+ * onboarding and on narrow windows (forced 72px rail) it stays a plain brand.
+ */
+function syncSidebarToggle() {
+  const btn = document.getElementById('tb-brand');
+  if (!btn) return;
+  const s = getState();
+  const onboarding = Boolean(s.onboarding);
+  const forced = !onboarding && sidebarForcedCollapsed();
+  const collapsed = Boolean(prefs.sidebarCollapsed) || forced;
+  const interactive = !onboarding && !forced;
+  const label = collapsed ? t('common.nav.expandSidebar') : t('common.nav.collapseSidebar');
+
+  const use = btn.querySelector('.tb-brand-toggle use');
+  if (use) use.setAttribute('href', `icons.svg#i-${collapsed ? 'panel-left-open' : 'panel-left-close'}`);
+  btn.classList.toggle('is-static', !interactive);
+  btn.disabled = !interactive;
+  if (interactive) {
+    btn.dataset.action = 'toggle-sidebar';
+    btn.setAttribute('data-tip', label);
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-controls', 'sidebar');
+    btn.setAttribute('aria-expanded', String(!collapsed));
+  } else {
+    delete btn.dataset.action;
+    btn.removeAttribute('data-tip');
+    btn.removeAttribute('aria-controls');
+    btn.removeAttribute('aria-expanded');
+    btn.setAttribute('aria-label', 'Wallpaper AI');
+  }
+}
+
+function watchSidebarBreakpoint() {
+  if (typeof window.matchMedia !== 'function') return;
+  const mq = window.matchMedia(SIDEBAR_FORCED_QUERY);
+  const onChange = () => syncSidebarToggle();
+  if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+  else if (typeof mq.addListener === 'function') mq.addListener(onChange);
 }
 
 function renderSideBottom() {
@@ -129,13 +170,10 @@ function renderSideBottom() {
         <span class="side-service-title">${esc(title)}</span>
         <span class="side-service-sub">${esc(sub || ' ')}</span>
       </span>
-    </button>
-    <button class="side-collapse" type="button" data-action="toggle-sidebar" data-tip="${esc(collapsed ? t('common.nav.expandSidebar') : t('common.nav.collapseSidebar'))}" data-tip-side="right">
-      ${icon(collapsed ? 'panel-left-open' : 'panel-left-close', 16)}
-      <span>${esc(collapsed ? t('common.nav.expandSidebar') : t('common.nav.collapseSidebar'))}</span>
     </button>`;
   const app = document.getElementById('app');
   app.classList.toggle('side-collapsed', collapsed);
+  syncSidebarToggle();
 }
 
 /* ==========================================================================
@@ -477,6 +515,8 @@ function applyStatusPill(view) {
     bar.hidden = !showBar;
     bar.classList.toggle('is-indeterminate', view.bar === 'indeterminate');
     fill.style.width = view.bar === 'determinate' ? `${pct.toFixed(1)}%` : '';
+    // Presentational hook: full-height fill is visible, keep text colours readable over it.
+    pill.classList.toggle('has-bar', showBar);
   }
 
   pill.setAttribute('aria-label', view.sub ? `${view.text} — ${view.sub}` : view.text);
@@ -1073,6 +1113,9 @@ function setupGlobalEvents() {
 }
 
 function toggleSidebar() {
+  // Onboarding hides the sidebar and narrow windows force the collapsed rail,
+  // so toggling there would only persist a preference without visible effect.
+  if (getState().onboarding || sidebarForcedCollapsed()) return;
   savePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed });
   updateShell();
 }
@@ -1141,7 +1184,7 @@ function openPalette() {
     },
     {
       group: t('common.cmd.actions'),
-      icon: 'panel-left-close',
+      icon: prefs.sidebarCollapsed ? 'panel-left-open' : 'panel-left-close',
       label: t('common.cmd.toggleSidebar'),
       run: () => toggleSidebar(),
     },
@@ -1306,6 +1349,7 @@ async function boot() {
   setupWindow();
   setupGlobalEvents();
   bindShortcuts();
+  watchSidebarBreakpoint();
   actions.applyThemeSetting('system');
 
   setRouter(handleNavigate);
@@ -1326,6 +1370,7 @@ async function boot() {
     if (changed.has('onboarding')) {
       const app = document.getElementById('app');
       app.classList.toggle('onboarding', Boolean(s.onboarding));
+      syncSidebarToggle();
       if (s.onboarding) {
         if (current.page !== 'setup') mountPage('setup', {});
       }

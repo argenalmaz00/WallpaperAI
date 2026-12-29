@@ -22,7 +22,6 @@ register('studio', {
     eyebrow: 'Workspace',
     title: 'Studio',
     sub: 'Describe an idea and the model will paint a wallpaper for your desktop.',
-    openHistory: 'History',
     openImages: 'Images folder',
     parameters: 'Parameters',
     'toggleParams': 'Show or hide parameters',
@@ -35,14 +34,10 @@ register('studio', {
     'model.emptyHint': 'Import a model file in Settings → Models to start generating.',
     'model.openSettings': 'Open Models',
 
-    'status.ready': 'Ready to generate',
-    'status.noModel': 'Import a model to begin',
     generate: 'Generate',
     generating: 'Sending…',
     kbdTip: 'Ctrl + Enter',
     cancel: 'Cancel',
-    'status.queued': '{count} in queue',
-    'status.queuedTitle': 'Waiting in queue',
 
     'stage.aria': 'Wallpaper preview',
     'stage.emptyTitle': 'Your canvas is empty',
@@ -206,7 +201,6 @@ register('studio', {
     eyebrow: 'Работа',
     title: 'Студия',
     sub: 'Опишите идею — модель нарисует обои для рабочего стола.',
-    openHistory: 'История',
     openImages: 'Папка с изображениями',
     parameters: 'Параметры',
     toggleParams: 'Показать или скрыть параметры',
@@ -219,14 +213,10 @@ register('studio', {
     'model.emptyHint': 'Импортируйте файл модели в «Настройки → Модели», чтобы начать генерацию.',
     'model.openSettings': 'Открыть модели',
 
-    'status.ready': 'Готово к генерации',
-    'status.noModel': 'Импортируйте модель, чтобы начать',
     generate: 'Сгенерировать',
     generating: 'Отправка…',
     kbdTip: 'Ctrl + Enter',
     cancel: 'Отменить',
-    'status.queued': 'В очереди: {count}',
-    'status.queuedTitle': 'Ожидают в очереди',
 
     'stage.aria': 'Предпросмотр обоев',
     'stage.emptyTitle': 'Холст пока пуст',
@@ -395,6 +385,7 @@ register('studio', {
 const SAMPLERS = ['auto', 'euler', 'euler_a', 'heun', 'dpm2', 'dpm++2s_a', 'dpm++2m', 'dpm++2mv2', 'ipndm', 'ipndm_v', 'lcm', 'ddim_trailing', 'er_sde'];
 const SCHEDULERS = ['auto', 'discrete', 'karras', 'exponential', 'ays', 'gits', 'sgm_uniform', 'simple', 'normal', 'ddim_uniform', 'beta', 'kl_optimal'];
 const BACKENDS = ['auto', 'cpu', 'cuda', 'vulkan'];
+const BACKEND_ICONS = { auto: 'sparkles', cpu: 'cpu', cuda: 'zap', vulkan: 'gauge' };
 const NICE = {
   euler: 'Euler', euler_a: 'Euler a', heun: 'Heun', dpm2: 'DPM2', 'dpm++2s_a': 'DPM++ 2S a',
   'dpm++2m': 'DPM++ 2M', 'dpm++2mv2': 'DPM++ 2M v2', ipndm: 'iPNDM', ipndm_v: 'iPNDM v1',
@@ -628,31 +619,6 @@ function jobProgress(job) {
   return { total, step, stage, determinate, pct, label, elapsedMs, etaMs };
 }
 
-function liveTimeText(info) {
-  const elapsed = t('studio.stage.elapsed', { time: fmtDuration(info.elapsedMs) });
-  return info.etaMs != null ? `${elapsed} · ${t('studio.stage.eta', { time: fmtDuration(info.etaMs) })}` : elapsed;
-}
-
-function deckStatusHtml() {
-  const { active, queuedCount } = activeProgress();
-  if (active) {
-    const info = jobProgress(active);
-    return `
-      <div class="studio-deck-live" data-live>
-        <div class="studio-deck-live-row">
-          <span class="studio-deck-live-label" data-live="label">${esc(info.label)}</span>
-          <span class="studio-deck-live-time" data-live="time">${esc(liveTimeText(info))}</span>
-        </div>
-        <div class="bar ${info.determinate ? '' : 'bar-indeterminate'}"><i data-live="bar" style="width:${info.pct.toFixed(1)}%"></i></div>
-      </div>`;
-  }
-  if (queuedCount > 0) {
-    return `<div class="studio-deck-idle"><span class="dot dot-warn dot-pulse"></span><span>${esc(t('studio.status.queued', { count: queuedCount }))}</span></div>`;
-  }
-  const hasModel = readyModels().length > 0;
-  return `<div class="studio-deck-idle"><span class="dot ${hasModel ? 'dot-ok' : 'dot-warn'}"></span><span>${esc(hasModel ? t('studio.status.ready') : t('studio.status.noModel'))}</span></div>`;
-}
-
 /* ==========================================================================
    Summaries (inspector section headers & chips)
    ========================================================================== */
@@ -780,7 +746,10 @@ function generatingStageHtml(active) {
       </div>
       <div class="studio-gen">
         <div class="studio-gen-title">${esc(t('studio.stage.magicTitle'))}</div>
-        <div class="studio-gen-sub" data-gen="label">${esc(info.label)}</div>
+        <div class="studio-gen-phase">
+          <span class="studio-gen-spinner" aria-hidden="true">${ui.spinner(18)}</span>
+          <span class="studio-gen-sub" data-gen="label">${esc(info.label)}</span>
+        </div>
         ${prompt ? `<div class="studio-gen-prompt">${esc(prompt)}</div>` : ''}
         <div class="bar studio-gen-bar ${info.determinate ? '' : 'bar-indeterminate'}"><i data-gen="bar" style="width:${info.pct.toFixed(1)}%"></i></div>
         <div class="studio-gen-stats">
@@ -802,7 +771,7 @@ function stageHtml() {
     const record = preview.record;
     let pill = '';
     if (queuedCount > 0) {
-      pill = `<div class="studio-stage-pill is-queued" data-stage-pill>${icon('clock', 13)}<span data-pill="text">${esc(t('studio.stage.queuedBadge', { count: queuedCount }))}</span></div>`;
+      pill = `<div class="studio-stage-pill is-queued" data-stage-pill>${ui.spinner(13)}<span data-pill="text">${esc(t('studio.stage.queuedBadge', { count: queuedCount }))}</span></div>`;
     }
     return `
       <div class="studio-stage has-image" data-stage="image" role="img" aria-label="${esc(t('studio.stage.aria'))}">
@@ -975,7 +944,7 @@ function generationSectionBody() {
       <label class="field-label" for="st-seed">${esc(t('studio.gen.seed'))}</label>
       <div class="studio-seed-row">
         <input class="input" id="st-seed" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-f="seed" value="${esc(form.seed)}" placeholder="${esc(t('studio.gen.seedPlaceholder'))}">
-        <button type="button" class="btn btn-secondary btn-icon" data-act="random-seed" title="${esc(t('studio.gen.random'))}" aria-label="${esc(t('studio.gen.random'))}">${icon('rotate-ccw', 16)}</button>
+        <button type="button" class="btn btn-secondary btn-icon" data-act="random-seed" title="${esc(t('studio.gen.random'))}" aria-label="${esc(t('studio.gen.random'))}">${icon('dices', 16)}</button>
       </div>
       <p class="field-hint">${esc(t('studio.gen.seedHint'))}</p>
     </div>`;
@@ -1126,15 +1095,11 @@ function pageHtml() {
             <p class="studio-sub">${esc(t('studio.sub'))}</p>
           </div>
           <div class="studio-head-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-act="history" title="${esc(t('studio.openHistory'))}">${icon('history', 15)}<span>${esc(t('studio.openHistory'))}</span></button>
             <button type="button" class="btn btn-ghost btn-sm" data-act="images-folder" title="${esc(t('studio.openImages'))}">${icon('folder-open', 15)}<span>${esc(t('studio.openImages'))}</span></button>
             <button type="button" class="btn btn-soft btn-sm studio-params-toggle" data-act="toggle-params" aria-pressed="${inspect}" title="${esc(t('studio.toggleParams'))}">${icon('sliders-horizontal', 15)}<span>${esc(t('studio.parameters'))}</span></button>
           </div>
         </header>
 
-        <section class="card studio-deck">
-          <div class="studio-deck-status" data-slot="deckStatus" aria-live="polite">${deckStatusHtml()}</div>
-        </section>
         <div class="studio-validation" data-slot="validation" role="alert" hidden></div>
 
         <div class="studio-grid${inspect ? '' : ' is-side-hidden'}">
@@ -1248,14 +1213,12 @@ function syncAll(P) {
   updateAutoGrow(P);
   updateSummaries(page);
   updateGenerateButton(P);
-  if (P.refs.deckStatus) P.refs.deckStatus.innerHTML = deckStatusHtml();
 }
 
 function refreshModelSelect(P) {
   const models = readyModels();
   if (pickedGenModelId && !models.some((m) => m.id === pickedGenModelId)) pickedGenModelId = '';
   P.selects.model?.setOptions(modelOptions(), pickedGenModelId);
-  if (P.refs.deckStatus) P.refs.deckStatus.innerHTML = deckStatusHtml();
 }
 
 function modelOptions() {
@@ -1319,28 +1282,6 @@ function setPreview(P, path, record) {
 
 function updateLive(P) {
   const { active } = activeProgress();
-  const deck = P.refs.deckStatus;
-  if (deck) {
-    if (active) {
-      if (!deck.querySelector('.studio-deck-live')) {
-        deck.innerHTML = deckStatusHtml();
-      } else {
-        const info = jobProgress(active);
-        const label = deck.querySelector('[data-live="label"]');
-        const time = deck.querySelector('[data-live="time"]');
-        const bar = deck.querySelector('[data-live="bar"]');
-        if (label) label.textContent = info.label;
-        if (time) time.textContent = liveTimeText(info);
-        if (bar) {
-          bar.style.width = `${info.pct.toFixed(1)}%`;
-          bar.parentElement.classList.toggle('bar-indeterminate', !info.determinate);
-        }
-      }
-    } else {
-      const html = deckStatusHtml();
-      if (deck.dataset.html !== html) { deck.innerHTML = html; deck.dataset.html = html; }
-    }
-  }
   // stage live bits (only when the mode itself didn't change)
   if (P.stageSig === stageKey()) {
     const pill = P.refs.stage.querySelector('[data-pill="text"]');
@@ -1889,7 +1830,6 @@ function applyDraft(d) {
 
 function handleAction(kind, act, P) {
   switch (kind) {
-    case 'history': navigate('history'); break;
     case 'images-folder': ui.openFolderWithToast(getState().imagesDir || (getState().boot && getState().boot.imagesDir) || ''); break;
     case 'toggle-params': toggleInspector(P); break;
     case 'generate': submitGenerate(P); break;
@@ -1945,9 +1885,14 @@ function mountSelects(P) {
   });
   page.querySelector('[data-select="model"]').appendChild(P.selects.model.el);
 
-  const make = (key, list, label, ariaLabel) => {
+  const make = (key, list, ariaLabel, iconFor) => {
     const sel = createSelect({
-      options: list.map((v) => ({ value: v, label: v === 'auto' ? tc('status.auto') : (NICE[v] || v) })),
+      options: list.map((v) => {
+        const opt = { value: v, label: v === 'auto' ? tc('status.auto') : (NICE[v] || v) };
+        const ic = iconFor ? iconFor(v) : '';
+        if (ic) opt.icon = ic;
+        return opt;
+      }),
       value: list.includes(form[key]) ? form[key] : 'auto',
       searchable: false,
       ariaLabel,
@@ -1961,9 +1906,9 @@ function mountSelects(P) {
     if (slot) slot.appendChild(sel.el);
     P.selects[key] = sel;
   };
-  make('sampler', SAMPLERS, t('studio.sampler.sampler'), t('studio.sampler.sampler'));
-  make('scheduler', SCHEDULERS, t('studio.sampler.scheduler'), t('studio.sampler.scheduler'));
-  make('backend', BACKENDS, t('studio.engine.backend'), t('studio.engine.backend'));
+  make('sampler', SAMPLERS, t('studio.sampler.sampler'));
+  make('scheduler', SCHEDULERS, t('studio.sampler.scheduler'));
+  make('backend', BACKENDS, t('studio.engine.backend'), (v) => BACKEND_ICONS[v] || '');
 }
 
 function syncStage(P) {
@@ -2059,7 +2004,6 @@ function mount(root, params) {
   P.refs.stage = page.querySelector('[data-slot="stage"]');
   P.refs.caption = page.querySelector('[data-slot="caption"]');
   P.refs.actions = page.querySelector('[data-slot="actions"]');
-  P.refs.deckStatus = page.querySelector('[data-slot="deckStatus"]');
   P.refs.validation = page.querySelector('[data-slot="validation"]');
   P.refs.aside = page.querySelector('[data-slot="aside"]');
   P.refs.grid = page.querySelector('.studio-grid');
@@ -2074,8 +2018,6 @@ function mount(root, params) {
   updateCounters(P);
   updateUpscaleState(P);
   updateGenerateButton(P);
-  P.refs.deckStatus.innerHTML = deckStatusHtml();
-  P.refs.deckStatus.dataset.html = '';
   requestAnimationFrame(() => {
     if (!P.page || !document.body.contains(P.page)) return;
     updateAutoGrow(P);
