@@ -649,7 +649,7 @@ function resourcesHtml(s) {
 
 function overviewHtml(s) {
   const offline = !s.connected
-    ? `<div class="callout callout-warn activity-offline">${icon('wifi-off', 16)}<div class="activity-note-body"><strong>${esc(t('activity.offline.title'))}</strong><div class="activity-note-text">${esc(t('activity.offline.text'))}</div></div></div>`
+    ? `<div class="callout callout-warn activity-offline">${icon('server', 16)}<div class="activity-note-body"><strong>${esc(t('activity.offline.title'))}</strong><div class="activity-note-text">${esc(t('activity.offline.text'))}</div></div></div>`
     : '';
   return `<div class="activity-overview">
     ${offline}
