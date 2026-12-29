@@ -644,11 +644,14 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .tab .icon { font-size: 15px; }
 
 /* ------------------------------- Modal / Drawer --------------------------- */
+/* Scrimmed overlays start below the custom titlebar so the window controls
+   (and the rest of the titlebar) stay visible and clickable while a modal,
+   drawer or lightbox is open. */
 .modal-layer,
 .drawer-layer,
 .ctx-layer {
   position: fixed;
-  inset: 0;
+  inset: var(--titlebar-h, 40px) 0 0 0;
   z-index: 900;
   display: flex;
   align-items: center;
@@ -663,7 +666,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
 .modal {
   width: min(520px, 100%);
-  max-height: min(86vh, 860px);
+  max-height: min(86vh, 860px, 100%);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
@@ -684,6 +687,9 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .modal-layer.closing, .drawer-layer.closing { animation: layerOut var(--dur-2) ease both; }
 .modal-layer.closing .modal { animation: modalOut var(--dur-2) ease both; }
 @keyframes modalOut { to { opacity: 0; transform: translateY(6px) scale(.98); } }
+/* Fullscreen viewer variants size their panel in vh (see studio.css); clamp
+   them to the layer so they can never grow up behind the titlebar. */
+.modal-layer.studio-fs-layer > .modal { max-height: 100%; }
 
 .modal-head, .drawer-head {
   display: flex;
@@ -751,7 +757,9 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .drawer-body { padding: 4px 24px 28px; }
 
 /* ------------------------------- Context menu ----------------------------- */
-.ctx-layer { background: transparent; backdrop-filter: none; display: block; padding: 0; }
+/* Context menus keep a full-viewport transparent layer (above the titlebar)
+   so an outside pointerdown still dismisses them as usual. */
+.ctx-layer { inset: 0; z-index: 1000; background: transparent; backdrop-filter: none; display: block; padding: 0; }
 .ctx-menu {
   position: fixed;
   z-index: 1300;
@@ -905,6 +913,6 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 @media (max-width: 640px) {
   .field-row, .field-row-3 { grid-template-columns: 1fr; }
   .modal-layer { padding: 12px; align-items: flex-end; }
-  .modal { width: 100%; max-height: 90vh; }
+  .modal { width: 100%; max-height: 100%; }
   .toasts { right: 10px; bottom: 10px; }
 }

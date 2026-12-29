@@ -20,6 +20,7 @@ mod icon;
 mod shell;
 mod toast;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +99,10 @@ fn main() {
         let exe = std::env::current_exe()
             .unwrap_or_else(|_| std::path::PathBuf::from("WallpaperAIUserAgent.exe"));
         let mut toasts = toast::NativeToasts::new(toast::ToastConfig::production(&exe));
-        let mut pending_ack: Option<AgentAck> = None;
+        // Every executed action produces an ack; a poll batch can hold several
+        // actions (Apply + ApplyLockScreen + completion Notify). Queue them all
+        // so the Apply ack (which carries the previous wallpaper) is never lost.
+        let mut pending_acks: VecDeque<AgentAck> = VecDeque::new();
         let mut poll_counter: u64 = 0;
         let mut monitors: Vec<MonitorInfo> = shell.enumerate_monitors();
         let mut last_monitor_refresh = std::time::Instant::now();
@@ -146,11 +150,14 @@ fn main() {
                 monitors = shell.enumerate_monitors();
                 last_monitor_refresh = std::time::Instant::now();
             }
+            let ack = pending_acks.pop_front();
+            let acks: Vec<AgentAck> = pending_acks.drain(..).collect();
             let poll = AgentPoll {
                 user: user.clone(),
                 session_id,
                 monitors: monitors.clone(),
-                ack: pending_ack.take(),
+                ack,
+                acks,
                 ping_only: false,
                 idle_secs: sysinfo::idle_seconds(),
                 session_locked: sysinfo::session_locked(session_id).unwrap_or(false),
@@ -164,16 +171,15 @@ fn main() {
                 }) => {
                     toasts.sync(notification_job.as_ref());
                     for action in actions {
-                        let ack = run_action(&shell, &action);
-                        pending_ack = Some(ack);
+                        let ack = run_action(&shell, &mut toasts, &action);
                         if once {
                             // In `--once` mode deliver the ack immediately.
-                            let ack2 = pending_ack.take();
                             let poll = AgentPoll {
                                 user: user.clone(),
                                 session_id,
                                 monitors: monitors.clone(),
-                                ack: ack2,
+                                ack: Some(ack),
+                                acks: Vec::new(),
                                 ping_only: true,
                                 idle_secs: sysinfo::idle_seconds(),
                                 session_locked: sysinfo::session_locked(session_id)
@@ -184,6 +190,8 @@ fn main() {
                                 Duration::from_secs(10),
                             )
                             .await;
+                        } else {
+                            pending_acks.push_back(ack);
                         }
                     }
                     poll_counter += 1;
@@ -224,20 +232,85 @@ fn arg_after(args: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
-/// Handle a click on the native toast body (`wallpaperai:open`) or its Cancel
-/// button (`wallpaperai:cancel/<job-id>`). Returns the process exit code.
-async fn handle_toast_action(uri: &str) -> i32 {
-    match toast::parse_action(uri) {
-        Some(toast::ToastAction::Open) => {
-            if !shell::signal_gui_show() {
-                if let Err(e) = shell::launch_gui() {
-                    tracing::warn!("Toast activation could not open the app: {e}");
-                    return 1;
-                }
-            }
-            0
+/// IPC request triggered by a toast activation; `None` for actions handled
+/// locally (`Open`).
+fn toast_action_request(action: &toast::ToastAction) -> Option<Request> {
+    match action {
+        toast::ToastAction::Open => None,
+        toast::ToastAction::Cancel { job_id } => Some(Request::CancelGeneration {
+            job_id: job_id.clone(),
+        }),
+        toast::ToastAction::Undo => Some(Request::RestorePreviousWallpaper),
+    }
+}
+
+/// Delays between undo attempts while waiting for the agent's Apply ack to
+/// record the previous wallpaper paths in the service (total ~2 s).
+const UNDO_RETRY_DELAYS_MS: [u64; 4] = [250, 400, 600, 800];
+
+/// Ask the service to restore the previous wallpaper. The toast can be clicked
+/// before the agent's next poll delivers the Apply ack (which carries the
+/// previous wallpaper paths), so a `no_previous` reply is retried briefly.
+async fn undo_apply_from_toast() -> i32 {
+    for (attempt, delay_ms) in std::iter::once(0u64)
+        .chain(UNDO_RETRY_DELAYS_MS.iter().copied())
+        .enumerate()
+    {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
-        Some(toast::ToastAction::Cancel { job_id }) => {
+        match request_timeout(&Request::RestorePreviousWallpaper, Duration::from_secs(5)).await {
+            Ok(Response::Ok) => {
+                tracing::info!(
+                    "Restore previous wallpaper requested from the Windows toast notification"
+                );
+                return 0;
+            }
+            Ok(Response::Error { code, message })
+                if code == "no_previous" && attempt < UNDO_RETRY_DELAYS_MS.len() =>
+            {
+                tracing::debug!(
+                    "Undo apply clicked before the previous wallpaper was recorded (attempt {}): {message}; retrying",
+                    attempt + 1
+                );
+            }
+            Ok(Response::Error { message, .. }) => {
+                tracing::warn!("Undo apply request was rejected: {message}");
+                return 1;
+            }
+            Ok(_) => {
+                tracing::warn!("Unexpected response to undo apply request");
+                return 2;
+            }
+            Err(e) => {
+                tracing::warn!("Undo apply request failed: {e}");
+                return 3;
+            }
+        }
+    }
+    tracing::warn!("Undo apply request failed: the service has no previous wallpaper recorded");
+    1
+}
+
+/// Handle a click on the native toast body (`wallpaperai:open`), its Cancel
+/// button (`wallpaperai:cancel/<job-id>`) or Undo apply (`wallpaperai:undo`).
+/// Returns the process exit code.
+async fn handle_toast_action(uri: &str) -> i32 {
+    let Some(action) = toast::parse_action(uri) else {
+        tracing::warn!("Ignored unrecognized toast activation URI: {uri}");
+        return 4;
+    };
+    if matches!(action, toast::ToastAction::Open) {
+        if !shell::signal_gui_show() {
+            if let Err(e) = shell::launch_gui() {
+                tracing::warn!("Toast activation could not open the app: {e}");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    match toast_action_request(&action) {
+        Some(Request::CancelGeneration { job_id }) => {
             match request_timeout(
                 &Request::CancelGeneration {
                     job_id: job_id.clone(),
@@ -266,7 +339,8 @@ async fn handle_toast_action(uri: &str) -> i32 {
                 }
             }
         }
-        None => {
+        Some(Request::RestorePreviousWallpaper) => undo_apply_from_toast().await,
+        _ => {
             tracing::warn!("Ignored unrecognized toast activation URI: {uri}");
             4
         }
@@ -285,7 +359,11 @@ async fn sleep_pumping(total: Duration) {
     }
 }
 
-fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {
+fn run_action(
+    shell: &shell::Shell,
+    toasts: &mut toast::NativeToasts,
+    action: &WallpaperAction,
+) -> AgentAck {
     let mut ack = AgentAck {
         action_id: action.id.clone(),
         ok: true,
@@ -329,8 +407,24 @@ fn run_action(shell: &shell::Shell, action: &WallpaperAction) -> AgentAck {
                 ack.error = e;
             }
         }
-        WallpaperActionKind::Notify { title, body } => {
-            shell.notify(title, body);
+        WallpaperActionKind::Notify {
+            title,
+            body,
+            image_path,
+            undo_label,
+        } => {
+            let view = toast::CompletionToastView::new(
+                title,
+                body,
+                image_path.as_deref(),
+                undo_label.as_deref(),
+            );
+            if let Err(e) = toasts.show_completion(&view) {
+                tracing::warn!(
+                    "Native completion toast unavailable ({e}); falling back to the tray notification"
+                );
+                shell.notify(title, body);
+            }
         }
     }
     ack
@@ -419,5 +513,39 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         ),
         Ok(_) => shell.notify("Wallpaper AI", "Unexpected response from the service"),
         Err(e) => shell.notify("Wallpaper AI", &format!("Could not start generation: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toast_actions_map_to_service_requests() {
+        assert!(toast_action_request(&toast::ToastAction::Open).is_none());
+        assert!(matches!(
+            toast_action_request(&toast::ToastAction::Cancel {
+                job_id: "job-7".into()
+            }),
+            Some(Request::CancelGeneration { job_id }) if job_id == "job-7"
+        ));
+        assert!(matches!(
+            toast_action_request(&toast::ToastAction::Undo),
+            Some(Request::RestorePreviousWallpaper)
+        ));
+        // End-to-end: the undo button URI parses and routes to the restore request.
+        let parsed = toast::parse_action("wallpaperai:undo").expect("undo URI");
+        assert_eq!(parsed, toast::ToastAction::Undo);
+        assert!(matches!(
+            toast_action_request(&parsed),
+            Some(Request::RestorePreviousWallpaper)
+        ));
+    }
+
+    #[test]
+    fn undo_retry_schedule_covers_agent_ack_delay() {
+        let total: u64 = UNDO_RETRY_DELAYS_MS.iter().sum();
+        assert_eq!(UNDO_RETRY_DELAYS_MS.len(), 4);
+        assert!((1500..=3000).contains(&total), "total retry delay {total} ms");
     }
 }

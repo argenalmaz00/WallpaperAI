@@ -1,20 +1,24 @@
 //! Native Windows 11 toast notifications for quiet/background generation.
 //!
 //! Instead of drawing a custom window, the agent asks the Windows Shell
-//! (`Windows.UI.Notifications`) for a real system toast. The toast shows the
-//! generation title, the prompt, a live `<progress>` bar bound to
+//! (`Windows.UI.Notifications`) for a real system toast. The live progress
+//! toast shows the generation title, the prompt, a `<progress>` bar bound to
 //! `NotificationData` (updated with `ToastNotifier.UpdateWithTagAndGroup`), and
-//! a native **Cancel** button.
+//! a native **Cancel** button. When the job finishes, a separate completion
+//! toast (`wai-done` tag) shows localized text, the generated image as a hero
+//! preview and, when the desktop wallpaper was updated, an **Undo apply**
+//! button that restores the previous wallpaper.
 //!
 //! Unpackaged desktop apps need an Application User Model ID (AUMID) that is
 //! backed by a Start Menu shortcut carrying `System.AppUserModel.ID`, plus the
-//! per-user `AppUserModelId` registration. Cancel/open actions use protocol
-//! activation (`wallpaperai:cancel/<job-id>`, `wallpaperai:open`); the URI is
-//! delivered back to `WallpaperAIUserAgent.exe --toast-action <uri>`.
+//! per-user `AppUserModelId` registration. Cancel/open/undo actions use
+//! protocol activation (`wallpaperai:cancel/<job-id>`, `wallpaperai:open`,
+//! `wallpaperai:undo`); the URI is delivered back to
+//! `WallpaperAIUserAgent.exe --toast-action <uri>`.
 //!
 //! Only quiet/background jobs are ever sent here by the service
-//! (`Response::AgentActions.notification_job`); ordinary foreground generation
-//! in the open GUI window shows no toast.
+//! (`Response::AgentActions.notification_job` / completion `Notify` actions);
+//! ordinary foreground generation in the open GUI window shows no toast.
 
 #![allow(dead_code)]
 
@@ -51,8 +55,12 @@ use windows::UI::Notifications::{
 pub const AUMID: &str = "WallpaperAI.Desktop";
 /// URI scheme used by toast actions and toast body activation.
 pub const SCHEME: &str = "wallpaperai";
-/// Notification tag (max 16 characters) and group used to update/remove one toast.
+/// Notification tag (max 16 characters) and group used to update/remove the
+/// live progress toast.
 pub const TAG: &str = "wai-progress";
+/// Tag of the completion toast. Kept separate from [`TAG`] so the live
+/// progress lifecycle (updates, cancel, hide on job end) never removes it.
+pub const DONE_TAG: &str = "wai-done";
 pub const GROUP: &str = "wallpaperai";
 /// Minimum interval between live progress updates of the same toast.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
@@ -110,6 +118,10 @@ impl ToastConfig {
     pub fn cancel_uri(&self, job_id: &str) -> String {
         format!("{}:cancel/{}", self.scheme, job_id)
     }
+
+    pub fn undo_uri(&self) -> String {
+        format!("{}:undo", self.scheme)
+    }
 }
 
 /// Action encoded in a toast activation URI.
@@ -117,11 +129,12 @@ impl ToastConfig {
 pub enum ToastAction {
     Open,
     Cancel { job_id: String },
+    Undo,
 }
 
-/// Parse `wallpaperai:open` or `wallpaperai:cancel/<job-id>` for the
-/// production scheme. Anything else (wrong scheme, malformed/unsafe job id) is
-/// rejected and ignored by the protocol handler.
+/// Parse `wallpaperai:open`, `wallpaperai:cancel/<job-id>` or
+/// `wallpaperai:undo` for the production scheme. Anything else (wrong scheme,
+/// malformed/unsafe job id) is rejected and ignored by the protocol handler.
 pub fn parse_action(uri: &str) -> Option<ToastAction> {
     parse_action_for_scheme(SCHEME, uri)
 }
@@ -134,6 +147,9 @@ fn parse_action_for_scheme(scheme: &str, uri: &str) -> Option<ToastAction> {
     let rest = rest.trim_start_matches('/');
     if rest.eq_ignore_ascii_case("open") {
         return Some(ToastAction::Open);
+    }
+    if rest.eq_ignore_ascii_case("undo") {
+        return Some(ToastAction::Undo);
     }
     let (verb, job_id) = rest.split_once('/')?;
     if !verb.eq_ignore_ascii_case("cancel") {
@@ -324,6 +340,161 @@ pub fn build_progress_xml(config: &ToastConfig, view: &ToastView) -> String {
     )
 }
 
+/// `true` for bytes kept verbatim in a URI path (RFC 3986 unreserved plus the
+/// `/` separator and the drive `:` of a Windows path). Everything else is
+/// UTF-8 percent-encoded with uppercase hex digits.
+fn uri_path_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/' | b':')
+}
+
+/// Build a `file:///` URI for an absolute local path (RFC 8089). Verbatim
+/// prefixes (`\\?\`, `\\?\UNC\`) are stripped, backslashes become forward
+/// slashes and spaces, non-ASCII characters, `#`, `%`, `&`, ... are
+/// percent-encoded. Relative paths are rejected (`None`).
+pub fn file_uri_from_path(path: &Path) -> Option<String> {
+    let raw = path.to_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
+    };
+    let slashed = stripped.replace('\\', "/");
+    let (prefix, rest) = if let Some(unc) = slashed.strip_prefix("//") {
+        ("file://", unc)
+    } else if let Some(abs) = slashed.strip_prefix('/') {
+        ("file:///", abs)
+    } else {
+        let bytes = slashed.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/'
+        {
+            ("file:///", slashed.as_str())
+        } else {
+            return None;
+        }
+    };
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(prefix.len() + rest.len() + 16);
+    out.push_str(prefix);
+    for &b in rest.as_bytes() {
+        if uri_path_char(b) {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    Some(out)
+}
+
+/// Resolve the generated image path to a `file:///` preview URI. Returns
+/// `None` when the path is empty/missing, has a non-image extension or cannot
+/// be represented as an absolute file URI, so the toast is shown without a
+/// broken image.
+pub fn preview_image_uri(image_path: Option<&str>) -> Option<String> {
+    let raw = image_path?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = Path::new(raw);
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    if !matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "bmp" | "gif" | "webp")
+    ) {
+        return None;
+    }
+    file_uri_from_path(path)
+}
+
+/// View model for the completion toast. The service localizes `title`,
+/// `body` and `undo_label`; the preview image path is converted to a local
+/// `file:///` URI here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionToastView {
+    pub title: String,
+    pub body: String,
+    pub image_uri: Option<String>,
+    /// Label of the undo button; `None` hides the button.
+    pub undo_label: Option<String>,
+}
+
+impl CompletionToastView {
+    pub fn new(
+        title: &str,
+        body: &str,
+        image_path: Option<&str>,
+        undo_label: Option<&str>,
+    ) -> Self {
+        let image_uri = preview_image_uri(image_path);
+        if image_uri.is_none() && image_path.is_some_and(|p| !p.trim().is_empty()) {
+            tracing::debug!(
+                "Completion toast preview image is missing or unsupported: {:?}",
+                image_path
+            );
+        }
+        let undo_label = undo_label
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .map(str::to_string);
+        Self {
+            title: title.trim().to_string(),
+            body: body.trim().to_string(),
+            image_uri,
+            undo_label,
+        }
+    }
+}
+
+/// ToastGeneric XML for a completion notification: localized title/body, an
+/// optional hero preview image and an optional undo button. No progress
+/// binding is used, so the toast is static and lives under [`DONE_TAG`].
+pub fn build_completion_xml(config: &ToastConfig, view: &CompletionToastView) -> String {
+    let image = match &view.image_uri {
+        Some(uri) => format!(
+            "\n      <image placement=\"hero\" src=\"{}\" alt=\"{}\" />",
+            escape_xml(uri),
+            escape_xml(&view.title),
+        ),
+        None => String::new(),
+    };
+    let actions = match &view.undo_label {
+        Some(label) => format!(
+            "\n  <actions>\n    <action content=\"{}\" arguments=\"{}\" activationType=\"protocol\" />\n  </actions>",
+            escape_xml(label),
+            escape_xml(&config.undo_uri()),
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<toast activationType="protocol" launch="{launch}">
+  <visual>
+    <binding template="ToastGeneric">
+      <text>{title}</text>
+      <text>{body}</text>{image}
+    </binding>
+  </visual>{actions}
+</toast>"#,
+        launch = escape_xml(&config.open_uri()),
+        title = escape_xml(&view.title),
+        body = escape_xml(&view.body),
+    )
+}
+
 fn progress_notification_data(view: &ToastView, seq: u32) -> Result<NotificationData, String> {
     let data = NotificationData::new().map_err(|e| e.to_string())?;
     let values = data.Values().map_err(|e| e.to_string())?;
@@ -445,6 +616,63 @@ impl NativeToasts {
         self.remove_toast();
         self.state = ToastState::default();
         self.last_update = None;
+    }
+
+    /// Show a completion toast (localized text, optional preview image and
+    /// optional undo button) under its own [`DONE_TAG`], replacing any previous
+    /// completion toast. Returns an error when native toasts are unavailable,
+    /// disabled by Windows settings or fail so the caller can fall back to the
+    /// legacy tray balloon. The live progress toast state is left untouched.
+    pub fn show_completion(&mut self, view: &CompletionToastView) -> Result<(), String> {
+        if self.notifier.is_none() {
+            return Err("Windows toast notifier is unavailable".into());
+        }
+        let notifier = self.notifier.as_ref().expect("checked above");
+        match notifier.Setting() {
+            Ok(setting) if setting == NotificationSetting::Enabled => {}
+            Ok(setting) => {
+                return Err(format!(
+                    "Windows toast notifications are disabled in system settings ({setting:?})"
+                ));
+            }
+            Err(e) => tracing::debug!("Could not query Windows toast setting: {e}"),
+        }
+        self.remove_completion_toast();
+        let xml = build_completion_xml(&self.config, view);
+        let doc = XmlDocument::new().map_err(|e| format!("create toast XML document: {e}"))?;
+        doc.LoadXml(&HSTRING::from(xml.as_str()))
+            .map_err(|e| format!("load toast XML: {e}"))?;
+        let toast = ToastNotification::CreateToastNotification(&doc)
+            .map_err(|e| format!("create toast notification: {e}"))?;
+        toast
+            .SetTag(&HSTRING::from(DONE_TAG))
+            .map_err(|e| format!("set toast tag: {e}"))?;
+        toast
+            .SetGroup(&HSTRING::from(self.config.group.as_str()))
+            .map_err(|e| format!("set toast group: {e}"))?;
+        notifier
+            .Show(&toast)
+            .map_err(|e| format!("show toast: {e}"))?;
+        tracing::info!(
+            "Showing Windows completion toast '{}' (preview={}, undo={})",
+            view.title,
+            view.image_uri.is_some(),
+            view.undo_label.is_some()
+        );
+        Ok(())
+    }
+
+    /// Remove the previous completion toast from Action Center, if any.
+    fn remove_completion_toast(&self) {
+        let tag = HSTRING::from(DONE_TAG);
+        let group = HSTRING::from(self.config.group.as_str());
+        let aumid = HSTRING::from(self.config.aumid.as_str());
+        let result = ToastNotificationManager::History()
+            .and_then(|h| h.RemoveGroupedTagWithId(&tag, &group, &aumid));
+        match result {
+            Ok(()) => tracing::debug!("Removed previous Windows completion toast"),
+            Err(e) => tracing::debug!("Could not remove previous completion toast: {e}"),
+        }
     }
 
     fn show_progress(&mut self, view: &ToastView) -> bool {
@@ -1009,10 +1237,19 @@ mod tests {
                 job_id: "ABC_123".into()
             })
         );
+        assert_eq!(parse_action("wallpaperai:undo"), Some(ToastAction::Undo));
+        assert_eq!(parse_action("WallpaperAI:UNDO"), Some(ToastAction::Undo));
+        assert_eq!(
+            parse_action_for_scheme("wallpaperai-toastprobe", "wallpaperai-toastprobe:undo"),
+            Some(ToastAction::Undo)
+        );
         assert_eq!(
             parse_action_for_scheme("wallpaperai-toastprobe", "wallpaperai-toastprobe:open"),
             Some(ToastAction::Open)
         );
+        assert_eq!(parse_action("wallpaperai:undo/job-1"), None);
+        assert_eq!(parse_action("wallpaperai:undo/"), None);
+        assert_eq!(parse_action("other:undo"), None);
         assert_eq!(parse_action("other:open"), None);
         assert_eq!(parse_action("wallpaperai:cancel/"), None);
         assert_eq!(parse_action("wallpaperai:cancel/a b"), None);
@@ -1021,6 +1258,136 @@ mod tests {
         assert_eq!(parse_action("wallpaperai:delete/job-1"), None);
         assert_eq!(parse_action("wallpaperai"), None);
         assert_eq!(parse_action("wallpaperai:open/extra"), None);
+    }
+
+    #[test]
+    fn completion_toast_xml_contains_preview_and_undo_action_only_when_requested() {
+        let cfg = test_config();
+        let view = CompletionToastView {
+            title: "Обои обновлены".into(),
+            body: "кот <на> & \"крыше\"".into(),
+            image_uri: Some(
+                "file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/Pictures/Wallpaper%20AI/a%20%26%20b.png"
+                    .into(),
+            ),
+            undo_label: Some("Отменить применение".into()),
+        };
+        let xml = build_completion_xml(&cfg, &view);
+        assert!(xml.contains("<text>Обои обновлены</text>"), "{xml}");
+        assert!(
+            xml.contains("<text>кот &lt;на&gt; &amp; &quot;крыше&quot;</text>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(
+                r#"<image placement="hero" src="file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/Pictures/Wallpaper%20AI/a%20%26%20b.png" alt="Обои обновлены" />"#
+            ),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(
+                r#"<action content="Отменить применение" arguments="wallpaperai:undo" activationType="protocol" />"#
+            ),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"launch="wallpaperai:open""#), "{xml}");
+        assert!(!xml.contains("wai-progress"), "{xml}");
+        let doc = XmlDocument::new().expect("xml document");
+        doc.LoadXml(&HSTRING::from(xml.as_str()))
+            .expect("completion toast XML must be well-formed");
+
+        // Generated-only notification: preview image, no undo button.
+        let preview_only = CompletionToastView {
+            title: "Изображение готово".into(),
+            body: "кот".into(),
+            image_uri: Some("file:///C:/img.png".into()),
+            undo_label: None,
+        };
+        let xml = build_completion_xml(&cfg, &preview_only);
+        assert!(
+            xml.contains(
+                r#"<image placement="hero" src="file:///C:/img.png" alt="Изображение готово" />"#
+            ),
+            "{xml}"
+        );
+        assert!(!xml.contains("<actions>"), "{xml}");
+        assert!(!xml.contains("wallpaperai:undo"), "{xml}");
+
+        // Generic notification (no preview, no undo) stays valid.
+        let plain = CompletionToastView {
+            title: "Wallpaper AI".into(),
+            body: "New wallpaper generated".into(),
+            image_uri: None,
+            undo_label: None,
+        };
+        let xml = build_completion_xml(&cfg, &plain);
+        assert!(!xml.contains("<image"), "{xml}");
+        assert!(!xml.contains("<actions>"), "{xml}");
+
+        // XML special characters in a URI are escaped as well.
+        let escaped = CompletionToastView {
+            title: "Wallpaper updated".into(),
+            body: "a cat".into(),
+            image_uri: Some("file:///C:/a&b.png".into()),
+            undo_label: None,
+        };
+        let xml = build_completion_xml(&cfg, &escaped);
+        assert!(xml.contains(r#"src="file:///C:/a&amp;b.png""#), "{xml}");
+        doc.LoadXml(&HSTRING::from(xml.as_str()))
+            .expect("escaped completion toast XML must be well-formed");
+    }
+
+    #[test]
+    fn file_uri_encodes_windows_paths_for_toast_preview() {
+        let uri = file_uri_from_path(Path::new(
+            r"C:\Users\Иван\Pictures\Wallpaper AI\pic #1 & 50%.png",
+        ));
+        assert_eq!(
+            uri.as_deref(),
+            Some("file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/Pictures/Wallpaper%20AI/pic%20%231%20%26%2050%25.png")
+        );
+        assert_eq!(
+            file_uri_from_path(Path::new(r"\\?\C:\Temp\a b.png")).as_deref(),
+            Some("file:///C:/Temp/a%20b.png")
+        );
+        assert_eq!(
+            file_uri_from_path(Path::new(r"\\server\share\wall paper\a.png")).as_deref(),
+            Some("file://server/share/wall%20paper/a.png")
+        );
+        assert_eq!(file_uri_from_path(Path::new(r"relative\a.png")), None);
+        assert_eq!(file_uri_from_path(Path::new("")), None);
+    }
+
+    #[test]
+    fn preview_image_uri_requires_existing_supported_image() {
+        let dir = std::env::temp_dir().join(format!("wai-toast-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = dir.join("preview image #1.png");
+        std::fs::write(&img, b"png").unwrap();
+        let uri = preview_image_uri(Some(&img.to_string_lossy())).expect("preview uri");
+        assert!(uri.starts_with("file:///"), "{uri}");
+        assert!(uri.ends_with("/preview%20image%20%231.png"), "{uri}");
+        assert!(preview_image_uri(None).is_none());
+        assert!(preview_image_uri(Some("")).is_none());
+        let txt = dir.join("notes.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        assert!(preview_image_uri(Some(&txt.to_string_lossy())).is_none());
+        assert!(preview_image_uri(Some(&dir.join("missing.png").to_string_lossy())).is_none());
+        let view = CompletionToastView::new(
+            " Обои обновлены ",
+            " кот ",
+            Some(&img.to_string_lossy()),
+            Some(" Отменить применение "),
+        );
+        assert_eq!(view.title, "Обои обновлены");
+        assert_eq!(view.body, "кот");
+        assert!(view.image_uri.is_some());
+        assert_eq!(view.undo_label.as_deref(), Some("Отменить применение"));
+        let no_undo = CompletionToastView::new("Image generated", "cat", None, Some("  "));
+        assert!(no_undo.image_uri.is_none());
+        assert!(no_undo.undo_label.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1040,6 +1407,7 @@ mod tests {
         );
         assert_eq!(cfg.open_uri(), "wallpaperai:open");
         assert_eq!(cfg.cancel_uri("job-9"), "wallpaperai:cancel/job-9");
+        assert_eq!(cfg.undo_uri(), "wallpaperai:undo");
         // Without a sibling GUI the shortcut falls back to the agent path.
         let _ = std::fs::remove_file(&gui);
         let cfg = ToastConfig::production(&agent);

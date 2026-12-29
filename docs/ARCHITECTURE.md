@@ -121,9 +121,13 @@ inference, or cloud API is part of the product.
   device-wide utilization with a matching `gpu_note`. The sampler lives behind
   a `Mutex` in `AppState`.
 - **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
-  `RestoreWallpaper`, completion `Notify`) are queued in state and fetched by
-  `AgentPoll`; the agent reports online status, wallpaper result and
-  scheduler-pause state. Each `AgentPoll` response also carries
+  `RestoreWallpaper`, completion `Notify { title, body, image_path, undo_label }`)
+  are queued in state and fetched by `AgentPoll`; the agent reports online
+  status, wallpaper results (`ack` + additional `acks` for batched actions) and
+  scheduler-pause state. Completion `Notify` text is localized (explicit
+  `language` setting, or the Windows UI language for `auto`), carries the
+  generated image as a preview, and includes `undo_label` only when the desktop
+  wallpaper was applied. Each `AgentPoll` response also carries
   `notification_job`, computed by `AppState::notification_job()`: when
   `notifications_enabled` is true it selects the active background job or else
   the first queued background job (`is_background()`: quiet / schedule / idle /
@@ -139,7 +143,8 @@ inference, or cloud API is part of the product.
   activations are protocol URIs (`wallpaperai:cancel/<job_id>`,
   `wallpaperai:open`) registered under HKCU/HKLM Classes; the Shell launches
   `WallpaperAIUserAgent.exe --toast-action <uri>` which sends
-  `CancelGeneration { job_id }` or opens the GUI. Unpackaged toast delivery
+  `CancelGeneration { job_id }`, restores the previous wallpaper, or opens the
+  GUI. Unpackaged toast delivery
   requires the `WallpaperAI.Desktop` AUMID registration and a Start Menu
   shortcut carrying `System.AppUserModel.ID`; the installer/`install-app.ps1`
   stamp the shortcut, `--register-toast` writes the keys, and the agent
@@ -277,13 +282,19 @@ inference, or cloud API is part of the product.
   activates `wallpaperai:cancel/<job_id>`; clicking the toast body activates
   `wallpaperai:open`; the registered protocol command runs
   `WallpaperAIUserAgent.exe --toast-action <uri>`, which validates the URI and
-  sends `CancelGeneration { job_id }` or opens the GUI. The toast is removed
+  sends `CancelGeneration { job_id }`, restores the previous wallpaper, or
+  opens the GUI. The progress toast is removed
   when the job finishes, fails, is cancelled, notifications are turned off, the
   system toast setting is not `Enabled`, the service is lost or the agent
   exits. Manual foreground generation in the open GUI window does not show a
   toast. The tray's Generate actions do not show an immediate "started" balloon
-  any more; completion notifications for background/quiet jobs remain ordinary
-  tray balloons from the service.
+  any more. When a background/quiet job completes, the service queues a
+  localized `Notify` action; the agent renders it as a separate completion toast
+  (tag `wai-done`) with the generated image as a hero preview and, when the
+  desktop was updated, an `Отменить применение` / `Undo apply` button
+  (`wallpaperai:undo`) that restores the previously captured wallpaper. If the
+  native toast is unavailable or disabled, the agent falls back to a tray
+  balloon with the localized title/body (without image/button).
 - **Toast identity registration** (`--register-toast [<shortcut.lnk>]` and
   agent startup): writes `HKCU\Software\Classes\AppUserModelId\WallpaperAI.Desktop`
   (`DisplayName`, `IconUri`, `ShowInSettings`) and

@@ -878,8 +878,19 @@ pub enum WallpaperActionKind {
     ApplyLockScreen { path: String },
     /// Restore a previously captured wallpaper layout (per-monitor paths; empty path = clear).
     Restore { paths: BTreeMap<String, String>, fit: String },
-    /// Show a Windows notification in the user session.
-    Notify { title: String, body: String },
+    /// Show a Windows notification in the user session. Completion
+    /// notifications also carry a preview image and/or an undo action button;
+    /// older senders simply omit the optional fields.
+    Notify {
+        title: String,
+        body: String,
+        /// Optional absolute path to a local image shown as the toast preview.
+        #[serde(default)]
+        image_path: Option<String>,
+        /// Localized label of the "undo apply" action button; `None` hides it.
+        #[serde(default)]
+        undo_label: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -911,6 +922,10 @@ pub struct AgentPoll {
     pub monitors: Vec<MonitorInfo>,
     #[serde(default)]
     pub ack: Option<AgentAck>,
+    /// Results for additional actions executed in the same agent batch. The
+    /// first result travels in `ack` so older services still see it.
+    #[serde(default)]
+    pub acks: Vec<AgentAck>,
     #[serde(default)]
     pub ping_only: bool,
     /// Seconds since the last user input in the agent's interactive session.
@@ -1087,6 +1102,51 @@ mod tests {
             negative_prompt: "y".repeat(MAX_PROMPT_BYTES),
         }];
         assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn notify_action_and_agent_poll_accept_legacy_payloads() {
+        let legacy = serde_json::from_str::<WallpaperActionKind>(
+            r#"{"Notify":{"title":"Wallpaper AI","body":"Image generated"}}"#,
+        )
+        .unwrap();
+        match legacy {
+            WallpaperActionKind::Notify {
+                title,
+                body,
+                image_path,
+                undo_label,
+            } => {
+                assert_eq!(title, "Wallpaper AI");
+                assert_eq!(body, "Image generated");
+                assert!(image_path.is_none());
+                assert!(undo_label.is_none());
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+
+        let rich = serde_json::from_str::<WallpaperActionKind>(
+            r#"{"Notify":{"title":"Обои обновлены","body":"кот","image_path":"C:\\img.png","undo_label":"Отменить применение"}}"#,
+        )
+        .unwrap();
+        match rich {
+            WallpaperActionKind::Notify {
+                title,
+                body,
+                image_path,
+                undo_label,
+            } => {
+                assert_eq!(title, "Обои обновлены");
+                assert_eq!(body, "кот");
+                assert_eq!(image_path.as_deref(), Some(r"C:\img.png"));
+                assert_eq!(undo_label.as_deref(), Some("Отменить применение"));
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+
+        let poll: AgentPoll = serde_json::from_str(r#"{"user":"u","session_id":1}"#).unwrap();
+        assert!(poll.ack.is_none());
+        assert!(poll.acks.is_empty());
     }
 
     #[test]

@@ -465,9 +465,13 @@ claims of failure or success.
   `WallpaperAIUserAgent.exe --toast-action <uri>` to send `CancelGeneration`;
   clicking the toast body activates `wallpaperai:open` to show the GUI. Ordinary
   manual foreground generation in the open GUI window intentionally shows no
-  toast. Completion notifications for background/quiet jobs still use tray
-  balloons, while tray `Generate` actions no longer show an immediate "started"
-  balloon. Unpackaged toasts depend on the `WallpaperAI.Desktop` AUMID
+  toast. When a background/quiet job finishes, a separate completion toast
+  (`wai-done`) shows localized text, the generated image as a hero preview and
+  (for desktop applies) a `wallpaperai:undo` button that restores the previous
+  wallpaper; if native toasts are unavailable or disabled the agent falls back
+  to a localized tray balloon without the preview/button. Tray `Generate`
+  actions no longer show an immediate "started" balloon. Unpackaged toasts
+  depend on the `WallpaperAI.Desktop` AUMID
   registration, a Start Menu shortcut carrying `System.AppUserModel.ID`, and the
   per-user `wallpaperai` protocol registration (installed by Inno Setup /
   `scripts\install-app.ps1`, written by `WallpaperAIUserAgent.exe

@@ -2132,15 +2132,16 @@ fn complete_job(
         height,
         seed
     );
+    let current_settings = state.settings_snapshot();
+    let mut completion = CompletionOutcome::GeneratedOnly;
     if should_apply {
-        let fallback_target = state.settings_snapshot().wallpaper_target;
         let target = resolve_wallpaper_target(
             if job.params.wallpaper_target.trim().is_empty() {
                 None
             } else {
                 Some(job.params.wallpaper_target.as_str())
             },
-            &fallback_target,
+            &current_settings.wallpaper_target,
         );
         let path = output_path.to_string();
         if target.applies_desktop() {
@@ -2149,43 +2150,150 @@ fn complete_job(
                 monitor_id: settings.wallpaper_monitor.clone(),
                 fit: settings.wallpaper_fit.clone(),
             });
+            completion = CompletionOutcome::AppliedDesktop;
         }
         if target.applies_lock() {
             state.push_action(WallpaperActionKind::ApplyLockScreen { path });
+            if completion == CompletionOutcome::GeneratedOnly {
+                completion = CompletionOutcome::AppliedLockOnly;
+            }
         }
-        tracing::info!("Applied job {} wallpaper to target '{}'", job.id, target.as_str());
+        tracing::info!(
+            "Applied job {} wallpaper to target '{}'",
+            job.id,
+            target.as_str()
+        );
     }
-    if let Some(notify) = completion_notify(job, settings.notifications_enabled, should_apply) {
+    if let Some(notify) = completion_notify(
+        job,
+        current_settings.notifications_enabled,
+        &current_settings.language,
+        completion,
+    ) {
         state.push_action(notify);
     }
+}
+
+/// What happened to a completed job's image, used to pick the notification text
+/// and whether an undo button is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionOutcome {
+    /// The image was generated but not applied as wallpaper.
+    GeneratedOnly,
+    /// The desktop (or both desktop and lock screen) was updated; undo can
+    /// restore the previous desktop wallpaper.
+    AppliedDesktop,
+    /// Only the lock screen was updated; there is no desktop wallpaper to undo.
+    AppliedLockOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotificationLang {
+    En,
+    Ru,
+}
+
+/// `LANG_RUSSIAN` primary language id in a Windows LANGID.
+const LANG_RUSSIAN: u16 = 0x19;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
+    fn GetSystemDefaultUILanguage() -> u16;
+}
+
+/// Windows UI language id of the current user (0 when unavailable).
+fn system_ui_language_id() -> u16 {
+    #[cfg(windows)]
+    unsafe {
+        let user = GetUserDefaultUILanguage();
+        if user != 0 {
+            user
+        } else {
+            GetSystemDefaultUILanguage()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+/// Resolve `Settings.language` (`auto`, `en`, `ru`) for desktop
+/// notifications. `auto` follows the Windows display language like the GUI,
+/// falling back to English when it is not Russian.
+fn resolve_notification_lang(setting: &str) -> NotificationLang {
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "ru" => NotificationLang::Ru,
+        "en" => NotificationLang::En,
+        _ => {
+            let lang = system_ui_language_id();
+            if lang != 0 && lang & 0x03ff == LANG_RUSSIAN {
+                NotificationLang::Ru
+            } else {
+                NotificationLang::En
+            }
+        }
+    }
+}
+
+/// Collapse whitespace and keep the prompt short enough for a toast body.
+fn notification_prompt(prompt: &str) -> String {
+    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return "Wallpaper AI".into();
+    }
+    if collapsed.chars().count() <= 100 {
+        return collapsed;
+    }
+    let mut out: String = collapsed.chars().take(99).collect();
+    out.push('…');
+    out
 }
 
 /// Desktop notification raised when a job finishes. Only quiet/background jobs
 /// notify; ordinary foreground generation in the open GUI window stays silent.
 /// The quiet job's live progress popup in the agent is driven separately by the
-/// service's poll response.
+/// service's poll response. The returned action carries localized text, the
+/// generated image preview path and (when the desktop wallpaper was applied)
+/// the label of an undo button that restores the previous wallpaper.
 fn completion_notify(
     job: &Job,
     notifications_enabled: bool,
-    should_apply: bool,
+    language: &str,
+    outcome: CompletionOutcome,
 ) -> Option<WallpaperActionKind> {
     if !notifications_enabled || !job.params.is_background() {
         return None;
     }
-    if should_apply {
-        Some(WallpaperActionKind::Notify {
-            title: "Wallpaper AI".into(),
-            body: format!(
-                "Wallpaper updated: {}",
-                job.params.prompt.chars().take(80).collect::<String>()
-            ),
-        })
-    } else {
-        Some(WallpaperActionKind::Notify {
-            title: "Wallpaper AI".into(),
-            body: "Image generated".into(),
-        })
-    }
+    let lang = resolve_notification_lang(language);
+    let (title, undo_label) = match (lang, outcome) {
+        (NotificationLang::Ru, CompletionOutcome::AppliedDesktop) => {
+            ("Обои обновлены", Some("Отменить применение"))
+        }
+        (NotificationLang::Ru, CompletionOutcome::AppliedLockOnly) => {
+            ("Экран блокировки обновлён", None)
+        }
+        (NotificationLang::Ru, CompletionOutcome::GeneratedOnly) => ("Изображение готово", None),
+        (NotificationLang::En, CompletionOutcome::AppliedDesktop) => {
+            ("Wallpaper updated", Some("Undo apply"))
+        }
+        (NotificationLang::En, CompletionOutcome::AppliedLockOnly) => ("Lock screen updated", None),
+        (NotificationLang::En, CompletionOutcome::GeneratedOnly) => ("Image generated", None),
+    };
+    let image_path = job
+        .image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
+    Some(WallpaperActionKind::Notify {
+        title: title.into(),
+        body: notification_prompt(&job.params.prompt),
+        image_path,
+        undo_label: undo_label.map(str::to_string),
+    })
 }
 
 /// Shared helper used by the scheduler loops to build a job's params.
@@ -2807,7 +2915,7 @@ mod tests {
             started_at: None,
             finished_at: None,
             error: None,
-            image_path: None,
+            image_path: Some(r"C:\Users\user\Pictures\Wallpaper AI\job-1.png".into()),
             history_id: None,
             attempts: 1,
             stage: "completed".into(),
@@ -2822,23 +2930,144 @@ mod tests {
     fn completion_notify_is_gated_to_quiet_and_background_jobs() {
         // Foreground manual GUI generation never raises a desktop notification.
         let manual = notify_test_job("a cat", "manual", false);
-        assert!(completion_notify(&manual, true, true).is_none());
-        assert!(completion_notify(&manual, true, false).is_none());
+        for outcome in [
+            CompletionOutcome::GeneratedOnly,
+            CompletionOutcome::AppliedDesktop,
+            CompletionOutcome::AppliedLockOnly,
+        ] {
+            assert!(completion_notify(&manual, true, "en", outcome).is_none());
+            assert!(completion_notify(&manual, true, "ru", outcome).is_none());
+        }
 
         // Quiet/background jobs notify when the setting is enabled.
-        for (source, quiet) in [("manual", true), ("tray", false), ("schedule:s1", false), ("idle", false), ("lock", false)] {
+        for (source, quiet) in [
+            ("manual", true),
+            ("tray", false),
+            ("schedule:s1", false),
+            ("idle", false),
+            ("lock", false),
+        ] {
             let job = notify_test_job("a cat", source, quiet);
-            match completion_notify(&job, true, true) {
-                Some(WallpaperActionKind::Notify { body, .. }) => {
-                    assert!(body.starts_with("Wallpaper updated: a cat"), "{body}");
+            match completion_notify(&job, true, "en", CompletionOutcome::AppliedDesktop) {
+                Some(WallpaperActionKind::Notify {
+                    title,
+                    body,
+                    image_path,
+                    undo_label,
+                }) => {
+                    assert_eq!(title, "Wallpaper updated");
+                    assert_eq!(body, "a cat");
+                    assert_eq!(
+                        image_path.as_deref(),
+                        Some(r"C:\Users\user\Pictures\Wallpaper AI\job-1.png")
+                    );
+                    assert_eq!(undo_label.as_deref(), Some("Undo apply"));
                 }
-                other => panic!("expected updated notification for {source}/{quiet}, got {other:?}"),
+                other => {
+                    panic!("expected updated notification for {source}/{quiet}, got {other:?}")
+                }
             }
-            match completion_notify(&job, true, false) {
-                Some(WallpaperActionKind::Notify { body, .. }) => assert_eq!(body, "Image generated"),
-                other => panic!("expected generated notification for {source}/{quiet}, got {other:?}"),
+            match completion_notify(&job, true, "en", CompletionOutcome::GeneratedOnly) {
+                Some(WallpaperActionKind::Notify {
+                    title,
+                    body,
+                    image_path,
+                    undo_label,
+                }) => {
+                    assert_eq!(title, "Image generated");
+                    assert_eq!(body, "a cat");
+                    assert!(image_path.is_some());
+                    assert!(undo_label.is_none());
+                }
+                other => {
+                    panic!("expected generated notification for {source}/{quiet}, got {other:?}")
+                }
             }
-            assert!(completion_notify(&job, false, true).is_none());
+            assert!(
+                completion_notify(&job, false, "en", CompletionOutcome::AppliedDesktop).is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn completion_notify_is_localized_and_offers_undo_only_for_desktop_apply() {
+        let job = notify_test_job("  Beautiful  park\nwith bench  ", "schedule:s1", false);
+
+        match completion_notify(&job, true, "ru", CompletionOutcome::AppliedDesktop) {
+            Some(WallpaperActionKind::Notify {
+                title,
+                body,
+                image_path,
+                undo_label,
+            }) => {
+                assert_eq!(title, "Обои обновлены");
+                assert_eq!(body, "Beautiful park with bench");
+                assert_eq!(
+                    image_path.as_deref(),
+                    Some(r"C:\Users\user\Pictures\Wallpaper AI\job-1.png")
+                );
+                assert_eq!(undo_label.as_deref(), Some("Отменить применение"));
+            }
+            other => panic!("expected Russian updated notification, got {other:?}"),
+        }
+        match completion_notify(&job, true, "ru", CompletionOutcome::GeneratedOnly) {
+            Some(WallpaperActionKind::Notify {
+                title,
+                image_path,
+                undo_label,
+                ..
+            }) => {
+                assert_eq!(title, "Изображение готово");
+                assert!(image_path.is_some());
+                assert!(undo_label.is_none());
+            }
+            other => panic!("expected Russian generated notification, got {other:?}"),
+        }
+        match completion_notify(&job, true, "ru", CompletionOutcome::AppliedLockOnly) {
+            Some(WallpaperActionKind::Notify { title, undo_label, .. }) => {
+                assert_eq!(title, "Экран блокировки обновлён");
+                assert!(undo_label.is_none());
+            }
+            other => panic!("expected Russian lock screen notification, got {other:?}"),
+        }
+        match completion_notify(&job, true, "en", CompletionOutcome::AppliedLockOnly) {
+            Some(WallpaperActionKind::Notify { title, undo_label, .. }) => {
+                assert_eq!(title, "Lock screen updated");
+                assert!(undo_label.is_none());
+            }
+            other => panic!("expected English lock screen notification, got {other:?}"),
+        }
+
+        // "auto" follows the Windows display language resolution.
+        let expected_title = match resolve_notification_lang("auto") {
+            NotificationLang::Ru => "Обои обновлены",
+            NotificationLang::En => "Wallpaper updated",
+        };
+        match completion_notify(&job, true, "auto", CompletionOutcome::AppliedDesktop) {
+            Some(WallpaperActionKind::Notify { title, .. }) => assert_eq!(title, expected_title),
+            other => panic!("expected auto-language notification, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn completion_notify_truncates_long_prompts_and_tolerates_missing_preview() {
+        let long = "я".repeat(250);
+        let mut job = notify_test_job(&long, "tray", false);
+        job.image_path = None;
+        match completion_notify(&job, true, "ru", CompletionOutcome::GeneratedOnly) {
+            Some(WallpaperActionKind::Notify {
+                title,
+                body,
+                image_path,
+                undo_label,
+            }) => {
+                assert_eq!(title, "Изображение готово");
+                assert_eq!(body.chars().count(), 100);
+                assert!(body.ends_with('…'));
+                assert!(image_path.is_none());
+                assert!(undo_label.is_none());
+            }
+            other => panic!("expected truncated notification, got {other:?}"),
         }
     }
 }

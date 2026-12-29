@@ -36,6 +36,7 @@ register('history', {
     'action.save': 'Save image',
     'action.copyImage': 'Copy image',
     'action.apply': 'Apply wallpaper',
+    'action.applyLock': 'Set as lock screen wallpaper',
     'action.showInFolder': 'Show in folder',
     'action.studio': 'Use parameters in Studio',
     'action.delete': 'Delete',
@@ -126,6 +127,7 @@ register('history', {
     'action.save': 'Сохранить',
     'action.copyImage': 'Копировать',
     'action.apply': 'Сделать обоями',
+    'action.applyLock': 'Установить на экран блокировки',
     'action.showInFolder': 'Показать в папке',
     'action.studio': 'Перенести в Студию',
     'action.delete': 'Удалить',
@@ -966,6 +968,7 @@ function lightboxShellHtml() {
         <div class="history-lb-scroll" data-el="lbPanel" tabindex="-1"></div>
         <div class="history-lb-actions">
           <button class="history-lb-btn primary" type="button" data-lb-action="apply">${icon('monitor', 16)}<span>${esc(t('history.action.apply'))}</span></button>
+          <button class="history-lb-btn" type="button" data-lb-action="apply-lock">${icon('lock', 15)}<span>${esc(t('history.action.applyLock'))}</span></button>
           <div class="history-lb-btn-row">
             <button class="history-lb-btn" type="button" data-lb-action="save">${icon('download', 15)}<span>${esc(t('history.action.save'))}</span></button>
             <button class="history-lb-btn" type="button" data-lb-action="copy-image">${icon('copy', 15)}<span>${esc(t('history.action.copyImage'))}</span></button>
@@ -1204,6 +1207,7 @@ function handleLightboxAction(action) {
   const rec = lightboxRecord();
   if (!rec) return;
   if (action === 'apply') actions.applyWallpaper(rec.image_path);
+  else if (action === 'apply-lock') actions.applyWallpaper(rec.image_path, 'lock');
   else if (action === 'save') ui.saveImageWithDialog(rec.image_path, ui.suggestedImageName(rec.image_path));
   else if (action === 'copy-image') ui.copyImageWithToast(rec.image_path);
   else if (action === 'copy-prompt') ui.copyTextToClipboard(rec.prompt, t('history.toast.promptCopied'));

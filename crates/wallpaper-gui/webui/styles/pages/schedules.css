@@ -276,22 +276,6 @@
   color: var(--text);
 }
 
-.sched-title-row .switch {
-  width: 34px;
-  height: 20px;
-}
-
-.sched-title-row .switch::after {
-  width: 14px;
-  height: 14px;
-  top: 2px;
-  left: 2px;
-}
-
-.sched-title-row .switch[aria-checked="true"]::after {
-  transform: translateX(14px);
-}
-
 .sched-when-row {
   display: flex;
   align-items: center;
@@ -466,7 +450,31 @@
   flex: none;
 }
 
+/* The enable switch lives in the actions cluster so it shares the row's
+   vertical center line with the run / edit / more buttons, both idle and
+   while a job is queued or running. */
+.sched-row-actions .switch {
+  width: 34px;
+  height: 20px;
+  margin-right: 4px;
+}
+
+.sched-row-actions .switch::after {
+  width: 14px;
+  height: 14px;
+  top: 2px;
+  left: 2px;
+}
+
+.sched-row-actions .switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+
 .sched-row-actions .btn-icon {
+  /* Center the play icon / spinner glyph inside the square button. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-3);
 }
 
@@ -1603,6 +1611,21 @@
 }
 
 @media (max-width: 480px) {
+  /* On phones the actions cluster gets its own row so the title, badges and
+     prompt keep the full width instead of collapsing into a narrow sliver. */
+  .sched-row {
+    grid-template-columns: 38px minmax(0, 1fr);
+    grid-template-areas:
+      "tile main"
+      "meta meta"
+      "actions actions";
+    column-gap: 9px;
+  }
+
+  .sched-row-actions {
+    justify-content: flex-end;
+  }
+
   .sched-modes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

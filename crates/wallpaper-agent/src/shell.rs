@@ -637,7 +637,7 @@ impl Shell {
             WallpaperActionKind::Restore { paths, fit } => {
                 let _ = self.restore(paths, fit);
             }
-            WallpaperActionKind::Notify { title, body } => self.notify(title, body),
+            WallpaperActionKind::Notify { title, body, .. } => self.notify(title, body),
         }
     }
 }

@@ -868,7 +868,6 @@ export default {
           <div class="sched-main">
             <div class="sched-title-row">
               <h3 class="sched-name truncate" title="${esc(s.name || '')}">${esc(s.name || '—')}</h3>
-              ${switchBtn}
             </div>
             <div class="sched-when-row">
               <span class="sched-mode-badge tone-${tone}">${esc(modeText)}</span>
@@ -892,6 +891,7 @@ export default {
           </div>
 
           <div class="sched-row-actions">
+            ${switchBtn}
             <button type="button" class="btn-icon btn-sm sched-run-btn${runBusy ? ' is-active' : ''}${jobState === 'queued' ? ' is-queued' : ''}" data-act="run"
               aria-label="${esc(t('schedules.runNow'))}" data-tip="${esc(t('schedules.runNow'))}"
               ${runBusy ? 'disabled aria-busy="true"' : ''}>

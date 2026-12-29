@@ -1368,41 +1368,10 @@ impl AppState {
             inner.monitors = poll.monitors.clone();
         }
         if let Some(ack) = &poll.ack {
-            if let Some(action) = inner.inflight.remove(&ack.action_id) {
-                match &action.kind {
-                    WallpaperActionKind::Apply { path, .. } => {
-                        if ack.ok {
-                            inner.wallpaper.last_applied_path = Some(path.clone());
-                            inner.wallpaper.last_applied_at = Some(now_rfc3339());
-                            inner.wallpaper.last_error = None;
-                            if !ack.previous_paths.is_empty() {
-                                inner.previous_wallpapers = ack.previous_paths.clone();
-                            }
-                            if ack.previous_fit.is_some() {
-                                inner.previous_fit = ack.previous_fit.clone();
-                            }
-                        } else {
-                            inner.wallpaper.last_error = Some(ack.error.clone());
-                        }
-                    }
-                    WallpaperActionKind::ApplyLockScreen { path } => {
-                        if ack.ok {
-                            inner.wallpaper.last_error = None;
-                            tracing::info!("Lock screen wallpaper applied: {path}");
-                        } else {
-                            inner.wallpaper.last_error = Some(ack.error.clone());
-                        }
-                    }
-                    WallpaperActionKind::Restore { .. } => {
-                        if ack.ok {
-                            inner.wallpaper.last_error = None;
-                        } else {
-                            inner.wallpaper.last_error = Some(ack.error.clone());
-                        }
-                    }
-                    WallpaperActionKind::Notify { .. } => {}
-                }
-            }
+            apply_agent_ack(&mut inner, ack);
+        }
+        for ack in &poll.acks {
+            apply_agent_ack(&mut inner, ack);
         }
         // Only the agent of the current interactive user receives wallpaper
         // actions; background/disconnected sessions never touch the desktop.
@@ -1440,6 +1409,8 @@ impl AppState {
         self.push_action(WallpaperActionKind::Notify {
             title: "Wallpaper AI".into(),
             body: "New wallpaper generated".into(),
+            image_path: None,
+            undo_label: None,
         });
     }
 
@@ -1759,6 +1730,47 @@ pub fn decide_memory(
     }
 }
 
+/// Store the result of one executed wallpaper action. Unknown/duplicate action
+/// ids (already timed out or acked) are ignored.
+fn apply_agent_ack(inner: &mut Inner, ack: &AgentAck) {
+    let Some(action) = inner.inflight.remove(&ack.action_id) else {
+        return;
+    };
+    match &action.kind {
+        WallpaperActionKind::Apply { path, .. } => {
+            if ack.ok {
+                inner.wallpaper.last_applied_path = Some(path.clone());
+                inner.wallpaper.last_applied_at = Some(now_rfc3339());
+                inner.wallpaper.last_error = None;
+                if !ack.previous_paths.is_empty() {
+                    inner.previous_wallpapers = ack.previous_paths.clone();
+                }
+                if ack.previous_fit.is_some() {
+                    inner.previous_fit = ack.previous_fit.clone();
+                }
+            } else {
+                inner.wallpaper.last_error = Some(ack.error.clone());
+            }
+        }
+        WallpaperActionKind::ApplyLockScreen { path } => {
+            if ack.ok {
+                inner.wallpaper.last_error = None;
+                tracing::info!("Lock screen wallpaper applied: {path}");
+            } else {
+                inner.wallpaper.last_error = Some(ack.error.clone());
+            }
+        }
+        WallpaperActionKind::Restore { .. } => {
+            if ack.ok {
+                inner.wallpaper.last_error = None;
+            } else {
+                inner.wallpaper.last_error = Some(ack.error.clone());
+            }
+        }
+        WallpaperActionKind::Notify { .. } => {}
+    }
+}
+
 /// Pick the quiet/background job shown in the agent's progress notification.
 fn pick_notification_job(active: Option<&Job>, queued: &[Job]) -> Option<Job> {
     if let Some(a) = active {
@@ -1823,12 +1835,14 @@ fn pick_backend(
 #[cfg(test)]
 mod tests {
     use super::{
-        backend_candidates, cpu_required_ram_mb, decide_memory, effective_device_request,
-        evaluate_cpu_memory, evaluate_gpu_memory, gpu_offloaded_weights_mb,
-        gpu_required_host_ram_mb, gpu_required_vram_mb, gpu_resident_weight_budget_mb,
-        match_backend_device, pick_backend, pick_notification_job, DeviceInfo, MemoryDecision,
-        GPU_MIN_RESIDENT_WEIGHT_DIVISOR, RAM_MARGIN_MB, VRAM_MARGIN_MB,
+        apply_agent_ack, backend_candidates, cpu_required_ram_mb, decide_memory,
+        effective_device_request, evaluate_cpu_memory, evaluate_gpu_memory,
+        gpu_offloaded_weights_mb, gpu_required_host_ram_mb, gpu_required_vram_mb,
+        gpu_resident_weight_budget_mb, match_backend_device, pick_backend, pick_notification_job,
+        DeviceInfo, Inner, MemoryDecision, GPU_MIN_RESIDENT_WEIGHT_DIVISOR, RAM_MARGIN_MB,
+        VRAM_MARGIN_MB,
     };
+    use std::collections::BTreeMap;
     use wallpaper_core::*;
 
     fn dev(name: &str, backend: &str, free_mb: u64, total_mb: u64) -> DeviceInfo {
@@ -1908,6 +1922,48 @@ mod tests {
         assert_eq!(
             pick_notification_job(None, &[test_job("m2", "manual", false)]).map(|j| j.id),
             None
+        );
+    }
+
+    #[test]
+    fn apply_agent_ack_records_previous_wallpaper_and_ignores_duplicates() {
+        let mut inner = Inner::default();
+        let action = WallpaperAction {
+            id: "a1".into(),
+            kind: WallpaperActionKind::Apply {
+                path: r"C:\Pictures\new.png".into(),
+                monitor_id: String::new(),
+                fit: "fill".into(),
+            },
+            created_at: String::new(),
+        };
+        inner.inflight.insert(action.id.clone(), action);
+        let mut ack = AgentAck {
+            action_id: "a1".into(),
+            ok: true,
+            error: String::new(),
+            previous_paths: BTreeMap::from([(String::new(), r"C:\Pictures\old.png".into())]),
+            previous_fit: Some("fit".into()),
+        };
+        apply_agent_ack(&mut inner, &ack);
+        assert_eq!(
+            inner.previous_wallpapers.get("").map(String::as_str),
+            Some(r"C:\Pictures\old.png")
+        );
+        assert_eq!(inner.previous_fit.as_deref(), Some("fit"));
+        assert_eq!(
+            inner.wallpaper.last_applied_path.as_deref(),
+            Some(r"C:\Pictures\new.png")
+        );
+
+        // A stale duplicate ack (already removed from inflight) is ignored.
+        ack.ok = false;
+        ack.error = "late failure".into();
+        apply_agent_ack(&mut inner, &ack);
+        assert!(inner.wallpaper.last_error.is_none());
+        assert_eq!(
+            inner.previous_wallpapers.get("").map(String::as_str),
+            Some(r"C:\Pictures\old.png")
         );
     }
 

@@ -259,17 +259,17 @@ function makeOverlay(options, kind) {
   // If not dismissible, hide the X button from the start.
   if (!dismissible) closeBtn.style.display = 'none';
   closeBtn.addEventListener('click', () => handle.close());
+  // Clicking the scrim never dismisses the overlay: use the X button or Esc.
+  // Mandatory overlays keep a subtle shake as feedback; preventDefault stops
+  // a stray scrim click from blurring the focused field inside the dialog.
   layer.addEventListener('pointerdown', (event) => {
     if (event.target !== layer) return;
-    if (!isDismissible) {
-      // Subtle shake feedback when a modal is mandatory
-      root.animate?.(
-        [{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }],
-        { duration: 200, easing: 'ease-out' },
-      );
-      return;
-    }
-    handle.close();
+    event.preventDefault();
+    if (isDismissible) return;
+    root.animate?.(
+      [{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }],
+      { duration: 200, easing: 'ease-out' },
+    );
   });
 
   host.appendChild(layer);

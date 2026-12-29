@@ -135,8 +135,9 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 
 The per-user agent polls `AGENT_POLL` periodically. The response
 `AGENT_ACTIONS` carries `WallpaperAction` entries queued by the service
-(`Apply { path, monitor_id, fit }`, `Restore { paths, fit }`,
-`Notify { title, body }`), the current `scheduler_paused` value, and an optional
+(`Apply { path, monitor_id, fit }`, `ApplyLockScreen { path }`,
+`Restore { paths, fit }`, `Notify { title, body, image_path?, undo_label? }`),
+the current `scheduler_paused` value, and an optional
 `notification_job: Option<Job>` (`null` when absent, for backwards
 compatibility). When notifications are enabled in settings, the service fills
 `notification_job` with the active job if it is a background job
@@ -157,14 +158,21 @@ activates `wallpaperai:open`; both are handled by
 `HKCU\Software\Classes\wallpaperai` and `HKLM\Software\Classes\wallpaperai`).
 Cancel sends the existing `CANCEL_GENERATION { job_id }` request; queued jobs
 are removed from the queue and running jobs are marked `cancelling` and stopped
-by the runner. `--register-toast [<shortcut.lnk>]` (and the agent's startup
-self-heal) writes the per-user AUMID/protocol keys and ensures a Start Menu
-shortcut carries `System.AppUserModel.ID`.
+by the runner. Completion notifications arrive as a `Notify` action (localized
+title/body, optional preview `image_path`, optional `undo_label`); the agent
+shows them as a separate completion toast (`wallpaperai:undo` activates
+`RESTORE_PREVIOUS_WALLPAPER`), falling back to a tray balloon. `--register-toast
+[<shortcut.lnk>]` (and the agent's startup self-heal) writes the per-user
+AUMID/protocol keys and ensures a Start Menu shortcut carries
+`System.AppUserModel.ID`.
 
-The agent applies the wallpaper in the interactive session and reports the result
-through `AgentAck` (`action_id`, `ok`, `error`, `previous_paths`) in its next
-poll. This keeps all SCM-visible work in the service while the actual desktop
-change happens in the user's session.
+The agent applies the wallpaper in the interactive session and reports results
+through `AgentAck` (`action_id`, `ok`, `error`, `previous_paths`,
+`previous_fit`) in its next poll: the first result travels in `ack` and any
+additional batched results in `acks`, so an Apply ack carrying the previous
+wallpaper is never lost when the same batch also carries `Notify`. This keeps
+all SCM-visible work in the service while the actual desktop change happens in
+the user's session.
 
 `AgentPoll` also carries `idle_secs` (seconds since the last keyboard/mouse
 input in the agent's session, from `GetLastInputInfo`) and `session_locked`
