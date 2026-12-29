@@ -2,8 +2,8 @@
 //! generation jobs one at a time, reporting progress into the shared state.
 
 use crate::state::{
-    cpu_required_ram_mb, evaluate_gpu_memory, gpu_required_host_ram_mb, gpu_required_vram_mb,
-    new_id, short_id, AppState, RAM_MARGIN_MB, VRAM_MARGIN_MB,
+    cpu_required_ram_mb, evaluate_gpu_memory, gpu_required_host_ram_mb,
+    gpu_resident_weight_budget_mb, new_id, short_id, AppState, RAM_MARGIN_MB,
 };
 use serde_json::json;
 use std::io::BufRead as _;
@@ -32,13 +32,22 @@ const CANCEL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 /// `Generate` (the worker emits `Loading` before creating the engine; with a
 /// cached model the first event is a `Progress` event from the first step).
 const JOB_START_TIMEOUT: Duration = Duration::from_secs(120);
-/// Watchdog: maximum time for loading the model (from `Loading` until the
-/// first sampling progress). The engine emits no progress while loading, and
-/// large models on the CPU engine can take many minutes.
+/// Watchdog: maximum time for loading the model (from the loading phase start
+/// until real sampling begins). The engine emits only `loading`/`executing`/
+/// `preparing` progress while loading and initializing weights, and large
+/// models on the CPU engine can take many minutes.
 const JOB_LOAD_TIMEOUT: Duration = Duration::from_secs(900);
-/// Watchdog: maximum time without any sampling progress event while the model
-/// is loaded. A stalled sample/decode means the engine is stuck.
+/// Watchdog: maximum time without real sampling/decode progress on a GPU
+/// backend. A stalled sample/decode means the engine is stuck.
 const JOB_SAMPLE_STALL_TIMEOUT: Duration = Duration::from_secs(180);
+/// Watchdog: maximum time without real sampling/decode progress on the CPU
+/// backend. A single CPU diffusion step at 1920x1080 can take well over a
+/// minute, so GPU-sized stalls are false positives on CPU.
+const JOB_SAMPLE_STALL_TIMEOUT_CPU: Duration = Duration::from_secs(600);
+/// After a cancel request is forwarded to the worker, how long it gets to
+/// report `Done`/`Error` before the worker is killed. Short because the user
+/// asked to stop; long enough for the engine's cooperative cancellation check.
+const CANCEL_GRACE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Outcome of one [`run_job`] invocation, consumed by the runner loop.
 enum JobOutcome {
@@ -49,8 +58,8 @@ enum JobOutcome {
     Stop,
     /// The GPU attempt failed (out-of-memory / worker crash / watchdog
     /// timeout) and the worker is dead or unusable: respawn the worker and run
-    /// the returned job once on the CPU backend. The job's params already
-    /// request the CPU backend, so no second retry can happen.
+    /// the returned job once on the CPU backend. The job keeps its original
+    /// params; the runner forces the CPU backend for this one retry only.
     RetryCpu(Box<Job>),
 }
 
@@ -59,38 +68,204 @@ enum JobOutcome {
 enum WatchPhase {
     /// `Generate` was sent; waiting for the first worker event.
     Starting,
-    /// Worker reported `Loading`; the engine is loading the model.
+    /// The engine is loading/preparing the model (weights, graph execution
+    /// setup, offload/upload). These stages never count as sampling.
     Loading,
-    /// Sampling progress has been observed; progress events are expected.
+    /// Real sampling progress or post-sampling decode work has been observed.
     Sampling,
 }
 
 impl WatchPhase {
-    fn timeout(self) -> Duration {
+    fn timeout(self, on_cpu: bool) -> Duration {
         match self {
             WatchPhase::Starting => JOB_START_TIMEOUT,
             WatchPhase::Loading => JOB_LOAD_TIMEOUT,
-            WatchPhase::Sampling => JOB_SAMPLE_STALL_TIMEOUT,
+            WatchPhase::Sampling => {
+                if on_cpu {
+                    JOB_SAMPLE_STALL_TIMEOUT_CPU
+                } else {
+                    JOB_SAMPLE_STALL_TIMEOUT
+                }
+            }
         }
+    }
+
+    fn message_timeout(self, backend_key: &str) -> Duration {
+        self.timeout(backend_key.eq_ignore_ascii_case("cpu"))
     }
 
     /// Human-readable timeout reason used in job errors and logs.
     fn timed_out_message(self, backend_key: &str) -> String {
+        let secs = self.message_timeout(backend_key).as_secs();
         match self {
             WatchPhase::Starting => format!(
-                "Generation on the {backend_key} backend timed out after {}s: the inference worker did not respond after the request was sent and was stopped to free memory",
-                JOB_START_TIMEOUT.as_secs()
+                "Generation on the {backend_key} backend timed out after {secs}s: the inference worker did not respond after the request was sent and was stopped to free memory"
             ),
             WatchPhase::Loading => format!(
-                "Generation on the {backend_key} backend stalled during model loading (no sampling progress for {}s) and was stopped to free memory",
-                JOB_LOAD_TIMEOUT.as_secs()
+                "Generation on the {backend_key} backend stalled during model loading (no sampling progress for {secs}s) and was stopped to free memory"
             ),
             WatchPhase::Sampling => format!(
-                "Generation on the {backend_key} backend stalled during sampling (no progress event for {}s) and was stopped to free memory",
-                JOB_SAMPLE_STALL_TIMEOUT.as_secs()
+                "Generation on the {backend_key} backend stalled during sampling (no progress event for {secs}s) and was stopped to free memory"
             ),
         }
     }
+}
+
+/// How a `Progress` stage emitted by the engine relates to the watchdog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StageClass {
+    /// Pre-sampling model work: tensor loading (`loading`, including a final
+    /// `loading 100%`), graph execution start (`executing`) and weight
+    /// preparation/upload (`preparing`). These can be slow on CPU and must
+    /// never move the watchdog into the sampling phase.
+    Loading,
+    /// Denoising steps (`sampling`).
+    Sampling,
+    /// Post-sampling work (`tiling`, VAE encode/decode, ...). Proves the model
+    /// finished loading and sampling/decode is progressing.
+    Decode,
+    /// Unrecognized stage: never changes the watchdog phase or deadline.
+    Other,
+}
+
+fn classify_progress_stage(stage: &str) -> StageClass {
+    match stage.trim().to_ascii_lowercase().as_str() {
+        "loading" | "executing" | "preparing" => StageClass::Loading,
+        "sampling" => StageClass::Sampling,
+        "tiling" | "vae_encode" | "vae_decode" | "audio_decode" | "video_upscale" => {
+            StageClass::Decode
+        }
+        _ => StageClass::Other,
+    }
+}
+
+/// Watchdog state for one job attempt. All transitions take `now` explicitly
+/// so phase changes, deadline renewal and cancel grace are unit-testable.
+struct Watchdog {
+    phase: WatchPhase,
+    on_cpu: bool,
+    /// Deadline of the current watchdog phase. Never advanced by loading or
+    /// unrelated events; only real sampling/decode (or a phase start) renews it.
+    deadline: Instant,
+    /// Set once a cancel request was forwarded; while set it is the only
+    /// deadline that can fire.
+    cancel_deadline: Option<Instant>,
+}
+
+impl Watchdog {
+    fn new(backend_key: &str, now: Instant) -> Self {
+        let on_cpu = backend_key.eq_ignore_ascii_case("cpu");
+        let phase = WatchPhase::Starting;
+        Self {
+            phase,
+            on_cpu,
+            deadline: now + phase.timeout(on_cpu),
+            cancel_deadline: None,
+        }
+    }
+
+    /// Worker reported the start of a model load. Gives the load its full
+    /// timeout; repeated/loading progress events do not reset it.
+    fn on_loading(&mut self, now: Instant) {
+        if self.phase == WatchPhase::Starting {
+            self.phase = WatchPhase::Loading;
+            self.deadline = now + WatchPhase::Loading.timeout(self.on_cpu);
+        }
+    }
+
+    /// Process a `Progress` event for this job and return the UI stage to show.
+    fn on_progress(&mut self, stage: &str, now: Instant) -> &'static str {
+        match classify_progress_stage(stage) {
+            StageClass::Loading => {
+                match self.phase {
+                    WatchPhase::Starting => {
+                        // No worker `Loading` event (for example a cached
+                        // engine whose residual weights load inside
+                        // generate()): start the loading phase with its full
+                        // timeout once.
+                        self.phase = WatchPhase::Loading;
+                        self.deadline = now + WatchPhase::Loading.timeout(self.on_cpu);
+                    }
+                    WatchPhase::Loading => {
+                        // Loading progress is activity for the UI but never
+                        // extends the loading deadline (otherwise steady
+                        // loading ticks would hide a hung load forever).
+                    }
+                    WatchPhase::Sampling => {
+                        // Never regress an active sampling phase or renew its
+                        // deadline on a loading event.
+                    }
+                }
+                if self.phase == WatchPhase::Sampling {
+                    "sampling"
+                } else {
+                    "loading"
+                }
+            }
+            StageClass::Sampling => {
+                self.phase = WatchPhase::Sampling;
+                self.deadline = now + WatchPhase::Sampling.timeout(self.on_cpu);
+                "sampling"
+            }
+            StageClass::Decode => {
+                self.phase = WatchPhase::Sampling;
+                self.deadline = now + WatchPhase::Sampling.timeout(self.on_cpu);
+                "sampling"
+            }
+            StageClass::Other => {
+                if self.phase == WatchPhase::Sampling {
+                    "sampling"
+                } else {
+                    "loading"
+                }
+            }
+        }
+    }
+
+    /// Record a cancel request. Returns true only for the first request;
+    /// repeated cancels are idempotent and never extend the grace period.
+    fn request_cancel(&mut self, now: Instant) -> bool {
+        if self.cancel_deadline.is_some() {
+            return false;
+        }
+        self.cancel_deadline = Some(now + CANCEL_GRACE_TIMEOUT);
+        true
+    }
+
+    fn cancel_pending(&self) -> bool {
+        self.cancel_deadline.is_some()
+    }
+
+    /// The next instant the event loop must wake up for.
+    fn next_deadline(&self) -> Instant {
+        self.cancel_deadline.unwrap_or(self.deadline)
+    }
+
+    fn cancel_expired(&self, now: Instant) -> bool {
+        self.cancel_deadline
+            .map(|d| now >= d)
+            .unwrap_or(false)
+    }
+
+    /// True when the current non-cancel phase deadline has passed. While a
+    /// cancel is pending the cancel grace deadline is authoritative instead.
+    fn phase_expired(&self, now: Instant) -> bool {
+        self.cancel_deadline.is_none() && now >= self.deadline
+    }
+}
+
+/// Backend request used to resolve one attempt: an explicit attempt-local
+/// override (the single CPU retry) wins over the job's stored selection.
+fn effective_backend_request<'a>(
+    params: &'a GenerationParams,
+    forced_backend: Option<&'a str>,
+) -> Option<&'a str> {
+    forced_backend.or(params.backend.as_deref())
+}
+
+/// Whether a failed attempt may still be retried once on the CPU backend.
+fn can_retry_on_cpu(backend_key: &str, cpu_retry_available: bool) -> bool {
+    backend_key != "cpu" && cpu_retry_available
 }
 
 pub enum JobCommand {
@@ -260,13 +435,18 @@ impl WorkerProc {
             cmd.arg("--stdio")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
+                // Drain worker logs (and engine stderr) instead of discarding
+                // them: the pipe is read continuously so the worker can never
+                // block on a full stderr buffer, and lines land in the
+                // service log at debug level.
+                .stderr(Stdio::piped())
                 .creation_flags(CREATE_NO_WINDOW)
                 .kill_on_drop(true);
             cmd.env("WALLPAPER_AI_LOG", "info");
             let mut child = cmd.spawn().map_err(|e| format!("spawn worker: {e}"))?;
             let stdin = child.stdin.take().ok_or_else(|| "worker stdin unavailable".to_string())?;
             let stdout = child.stdout.take().ok_or_else(|| "worker stdout unavailable".to_string())?;
+            let stderr = child.stderr.take();
             let pid = child.id().unwrap_or(0);
             let (tx, rx) = mpsc::unbounded_channel();
             tokio::spawn(async move {
@@ -278,6 +458,18 @@ impl WorkerProc {
                     }
                 }
             });
+            if let Some(stderr) = stderr {
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(stderr).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            let preview: String = trimmed.chars().take(400).collect();
+                            tracing::debug!(target: "inference_worker", "{preview}");
+                        }
+                    }
+                });
+            }
             let me = Self {
                 child: WorkerChild::Tokio(child),
                 stdin: WorkerStdin::Tokio(stdin),
@@ -486,15 +678,19 @@ struct GpuPreflight {
     /// Device validated for this attempt (raw engine name, e.g. `Vulkan0`).
     device: String,
     vram_limit_mb: Option<u32>,
+    /// Host RAM required for the GPU attempt (working set + weights that must
+    /// be offloaded to host RAM for the validated device's free VRAM).
+    required_host_ram_mb: u64,
     vram_note: String,
 }
 
-/// Strict GPU pre-flight before loading the model: fresh device probe, device
+/// GPU pre-flight before loading the model: fresh device probe, device
 /// selection restricted to the resolved backend and a VRAM/host-RAM check
-/// against the full estimate plus safety reserve. Returns `Err(reason)` when
-/// the GPU cannot be used for this job; the caller then switches the job to
-/// the CPU backend instead of failing it. Unknown memory, zero memory and
-/// probe failures are never accepted silently.
+/// against the working set, minimum resident weights, offloaded weights and
+/// safety reserve. Returns `Err(reason)` when the GPU cannot be used for this
+/// job; the caller then tries the CPU backend for this attempt instead of
+/// failing it. Unknown memory, zero memory and probe failures are never
+/// accepted silently.
 #[allow(clippy::too_many_arguments)]
 fn check_gpu_preflight(
     state: &Arc<AppState>,
@@ -515,23 +711,30 @@ fn check_gpu_preflight(
         &devices,
         backend_key,
         device,
-        gpu_required_vram_mb(&job.params, model.size_bytes),
-        gpu_required_host_ram_mb(&job.params),
+        &job.params,
+        model.size_bytes,
         avail_ram_mb,
     )?;
     let free_mb = dev.free_bytes / (1024 * 1024);
     let total_mb = dev.total_bytes / (1024 * 1024);
+    let weight_budget_mb = gpu_resident_weight_budget_mb(&job.params, free_mb);
+    let required_host_ram_mb =
+        gpu_required_host_ram_mb(&job.params, model.size_bytes, weight_budget_mb);
     let mut out = GpuPreflight {
         device: dev.name.clone(),
         vram_limit_mb: None,
-        vram_note: format!("{free_mb}/{total_mb} MB free VRAM on {}", dev.name),
+        required_host_ram_mb,
+        vram_note: format!(
+            "{free_mb}/{total_mb} MB free VRAM on {} (weight budget ~{weight_budget_mb} MB, host RAM need {required_host_ram_mb} MB)",
+            dev.name
+        ),
     };
     if quiet && settings.quiet_gpu_limit_mb > 0 {
-        let cap = (settings.quiet_gpu_limit_mb as u64)
-            .min(free_mb.saturating_sub(VRAM_MARGIN_MB)) as u32;
-        if cap > 0 {
-            out.vram_limit_mb = Some(cap);
-        }
+        // Stable policy cap (not derived from live free VRAM) so the worker's
+        // engine-cache key stays the same across jobs; the engine clamps a
+        // positive `max_vram` to live free VRAM itself. Full mode passes no
+        // cap and the engine uses a reserve-based `max_vram` (see engine.rs).
+        out.vram_limit_mb = Some(settings.quiet_gpu_limit_mb);
     }
     Ok(out)
 }
@@ -824,11 +1027,23 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                         }
                     }
                 }
-                let mut next_job = Some(job);
+                // `(job, forced attempt backend)`: the single CPU retry after
+                // a GPU failure forces `Some("cpu")` for that attempt only and
+                // never rewrites the job's stored params.
+                let mut next_job: Option<(Job, Option<&'static str>)> = Some((job, None));
                 let mut worker_restart_handled = false;
                 let stop = loop {
-                    let current = next_job.take().expect("job available for attempt");
-                    match run_job(&state, worker.as_mut().unwrap(), &mut rx, current).await {
+                    let (current, forced_backend) =
+                        next_job.take().expect("job available for attempt");
+                    match run_job(
+                        &state,
+                        worker.as_mut().unwrap(),
+                        &mut rx,
+                        current,
+                        forced_backend,
+                    )
+                    .await
+                    {
                         JobOutcome::Continue => break false,
                         JobOutcome::Stop => break true,
                         JobOutcome::RetryCpu(retry_job) => {
@@ -850,7 +1065,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                                         retry_job.id
                                     );
                                     worker_restart_handled = false;
-                                    next_job = Some(*retry_job);
+                                    next_job = Some((*retry_job, Some("cpu")));
                                 }
                                 WorkerRestart::Shutdown => {
                                     let mut job = *retry_job;
@@ -1020,6 +1235,7 @@ async fn run_job(
     worker: &mut WorkerProc,
     rx: &mut mpsc::UnboundedReceiver<JobCommand>,
     mut job: Job,
+    forced_backend: Option<&str>,
 ) -> JobOutcome {
     let started = Instant::now();
     let settings = state.settings_snapshot();
@@ -1030,7 +1246,7 @@ async fn run_job(
             return JobOutcome::Continue;
         }
     };
-    let backend_override = job.params.backend.as_deref();
+    let backend_override = effective_backend_request(&job.params, forced_backend);
     let (initial_backend, initial_engine_dir) =
         state.resolve_backend(&settings, backend_override);
 
@@ -1083,8 +1299,15 @@ async fn run_job(
     let mut engine_dir = initial_engine_dir;
     let mut device = String::new();
     let mut preflight_fallback: Option<String> = None;
+    // A forced attempt backend (the single CPU retry) ignores the job's GPU
+    // device request; otherwise explicit/global device selection is validated.
+    let device_request = if forced_backend.is_some() {
+        None
+    } else {
+        job.params.device.as_deref()
+    };
     if backend_key == "cpu" {
-        match state.resolve_device(&settings, job.params.device.as_deref(), "cpu") {
+        match state.resolve_device(&settings, device_request, "cpu") {
             Ok(d) => device = d,
             Err(e) => {
                 fail_job(state, job, e);
@@ -1092,7 +1315,7 @@ async fn run_job(
             }
         }
     } else {
-        match state.resolve_device(&settings, job.params.device.as_deref(), &backend_key) {
+        match state.resolve_device(&settings, device_request, &backend_key) {
             Ok(d) => device = d,
             Err(e) => {
                 // An unavailable GPU device must not fail the job: fall back
@@ -1107,15 +1330,17 @@ async fn run_job(
         }
     }
     // A CPU retry is available once per job, and only while the attempt is
-    // still on a GPU backend (a job whose params already request `cpu` was
-    // already switched/retried and must never loop).
+    // still on a GPU backend (a job whose params already request `cpu`, or a
+    // forced CPU retry, must never loop).
     let mut cpu_retry_available = backend_key != "cpu";
 
     'attempt: loop {
-        // Pre-flight may switch a GPU job to the CPU backend: low/free VRAM,
-        // an unavailable GPU device, a failed device probe or a host-RAM
+        // Pre-flight may switch this attempt to the CPU backend: low/free
+        // VRAM, an unavailable GPU device, a failed device probe or a host-RAM
         // shortage all fall back to the installed CPU engine when that is
-        // viable instead of failing the job outright or running blind.
+        // viable instead of failing the job outright or running blind. The
+        // fallback is attempt-local: `job.params` keeps the original
+        // backend/device so retries and history are not permanently rewritten.
         if let Some(reason) = preflight_fallback.take() {
             let cpu_dir = state.app_home.join("engines").join("cpu");
             let cpu_dll = cpu_dir.join("stable-diffusion.dll");
@@ -1131,26 +1356,13 @@ async fn run_job(
                 return JobOutcome::Continue;
             }
             tracing::warn!(
-                "Job {}: {reason} -> switching generation to the CPU backend",
+                "Job {}: {reason} -> switching this attempt to the CPU backend",
                 job.id
             );
             backend_key = "cpu".to_string();
             engine_dir = cpu_dir;
             device.clear();
-            // History records the actual backend/device; drop the GPU device
-            // so a fallback completion is not labelled with a GPU device, and
-            // persist the CPU backend so a later manual retry stays on CPU.
-            job.params.backend = Some("cpu".to_string());
-            job.params.device = None;
-            {
-                let mut inner = state.inner.lock().unwrap();
-                if let Some(a) = inner.active.as_mut() {
-                    if a.id == job.id {
-                        a.params.backend = Some("cpu".to_string());
-                        a.params.device = None;
-                    }
-                }
-            }
+            cpu_retry_available = false;
         }
         if !engine_dir.join("stable-diffusion.dll").is_file() {
             fail_job(
@@ -1166,12 +1378,13 @@ async fn run_job(
         let on_gpu = backend_key != "cpu";
         let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
 
-        // GPU memory: fresh probe + strict VRAM/host-RAM check of the selected
-        // device before loading. Any GPU problem switches to the CPU backend
-        // on the next iteration instead of failing the job or proceeding with
-        // unknown memory.
+        // GPU memory: fresh probe + VRAM/host-RAM check of the selected device
+        // before loading. Any GPU problem switches this attempt to the CPU
+        // backend on the next iteration instead of failing the job or
+        // proceeding with unknown memory.
         let mut vram_limit_mb: Option<u32> = None;
         let mut vram_note = String::new();
+        let mut gpu_host_ram_need_mb: Option<u64> = None;
         if on_gpu {
             match check_gpu_preflight(
                 state,
@@ -1188,6 +1401,7 @@ async fn run_job(
                 Ok(gpu) => {
                     vram_limit_mb = gpu.vram_limit_mb;
                     vram_note = gpu.vram_note;
+                    gpu_host_ram_need_mb = Some(gpu.required_host_ram_mb);
                     // Use the exact device that was validated (also when the
                     // request was automatic) so the engine cannot pick a
                     // different, unvalidated device.
@@ -1202,9 +1416,10 @@ async fn run_job(
 
         // Host memory check for the backend actually chosen for this attempt.
         // CPU needs the full total estimate (weights + working memory); a GPU
-        // attempt only needs host RAM for its working memory.
+        // attempt needs RAM for its working set plus weights that do not fit
+        // in the validated device's free VRAM (offloaded by the engine).
         let ram_need_mb = if on_gpu {
-            gpu_required_host_ram_mb(&job.params)
+            gpu_host_ram_need_mb.expect("GPU preflight records the host RAM requirement")
         } else {
             cpu_required_ram_mb(&job.params, model.size_bytes)
         };
@@ -1307,14 +1522,15 @@ async fn run_job(
         return JobOutcome::Continue;
     }
 
-    let mut cancel_requested = false;
-    // Watchdog: each phase has its own deadline; Loading/Progress events for
-    // this job move the deadline forward. Unloaded events and progress for
-    // other jobs do not extend it.
-    let mut phase = WatchPhase::Starting;
-    let mut deadline = Instant::now() + phase.timeout();
+    // Watchdog: phases and deadlines are driven only by real stage info.
+    // Loading/executing/preparing progress never switches to Sampling and
+    // never extends the loading deadline; real sampling/decode progress
+    // renews the backend-aware sampling deadline. Unloaded events, responses
+    // for other jobs and unrecognized stages never extend it.
+    let mut watchdog = Watchdog::new(&backend_key, Instant::now());
     loop {
-        let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline));
+        let sleep =
+            tokio::time::sleep_until(tokio::time::Instant::from_std(watchdog.next_deadline()));
         tokio::pin!(sleep);
         tokio::select! {
             ev = worker.events.recv() => {
@@ -1331,33 +1547,66 @@ async fn run_job(
                             set_worker_status(state, |s| s.loaded_model = None);
                         }
                     }
-                    Some(WorkerEvent::Loading { backend, .. }) => {
-                        phase = WatchPhase::Loading;
-                        deadline = Instant::now() + phase.timeout();
-                        set_worker_status(state, |s| {
-                            s.stage = "loading".into();
-                            s.loaded_model = Some(model.file_name.clone());
-                            s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
-                        });
+                    Some(WorkerEvent::Loading { job_id: loading_job, backend }) => {
+                        if loading_job != job.id && !loading_job.is_empty() {
+                            continue;
+                        }
+                        let cancelling = watchdog.cancel_pending();
+                        if !cancelling {
+                            watchdog.on_loading(Instant::now());
+                            set_worker_status(state, |s| {
+                                s.stage = "loading".into();
+                                s.loaded_model = Some(model.file_name.clone());
+                                s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                            });
+                            update_progress(state, &job.id, "loading", 0, 0, started);
+                        } else {
+                            // Keep the cancelling stage and the cancel grace
+                            // deadline; only mirror the loaded model/engine.
+                            set_worker_status(state, |s| {
+                                s.loaded_model = Some(model.file_name.clone());
+                                s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                            });
+                        }
                         tracing::info!(
                             "Job {}: worker loading model on backend '{}'",
                             job.id,
                             backend
                         );
-                        update_progress(state, &job.id, "loading", 0, 0, started);
                     }
                     Some(WorkerEvent::Progress { job_id, stage, step, total }) => {
-                        if job_id == job.id {
-                            phase = WatchPhase::Sampling;
-                            deadline = Instant::now() + phase.timeout();
-                            let st = if stage == "sampling" || stage == "loading" { stage.as_str() } else { "sampling" };
+                        if job_id == job.id && !watchdog.cancel_pending() {
+                            let now = Instant::now();
+                            let st = watchdog.on_progress(&stage, now);
                             update_progress(state, &job.id, st, step.max(0) as u32, total.max(0) as u32, started);
                             set_worker_status(state, |s| s.stage = st.to_string());
                         }
                     }
                     Some(WorkerEvent::Done { job_id, output_path: out, width, height, seed, model_name, backend, duration_ms }) => {
                         if job_id != job.id { continue; }
-                        complete_job(state, &settings, &mut job, &out, width, height, seed, &model_name, &backend, duration_ms);
+                        if watchdog.cancel_pending() {
+                            // The generation finished while cancellation was
+                            // being delivered. The user asked to cancel, so
+                            // discard the result and record a clean cancellation
+                            // instead of completing/applying the job.
+                            let _ = std::fs::remove_file(&out);
+                            tracing::info!(
+                                "Job {}: worker finished after cancellation was requested; discarding the result",
+                                job.id
+                            );
+                            finish_with_error(state, job, "Cancelled".into(), true, started);
+                            set_worker_status(state, |s| {
+                                s.stage = "idle".into();
+                                s.loaded_model = Some(model.file_name.clone());
+                                s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                                s.last_error = None;
+                            });
+                            return JobOutcome::Continue;
+                        }
+                        // Record the actual device used for this attempt (a
+                        // fallback attempt has its device cleared), never the
+                        // untouched user selection.
+                        complete_job(state, &settings, &mut job, &out, width, height, seed, &model_name, &backend, &device, duration_ms);
                         set_worker_status(state, |s| {
                             s.stage = "idle".into();
                             s.loaded_model = Some(model.file_name.clone());
@@ -1367,11 +1616,13 @@ async fn run_job(
                     }
                     Some(WorkerEvent::Error { job_id, message, cancelled }) => {
                         if job_id != job.id && !job_id.is_empty() { continue; }
-                        let was_cancelled = cancelled || cancel_requested;
-                        if !was_cancelled && backend_key != "cpu" && cpu_retry_available && is_gpu_memory_error(&message) {
+                        let was_cancelled = cancelled || watchdog.cancel_pending();
+                        if !was_cancelled && can_retry_on_cpu(&backend_key, cpu_retry_available) && is_gpu_memory_error(&message) {
                             // GPU load/generation ran out of memory: unload the
                             // GPU engine and retry the same job once on the CPU
-                            // backend (never more than once).
+                            // backend (never more than once). Only this
+                            // attempt's backend changes; job.params keeps the
+                            // original selection.
                             cpu_retry_available = false;
                             tracing::warn!(
                                 "Job {}: GPU backend '{backend_key}' failed with a memory allocation error ({message}); unloading the GPU model and retrying on the CPU backend",
@@ -1413,23 +1664,15 @@ async fn run_job(
                             backend_key = "cpu".to_string();
                             engine_dir = cpu_dir;
                             device.clear();
-                            job.params.backend = Some("cpu".to_string());
-                            job.params.device = None;
-                            {
-                                let mut inner = state.inner.lock().unwrap();
-                                if let Some(a) = inner.active.as_mut() {
-                                    if a.id == job.id {
-                                        a.params.backend = Some("cpu".to_string());
-                                        a.params.device = None;
-                                    }
-                                }
-                            }
                             preflight_fallback = None;
                             tracing::warn!("Job {}: retrying generation on the CPU backend", job.id);
                             continue 'attempt;
                         }
                         finish_with_error(state, job, message, was_cancelled, started);
-                        set_worker_status(state, |s| { s.stage = "idle".into(); s.last_error = Some("see job error".into()); });
+                        set_worker_status(state, |s| {
+                            s.stage = "idle".into();
+                            s.last_error = if was_cancelled { None } else { Some("see job error".into()) };
+                        });
                         return JobOutcome::Continue;
                     }
                     Some(WorkerEvent::Bye) | None => {
@@ -1446,7 +1689,7 @@ async fn run_job(
                             s.stage = "restarting".into();
                             s.last_error = Some("Inference worker exited unexpectedly".into());
                         });
-                        if cancel_requested {
+                        if watchdog.cancel_pending() {
                             finish_with_error(
                                 state,
                                 job,
@@ -1456,9 +1699,9 @@ async fn run_job(
                             );
                             return JobOutcome::Continue;
                         }
-                        if backend_key != "cpu" && cpu_retry_available {
-                            // The job switches to the CPU backend below, so
-                            // the remaining attempts can never retry again.
+                        if can_retry_on_cpu(&backend_key, cpu_retry_available) {
+                            // The retry runs on the CPU backend, so the
+                            // remaining attempts can never retry again.
                             let reason = format!(
                                 "Inference worker exited unexpectedly (crash or out of memory) while generating on the '{backend_key}' GPU backend"
                             );
@@ -1480,11 +1723,56 @@ async fn run_job(
                 match cmd {
                     Some(JobCommand::Cancel { job_id }) => {
                         if job_id == job.id || job_id.is_empty() {
-                            if !cancel_requested {
-                                cancel_requested = true;
-                                let _ = worker.send(&json!({"type":"Cancel","job_id":job.id})).await;
+                            let now = Instant::now();
+                            if watchdog.request_cancel(now) {
+                                tracing::info!(
+                                    "Job {}: cancellation requested on backend '{}' (phase {:?}); waiting up to {}s for the worker",
+                                    job.id,
+                                    backend_key,
+                                    watchdog.phase,
+                                    CANCEL_GRACE_TIMEOUT.as_secs()
+                                );
                                 update_progress(state, &job.id, "cancelling", 0, 0, started);
+                                set_worker_status(state, |s| s.stage = "cancelling".into());
+                                if let Err(e) = worker
+                                    .send(&json!({"type":"Cancel","job_id":job.id}))
+                                    .await
+                                {
+                                    // The control pipe is already broken: the
+                                    // worker cannot acknowledge the cancel, so
+                                    // stop it now and record a clean
+                                    // cancellation (the runner respawns a
+                                    // fresh worker for the next job).
+                                    tracing::warn!(
+                                        "Job {}: could not forward cancellation to the worker ({e}); stopping it",
+                                        job.id
+                                    );
+                                    worker.kill().await;
+                                    worker.alive = false;
+                                    set_worker_status(state, |s| {
+                                        s.alive = false;
+                                        s.pid = None;
+                                        s.session_id = None;
+                                        s.loaded_model = None;
+                                        s.engine_dir = None;
+                                        s.stage = "restarting".into();
+                                        s.last_error = Some(
+                                            "Inference worker was stopped after cancellation"
+                                                .into(),
+                                        );
+                                    });
+                                    finish_with_error(
+                                        state,
+                                        job,
+                                        "Generation cancelled".into(),
+                                        true,
+                                        started,
+                                    );
+                                    return JobOutcome::Continue;
+                                }
                             }
+                            // Repeated cancels are idempotent: no second
+                            // command and no extension of the grace period.
                         }
                         // Cancelling a different, still-queued job is handled by
                         // the server/state layer.
@@ -1574,17 +1862,49 @@ async fn run_job(
                 }
             }
             _ = &mut sleep => {
+                let now = Instant::now();
+                if watchdog.cancel_expired(now) {
+                    // The worker did not acknowledge cancellation within the
+                    // grace period: kill it and record a clean cancellation
+                    // (not a failure or watchdog timeout). The runner respawns
+                    // a fresh worker for the next job.
+                    tracing::warn!(
+                        "Job {}: inference worker did not confirm cancellation within {}s; killing it",
+                        job.id,
+                        CANCEL_GRACE_TIMEOUT.as_secs()
+                    );
+                    worker.kill().await;
+                    worker.alive = false;
+                    set_worker_status(state, |s| {
+                        s.alive = false;
+                        s.pid = None;
+                        s.session_id = None;
+                        s.loaded_model = None;
+                        s.engine_dir = None;
+                        s.stage = "restarting".into();
+                        s.last_error = Some(
+                            "Inference worker was stopped after a cancellation timeout".into(),
+                        );
+                    });
+                    finish_with_error(state, job, "Generation cancelled".into(), true, started);
+                    return JobOutcome::Continue;
+                }
+                if !watchdog.phase_expired(now) {
+                    // Woke up on a deadline that was just renewed or for a
+                    // pending cancellation that has not expired yet.
+                    continue;
+                }
                 // Watchdog expired: the worker stopped responding (hung model
-                // load / sampling, stuck after Cancel, or deadlocked I/O).
-                // Terminate it to free GPU and system memory instead of
-                // hanging the whole service.
+                // load / sampling or deadlocked I/O). Terminate it to free GPU
+                // and system memory instead of hanging the whole service.
+                let phase = watchdog.phase;
                 let timeout_msg = phase.timed_out_message(&backend_key);
                 tracing::warn!(
                     "Job {}: watchdog timeout on backend '{}' (phase {:?}, no activity for {}s): {timeout_msg}; killing the inference worker",
                     job.id,
                     backend_key,
                     phase,
-                    phase.timeout().as_secs()
+                    phase.message_timeout(&backend_key).as_secs()
                 );
                 worker.kill().await;
                 worker.alive = false;
@@ -1597,14 +1917,13 @@ async fn run_job(
                     s.stage = "restarting".into();
                     s.last_error = Some("Inference worker was stopped after a generation timeout".into());
                 });
-                if !cancel_requested && backend_key != "cpu" && cpu_retry_available {
+                if can_retry_on_cpu(&backend_key, cpu_retry_available) {
                     // The retry runs on the CPU backend, so the remaining
                     // attempts can never retry again.
                     return cpu_retry_or_fail(state, job, &backend_key, timeout_msg, started);
                 }
-                // CPU attempt (or no retry left): fail explicitly. If the user
-                // had already requested cancellation, record it as cancelled.
-                finish_with_error(state, job, timeout_msg, cancel_requested, started);
+                // CPU attempt (or no retry left): fail explicitly.
+                finish_with_error(state, job, timeout_msg, false, started);
                 return JobOutcome::Continue;
             }
         }
@@ -1650,15 +1969,18 @@ fn finish_with_error(state: &Arc<AppState>, mut job: Job, message: String, cance
 }
 
 /// Hand a job whose GPU attempt failed and whose worker is dead/unusable to
-/// the CPU backend: switch the persisted params to `cpu`, keep the active job
-/// coherent and return [`JobOutcome::RetryCpu`] so the runner respawns the
-/// worker and runs the job once more (the CPU feasibility/RAM checks run
-/// again in the next attempt). When the CPU engine is not installed the job
-/// fails with an explicit error including `reason`.
+/// the CPU backend: keep the job's stored params untouched, keep the active
+/// job coherent and return [`JobOutcome::RetryCpu`] so the runner respawns
+/// the worker and runs the job once more with an attempt-local CPU override
+/// (the CPU feasibility/RAM checks run again in the next attempt). When the
+/// CPU engine is not installed the job fails with an explicit error including
+/// `reason`.
 ///
 /// Callers guarantee the one-retry policy: the retry flag has already been
-/// cleared and `job.params.backend` becomes `cpu`, so the CPU attempt can
-/// never enter a retry path again.
+/// cleared and the retry is resolved with a forced `cpu` backend, so the CPU
+/// attempt can never enter a retry path again. Because `job.params` keeps the
+/// original GPU backend/device, a later manual retry of the job can use the
+/// GPU again.
 fn cpu_retry_or_fail(
     state: &Arc<AppState>,
     mut job: Job,
@@ -1686,16 +2008,12 @@ fn cpu_retry_or_fail(
         "Job {}: GPU backend '{backend_key}' failed ({reason}); retrying the job once on the CPU backend with a fresh worker",
         job.id
     );
-    job.params.backend = Some("cpu".to_string());
-    job.params.device = None;
     job.stage = "loading".into();
     let _ = state.db.upsert_job(&job);
     {
         let mut inner = state.inner.lock().unwrap();
         if let Some(a) = inner.active.as_mut() {
             if a.id == job.id {
-                a.params.backend = Some("cpu".to_string());
-                a.params.device = None;
                 a.stage = "loading".into();
                 a.progress_step = 0;
                 a.progress_total = 0;
@@ -1722,6 +2040,7 @@ fn complete_job(
     seed: i64,
     model_name: &str,
     backend: &str,
+    device: &str,
     duration_ms: u64,
 ) {
     let history = HistoryRecord {
@@ -1732,7 +2051,7 @@ fn complete_job(
         model_id: job.params.model_id.clone(),
         model_name: model_name.to_string(),
         backend: backend.to_string(),
-        device: job.params.device.clone().unwrap_or_default(),
+        device: device.trim().to_string(),
         seed,
         width,
         height,
@@ -2002,6 +2321,7 @@ pub fn unused_request_marker(_: WorkerRequest) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::gpu_required_vram_mb;
 
     fn sample_settings() -> Settings {
         let mut s = Settings::default();
@@ -2051,59 +2371,253 @@ mod tests {
         }
     }
 
-    #[test]
-    fn vram_precheck_requires_full_estimate_plus_reserve() {
-        // Strict rule: required VRAM = full GPU estimate (weights + working
-        // memory) + 256 MB reserve. The old lenient 256 MB-only guard (which
-        // let 1920x1080 run on ~4 GB free of an 8 GB card for a 2 GiB model
-        // "relying on auto-fit") is gone; insufficient VRAM falls back to CPU.
-        let mut params = GenerationParams::default();
-        params.width = 1920;
-        params.height = 1080;
-        let model_bytes = 2048u64 * 1024 * 1024;
-        let required = gpu_required_vram_mb(&params, model_bytes);
-        assert_eq!(required, 7275 + 2048 + 256);
-        let host_need = gpu_required_host_ram_mb(&params);
-        assert_eq!(host_need, 7275 + 256);
+    fn params_at(width: u32, height: u32) -> GenerationParams {
+        let mut p = GenerationParams::default();
+        p.width = width;
+        p.height = height;
+        p
+    }
 
-        // Exactly the required VRAM is accepted.
-        let enough = vec![test_device("Vulkan0", "vulkan", required, 8188)];
-        assert!(evaluate_gpu_memory(&enough, "vulkan", "", required, host_need, 16384).is_ok());
-        // 7259 MB free (the old "resident model" case) is below the strict
-        // requirement for a 2 GiB model and must be refused with numbers.
-        let short = vec![test_device("Vulkan0", "vulkan", 7259, 8171)];
-        let msg = evaluate_gpu_memory(&short, "vulkan", "", required, host_need, 16384)
-            .expect_err("must reject");
-        assert!(msg.contains("7259 MB free VRAM"), "{msg}");
+    #[test]
+    fn vram_precheck_allows_8gb_card_for_sdxl_1080p_with_offload() {
+        // VRAM floor = GPU working set (3049 MB at 1080p) + minimum resident
+        // model weights (25% of the model) + 256 MB reserve. The engine's
+        // auto_fit offloads the remaining weights to host RAM, which is
+        // checked separately against the offloaded share.
+        let params = params_at(1920, 1080);
+        let model_2g = 2048u64 * 1024 * 1024;
+        let required = gpu_required_vram_mb(&params, model_2g);
+        assert_eq!(required, 3049 + 2048 / 4 + 256);
+        assert_eq!(required, 3817);
+
+        // An 8 GB card reporting 7107 MB free fits a 1080p 2 GiB SDXL model
+        // with all weights resident in VRAM (budget 3802 MB > 2048 MB).
+        let free_mb = 7107;
+        let budget = gpu_resident_weight_budget_mb(&params, free_mb);
+        assert_eq!(budget, 7107 - (3049 + 256));
+        assert_eq!(budget, 3802);
+        let host_need = gpu_required_host_ram_mb(&params, model_2g, budget);
+        assert_eq!(host_need, 3049 + 0 + 256);
+        assert_eq!(host_need, 3305);
+        let gpu = vec![test_device("Vulkan0", "vulkan", free_mb, 8187)];
+        let dev = evaluate_gpu_memory(&gpu, "vulkan", "", &params, model_2g, 16384)
+            .expect("8 GB card must accept 1080p SDXL 2 GiB model");
+        assert_eq!(dev.name, "Vulkan0");
+
+        // Larger SDXL-family weights also pass (6.6 GiB and 4.3 GiB models):
+        // floors 4994 MB / 4405 MB at 7107 MB free, with more weights offloaded
+        // to host RAM and counted there.
+        let model_66 = 6758u64 * 1024 * 1024;
+        assert_eq!(gpu_required_vram_mb(&params, model_66), 4994);
+        let host_need_66 = gpu_required_host_ram_mb(&params, model_66, budget);
+        assert_eq!(host_need_66, 3049 + (6758 - 3802) + 256);
+        assert!(evaluate_gpu_memory(&gpu, "vulkan", "", &params, model_66, 16384).is_ok());
+        let model_43 = 4403u64 * 1024 * 1024;
+        assert_eq!(gpu_required_vram_mb(&params, model_43), 4405);
+        assert!(evaluate_gpu_memory(&gpu, "vulkan", "", &params, model_43, 16384).is_ok());
+
+        // Exactly the floor is accepted; with that little free VRAM the weight
+        // budget equals the minimum 25% resident share, the rest is offloaded
+        // and counted against host RAM.
+        let tight = vec![test_device("Vulkan0", "vulkan", required, 8188)];
+        let tight_budget = gpu_resident_weight_budget_mb(&params, required);
+        assert_eq!(tight_budget, 512);
+        let tight_host = gpu_required_host_ram_mb(&params, model_2g, tight_budget);
+        assert_eq!(tight_host, 3049 + (2048 - 512) + 256);
+        assert_eq!(tight_host, 4841);
+        assert!(evaluate_gpu_memory(&tight, "vulkan", "", &params, model_2g, 16384).is_ok());
+
+        // One MB below the floor (or a 1 GB-free card) is refused with the
+        // measured numbers; the runner then falls back to CPU.
+        let short = vec![test_device("Vulkan0", "vulkan", required - 1, 8188)];
+        let msg = evaluate_gpu_memory(&short, "vulkan", "", &params, model_2g, 16384)
+            .expect_err("below the VRAM floor must be rejected");
+        assert!(msg.contains(&format!("{} MB free VRAM", required - 1)), "{msg}");
         assert!(msg.contains(&format!("{required} MB is required")), "{msg}");
         assert!(msg.contains("256 MB reserve"), "{msg}");
-        // 4072 MB free on an 8 GB card is refused as well.
-        let short = vec![test_device("Vulkan0", "vulkan", 4072, 8188)];
-        assert!(evaluate_gpu_memory(&short, "vulkan", "", required, host_need, 16384).is_err());
-        // Unknown memory (total == 0) and missing/wrong-backend devices are
-        // refused, never silently accepted.
+        let tiny = vec![test_device("Vulkan0", "vulkan", 1024, 8192)];
+        assert!(evaluate_gpu_memory(&tiny, "vulkan", "", &params, model_2g, 16384).is_err());
+
+        // Host RAM must cover offloaded weights plus the GPU working set.
+        let low_ram = evaluate_gpu_memory(&gpu, "vulkan", "", &params, model_66, 6000)
+            .expect_err("insufficient host RAM for offload must be rejected");
+        assert!(low_ram.contains("6000 MB free host RAM"), "{low_ram}");
+        assert!(low_ram.contains(&format!("{host_need_66} MB is required")), "{low_ram}");
+
+        // Unknown memory (total == 0), missing/wrong-backend devices and
+        // unknown host RAM are refused, never silently accepted.
         let unknown = vec![test_device("Vulkan0", "vulkan", 0, 0)];
-        assert!(evaluate_gpu_memory(&unknown, "vulkan", "", required, host_need, 16384).is_err());
+        assert!(evaluate_gpu_memory(&unknown, "vulkan", "", &params, model_2g, 16384).is_err());
         let cpu_only = vec![test_device("CPU", "cpu", 16384, 16384)];
-        assert!(evaluate_gpu_memory(&cpu_only, "vulkan", "", required, host_need, 16384).is_err());
-        assert!(evaluate_gpu_memory(&[], "vulkan", "", required, host_need, 16384).is_err());
-        // A smaller model at a modest resolution fits into the same free VRAM.
-        let mut small_params = GenerationParams::default();
-        small_params.width = 512;
-        small_params.height = 512;
+        assert!(evaluate_gpu_memory(&cpu_only, "vulkan", "", &params, model_2g, 16384).is_err());
+        assert!(evaluate_gpu_memory(&[], "vulkan", "", &params, model_2g, 16384).is_err());
+        assert!(evaluate_gpu_memory(&gpu, "vulkan", "", &params, model_2g, 0).is_err());
+
+        // A 512x512 job on a 512 MiB model needs 1280 + 128 + 256 = 1664 MB.
+        let small_params = params_at(512, 512);
         let small_model = 512u64 * 1024 * 1024;
-        let small_required = gpu_required_vram_mb(&small_params, small_model);
-        assert_eq!(small_required, 1968 + 512 + 256);
-        assert!(small_required < 4072);
-        assert!(evaluate_gpu_memory(
-            &short,
-            "vulkan",
-            "",
-            small_required,
-            gpu_required_host_ram_mb(&small_params),
-            16384
-        )
-        .is_ok());
+        assert_eq!(gpu_required_vram_mb(&small_params, small_model), 1664);
+        let small_gpu = vec![test_device("Vulkan0", "vulkan", 2048, 8192)];
+        assert!(evaluate_gpu_memory(&small_gpu, "vulkan", "", &small_params, small_model, 16384)
+            .is_ok());
+        assert!(evaluate_gpu_memory(&tiny, "vulkan", "", &small_params, small_model, 16384)
+            .is_err());
+    }
+
+    #[test]
+    fn watchdog_load_progress_never_enters_sampling_or_extends_load_timeout() {
+        let t0 = Instant::now();
+        let mut w = Watchdog::new("vulkan", t0);
+        assert_eq!(w.phase, WatchPhase::Starting);
+        assert_eq!(w.next_deadline(), t0 + JOB_START_TIMEOUT);
+
+        // Worker reported Loading: the full load timeout starts now.
+        let t_load = t0 + Duration::from_secs(10);
+        w.on_loading(t_load);
+        assert_eq!(w.phase, WatchPhase::Loading);
+        let load_deadline = t_load + JOB_LOAD_TIMEOUT;
+        assert_eq!(w.next_deadline(), load_deadline);
+
+        // Tensor loading progress (including a final 100%) only updates the UI
+        // stage: it never switches to Sampling and never extends the deadline.
+        for secs in [20u64, 30, 880] {
+            let t = t_load + Duration::from_secs(secs);
+            assert_eq!(w.on_progress("loading", t), "loading");
+            assert_eq!(w.phase, WatchPhase::Loading);
+            assert_eq!(w.next_deadline(), load_deadline);
+            assert!(!w.phase_expired(t));
+        }
+        // executing/preparing are load-time stages as well.
+        for stage in ["executing", "preparing"] {
+            let t = t_load + Duration::from_secs(60);
+            assert_eq!(w.on_progress(stage, t), "loading");
+            assert_eq!(w.phase, WatchPhase::Loading);
+            assert_eq!(w.next_deadline(), load_deadline);
+        }
+        // Repeated Loading events do not renew the deadline either.
+        w.on_loading(t_load + Duration::from_secs(60));
+        assert_eq!(w.next_deadline(), load_deadline);
+        // The full loading timeout still applies from the first Loading.
+        assert!(!w.phase_expired(load_deadline - Duration::from_secs(1)));
+        assert!(w.phase_expired(load_deadline));
+    }
+
+    #[test]
+    fn watchdog_loading_progress_from_starting_starts_full_load_timeout() {
+        let t0 = Instant::now();
+        let mut w = Watchdog::new("cpu", t0);
+        // Cached engine: no worker Loading event; the first event is loading
+        // progress from lazy residual weight loading inside generate().
+        let t1 = t0 + Duration::from_secs(5);
+        assert_eq!(w.on_progress("loading", t1), "loading");
+        assert_eq!(w.phase, WatchPhase::Loading);
+        let d = t1 + JOB_LOAD_TIMEOUT;
+        assert_eq!(w.next_deadline(), d);
+        // A second loading tick must not extend the deadline.
+        assert_eq!(w.on_progress("loading", t1 + Duration::from_secs(30)), "loading");
+        assert_eq!(w.next_deadline(), d);
+    }
+
+    #[test]
+    fn watchdog_sampling_is_backend_aware_and_renewed_only_by_real_work() {
+        let t0 = Instant::now();
+        // GPU: 180s sampling stall timeout.
+        let mut gpu = Watchdog::new("vulkan", t0);
+        let t1 = t0 + Duration::from_secs(5);
+        assert_eq!(gpu.on_progress("sampling", t1), "sampling");
+        assert_eq!(gpu.phase, WatchPhase::Sampling);
+        assert_eq!(gpu.next_deadline(), t1 + JOB_SAMPLE_STALL_TIMEOUT);
+        assert_eq!(gpu.next_deadline(), t1 + Duration::from_secs(180));
+        // The next real sampling step renews the deadline.
+        let t2 = t1 + Duration::from_secs(60);
+        assert_eq!(gpu.on_progress("sampling", t2), "sampling");
+        assert_eq!(gpu.next_deadline(), t2 + JOB_SAMPLE_STALL_TIMEOUT);
+        // Loading progress after sampling never regresses the phase or renews
+        // the deadline, and neither does an unknown stage.
+        assert_eq!(gpu.on_progress("loading", t2 + Duration::from_secs(10)), "sampling");
+        assert_eq!(gpu.phase, WatchPhase::Sampling);
+        assert_eq!(gpu.next_deadline(), t2 + JOB_SAMPLE_STALL_TIMEOUT);
+        assert_eq!(gpu.on_progress("mystery", t2 + Duration::from_secs(20)), "sampling");
+        assert_eq!(gpu.next_deadline(), t2 + JOB_SAMPLE_STALL_TIMEOUT);
+        assert!(!gpu.phase_expired(t2 + JOB_SAMPLE_STALL_TIMEOUT - Duration::from_secs(1)));
+        assert!(gpu.phase_expired(t2 + JOB_SAMPLE_STALL_TIMEOUT));
+
+        // Unknown stages in Starting/Loading never switch the phase.
+        let mut unknown = Watchdog::new("vulkan", t0);
+        unknown.on_loading(t0 + Duration::from_secs(1));
+        let unknown_deadline = unknown.next_deadline();
+        assert_eq!(unknown.on_progress("mystery", t0 + Duration::from_secs(100)), "loading");
+        assert_eq!(unknown.phase, WatchPhase::Loading);
+        assert_eq!(unknown.next_deadline(), unknown_deadline);
+
+        // CPU: 600s sampling stall timeout (a single 1080p CPU step can take
+        // well over a minute); the old 180s GPU limit would kill it.
+        let mut cpu = Watchdog::new("cpu", t0);
+        let t1 = t0 + Duration::from_secs(5);
+        assert_eq!(cpu.on_progress("sampling", t1), "sampling");
+        assert_eq!(cpu.phase, WatchPhase::Sampling);
+        assert_eq!(cpu.next_deadline(), t1 + JOB_SAMPLE_STALL_TIMEOUT_CPU);
+        assert_eq!(cpu.next_deadline(), t1 + Duration::from_secs(600));
+        assert!(!cpu.phase_expired(t1 + Duration::from_secs(180)));
+        assert!(cpu.phase_expired(t1 + Duration::from_secs(600)));
+
+        // Post-sampling decode stages are real work: switch to Sampling and
+        // renew the backend-aware deadline.
+        let mut decode = Watchdog::new("vulkan", t0);
+        decode.on_loading(t0 + Duration::from_secs(1));
+        let t2 = t0 + Duration::from_secs(100);
+        assert_eq!(decode.on_progress("vae_decode", t2), "sampling");
+        assert_eq!(decode.phase, WatchPhase::Sampling);
+        assert_eq!(decode.next_deadline(), t2 + JOB_SAMPLE_STALL_TIMEOUT);
+        for stage in ["tiling", "vae_encode", "vae_decode", "audio_decode", "video_upscale"] {
+            assert_eq!(classify_progress_stage(stage), StageClass::Decode);
+        }
+        assert_eq!(classify_progress_stage("sampling"), StageClass::Sampling);
+        for stage in ["loading", "executing", "preparing", " Loading "] {
+            assert_eq!(classify_progress_stage(stage), StageClass::Loading);
+        }
+        assert_eq!(classify_progress_stage("something-else"), StageClass::Other);
+    }
+
+    #[test]
+    fn watchdog_cancel_grace_is_idempotent_and_suspends_phase_timeouts() {
+        let t0 = Instant::now();
+        let mut w = Watchdog::new("cpu", t0);
+        assert!(!w.cancel_pending());
+        let tc = t0 + Duration::from_secs(1);
+        assert!(w.request_cancel(tc));
+        assert!(w.cancel_pending());
+        let cancel_deadline = tc + CANCEL_GRACE_TIMEOUT;
+        assert_eq!(w.next_deadline(), cancel_deadline);
+        // Repeated cancels are idempotent and never extend the grace period.
+        assert!(!w.request_cancel(tc + Duration::from_secs(2)));
+        assert!(!w.request_cancel(tc + Duration::from_secs(3)));
+        assert_eq!(w.next_deadline(), cancel_deadline);
+        // While a cancel is pending the phase timeouts are suspended; only the
+        // cancel grace deadline can expire.
+        assert!(!w.phase_expired(t0 + JOB_LOAD_TIMEOUT + Duration::from_secs(10)));
+        assert!(!w.cancel_expired(cancel_deadline - Duration::from_millis(1)));
+        assert!(w.cancel_expired(cancel_deadline));
+    }
+
+    #[test]
+    fn attempt_fallback_keeps_original_backend_and_single_cpu_retry() {
+        let mut params = GenerationParams::default();
+        params.backend = Some("vulkan".into());
+        params.device = Some("vulkan0".into());
+        // Normal attempts use the stored selection; the single CPU retry
+        // overrides it for that attempt only without touching params.
+        assert_eq!(effective_backend_request(&params, None), Some("vulkan"));
+        assert_eq!(effective_backend_request(&params, Some("cpu")), Some("cpu"));
+        assert_eq!(params.backend.as_deref(), Some("vulkan"));
+        assert_eq!(params.device.as_deref(), Some("vulkan0"));
+        assert_eq!(effective_backend_request(&GenerationParams::default(), None), None);
+        // A GPU attempt may retry once on CPU; a CPU/forced-CPU attempt never
+        // enters the CPU retry path again.
+        assert!(can_retry_on_cpu("vulkan", true));
+        assert!(can_retry_on_cpu("cuda", true));
+        assert!(!can_retry_on_cpu("cpu", true));
+        assert!(!can_retry_on_cpu("vulkan", false));
     }
 
     #[test]

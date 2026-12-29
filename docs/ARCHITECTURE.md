@@ -196,35 +196,51 @@ inference, or cloud API is part of the product.
   quiet VRAM cap; this avoids paying the model load cost twice for
   retries/regenerations. Any change releases the old engine first so its memory
   is returned.
-- Cancellation: a generation thread runs the blocking engine call; the main
-  thread keeps reading stdin, sets the cancel flag and invokes the engine cancel
-  callback, then returns an `Error` with `cancelled: true`.
+- Cancellation: a generation thread runs the blocking engine call; the control
+  thread keeps reading stdin, sets the cancel flag and invokes the lock-free
+  native `sd_cancel_generation` entry point, which the engine checks during
+  loading, compilation, sampling and (on CPU) between graph nodes. `ProbeModel`
+  runs on its own thread instead of blocking the control loop. The service
+  gives a cancelled job a 4 s grace period, then kills and restarts the worker
+  if it does not stop; cancelled jobs never decode/save an image or fall back
+  to the CPU.
 - Service disconnect: when stdin reaches EOF (the service process died), the
   worker sends itself `Cancel` for any active job, waits for the generation
   thread to stop, drops the worker/event sender so the stdout writer can finish
   and exits. This prevents an orphaned worker from staying alive with the loaded
   model after a service crash (see `docs/TEST_RESULTS.md` test 5a).
-- Resource policy (`runner.rs`): before spawning the engine the service always
-  checks free host RAM (working-memory estimate + 256 MB reserve), that the
-  selected GPU backend exposes a device in the worker's session, that its free
-  VRAM is at least the 256 MB reserve (`sd_device_memory` via `probe_devices`),
-  and the battery policy for background jobs. The pixel-based VRAM estimate
-  (weights + buffers + 256 MB) is only logged for information: it counted the
-  model weights twice once the worker kept them resident (it predicted ~9025 MB
-  for 1920×1080 on an 8 GB card reporting ~4072 MB free), so fitting is left to
-  the engine's `auto_fit` and VAE tiling, which are authoritative. Quiet jobs
-  are restricted to the lowest `quiet_threads` of `cpu_cores` (sent as
-  `affinity_mask`), run at `BELOW_NORMAL_PRIORITY_CLASS`, enable VAE tiling and
-  `auto_fit`, and pass `quiet_gpu_limit_mb` as `max_vram` on GPU backends; the
-  service also rejects quiet jobs whose estimated working memory exceeds the
-  quiet memory budget. Independently of quiet mode, GPU jobs above 1 megapixel
-  (for example 1920×1080) enable VAE tiling up front (`should_tile_vae` in
-  `engine.rs`): a full-frame decode on the 8 GB Vulkan card fails its ~4.8 GB
-  allocation and the engine retries with spatial tiling anyway. When the
-  presence policy says the user is away or the desktop is locked (with the
-  user still signed in), background jobs are boosted: full threads, all selected
-  cores, normal priority, no quiet tiling (large GPU outputs still tile) — every
-  resource check still applies. To apply the full-power boost the quiet flag
+- Resource policy (`types.rs`, `state.rs`, `runner.rs`): before queueing and
+  again before spawning the engine the service evaluates a fresh memory
+  decision (`evaluate_gpu_memory` / `evaluate_cpu_memory`). A GPU attempt needs
+  a matching backend device with known free VRAM, enough VRAM for its
+  working-memory estimate (scaled per pixel) plus at least a quarter of the
+  model weights resident and a 256 MB reserve, and enough free host RAM for the
+  working memory plus any weights the engine will offload (`auto_fit`) and the
+  same reserve. The GPU engine always runs with `auto_fit` and VAE tiling above
+  1 megapixel on every backend; GPU attempts also pass a small reserve
+  (`max_vram`) so full-power jobs keep breathing room. If the GPU cannot fit,
+  the attempt falls back to CPU only when the CPU engine is installed and free
+  RAM covers the full CPU estimate (working memory + all weights + 256 MB); if
+  neither backend fits, the job is refused with an explicit message instead of
+  being queued. A memory or engine failure during a GPU attempt (preflight,
+  out-of-memory error, worker crash or watchdog timeout) retries once on the
+  CPU with a fresh worker; the retry is attempt-local, so the stored
+  `params.backend` preference is not overwritten and later jobs try the GPU
+  again. Quiet jobs are additionally restricted to the lowest `quiet_threads`
+  of `cpu_cores` (sent as `affinity_mask`), run at
+  `BELOW_NORMAL_PRIORITY_CLASS`, enable VAE tiling and `auto_fit`, pass
+  `quiet_gpu_limit_mb` as `max_vram` on GPU backends, and are rejected when
+  their estimated working memory exceeds the quiet memory budget. The runner
+  watchdog tracks job phases: 120 s to start, 900 s for model loading (loading
+  progress never extends or shortens it), and a sampling stall limit of 180 s
+  on GPU backends or 600 s on CPU. Background schedules defer memory refusals
+  (retrying every 30 s within the 15-minute grace window) instead of consuming
+  the occurrence; lock/idle triggers likewise retry without burning their
+  cooldown. When the presence policy says the user is away or the desktop is
+  locked (with the user still signed in), background jobs are boosted: full
+  threads, all selected cores, normal priority, no quiet tiling (large GPU
+  outputs still tile) — every memory check still applies. To apply the
+  full-power boost the quiet flag
   sent to the worker is cleared, and `affinity_mask` selects all allowed cores.
 
 ## Desktop agent (`WallpaperAIUserAgent.exe`)

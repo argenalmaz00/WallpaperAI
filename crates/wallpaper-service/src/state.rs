@@ -1113,6 +1113,12 @@ impl AppState {
         // switched to the installed CPU engine when that is viable; otherwise
         // the job is refused with the measured reasons.
         let (_total_ram_mb, avail_ram_mb) = sysinfo::quick_memory_mb();
+        // A pre-flight GPU fallback only describes which backend the job will
+        // most likely use when it starts; it must never rewrite the stored
+        // params. The runner re-evaluates memory for the actual attempt
+        // (attempt-local override), so retries/history keep the original
+        // backend/device selection and a later retry can use the GPU again.
+        let mut fell_back_to_cpu = false;
         match self.memory_decision(
             &settings,
             &params,
@@ -1133,19 +1139,24 @@ impl AppState {
                     ));
                 }
                 tracing::warn!(
-                    "Job for model '{}' on {}x{}: {reason}; falling back to the CPU backend",
+                    "Job for model '{}' on {}x{}: {reason}; the attempt will fall back to the CPU backend",
                     model.file_name,
                     params.width,
                     params.height
                 );
-                params.backend = Some("cpu".to_string());
-                params.device = None;
+                fell_back_to_cpu = true;
                 backend_key = "cpu".to_string();
             }
             MemoryDecision::Refuse(reason) => return Err(reason),
         }
         // Reject unknown device selections early instead of failing inside the worker.
-        let _ = self.resolve_device(&settings, params.device.as_deref(), &backend_key)?;
+        // On a CPU fallback the job's original GPU device request is irrelevant.
+        let device_request = if fell_back_to_cpu {
+            None
+        } else {
+            params.device.as_deref()
+        };
+        let _ = self.resolve_device(&settings, device_request, &backend_key)?;
         let quiet = (params.quiet || settings.quiet_mode) && !presence.boost;
         if quiet && settings.quiet_memory_limit_mb > 0 {
             let on_gpu = backend_key != "cpu";
@@ -1448,6 +1459,11 @@ impl AppState {
 pub const RAM_MARGIN_MB: u64 = 256;
 pub const VRAM_MARGIN_MB: u64 = 256;
 const MIB: u64 = 1024 * 1024;
+/// A GPU attempt must be able to keep at least this fraction of the model
+/// weights resident in VRAM (1/4 = at least 25%). The rest may be offloaded to
+/// host RAM by the engine's `auto_fit` planner; requiring a meaningful resident
+/// share keeps a GPU attempt worthwhile and bounds pathological offload.
+pub const GPU_MIN_RESIDENT_WEIGHT_DIVISOR: u64 = 4;
 
 /// Effective device request for a resolved backend: an explicit per-job device
 /// wins, then the global setting. The CPU engine has no selectable GPU device,
@@ -1507,16 +1523,44 @@ pub fn match_backend_device<'a>(
     Err(msg)
 }
 
-/// Free VRAM (MiB) required for a GPU attempt: model weights + GPU working
-/// memory estimate + safety reserve.
+/// Free VRAM (MiB) required for a GPU attempt.
+///
+/// The engine always runs with `auto_fit` and `max_vram`: weights that exceed
+/// the available VRAM budget are offloaded to host RAM, and large outputs use
+/// tiled VAE decode. The real VRAM floor is therefore the GPU working set
+/// (activations + runtime/context overhead), a safety reserve, and a minimum
+/// resident share of the model weights (25%). The remaining weights may live
+/// in host RAM, which [`gpu_required_host_ram_mb`] checks separately.
 pub fn gpu_required_vram_mb(params: &GenerationParams, model_size_bytes: u64) -> u64 {
-    params.estimated_total_memory_mb(model_size_bytes, true) + VRAM_MARGIN_MB
+    let weights_mb = model_size_bytes / MIB;
+    let min_resident_weights_mb = weights_mb / GPU_MIN_RESIDENT_WEIGHT_DIVISOR;
+    params.estimated_runtime_memory_mb(true) + min_resident_weights_mb + VRAM_MARGIN_MB
 }
 
-/// Host RAM (MiB) required for a GPU attempt: GPU working memory estimate
-/// (the weights live in VRAM) + safety reserve.
-pub fn gpu_required_host_ram_mb(params: &GenerationParams) -> u64 {
-    params.estimated_runtime_memory_mb(true) + RAM_MARGIN_MB
+/// Free VRAM (MiB) available for model weights on a GPU attempt after keeping
+/// the estimated working set and the safety reserve free. This is also the
+/// `max_vram` weight budget sent to the engine, so weights beyond it are
+/// offloaded to host RAM instead of causing a GPU allocation failure.
+pub fn gpu_resident_weight_budget_mb(params: &GenerationParams, free_vram_mb: u64) -> u64 {
+    free_vram_mb.saturating_sub(params.estimated_runtime_memory_mb(true) + VRAM_MARGIN_MB)
+}
+
+/// Model weights (MiB) that must be offloaded to host RAM on a GPU attempt
+/// whose VRAM weight budget is `resident_weight_budget_mb`.
+pub fn gpu_offloaded_weights_mb(model_size_bytes: u64, resident_weight_budget_mb: u64) -> u64 {
+    (model_size_bytes / MIB).saturating_sub(resident_weight_budget_mb)
+}
+
+/// Host RAM (MiB) required for a GPU attempt: GPU working memory/staging +
+/// model weights that do not fit in the VRAM weight budget + safety reserve.
+pub fn gpu_required_host_ram_mb(
+    params: &GenerationParams,
+    model_size_bytes: u64,
+    resident_weight_budget_mb: u64,
+) -> u64 {
+    params.estimated_runtime_memory_mb(true)
+        + gpu_offloaded_weights_mb(model_size_bytes, resident_weight_budget_mb)
+        + RAM_MARGIN_MB
 }
 
 /// Host RAM (MiB) required for a CPU attempt: model weights + CPU working
@@ -1525,21 +1569,22 @@ pub fn cpu_required_ram_mb(params: &GenerationParams, model_size_bytes: u64) -> 
     params.estimated_total_memory_mb(model_size_bytes, false) + RAM_MARGIN_MB
 }
 
-/// Strict GPU feasibility check.
+/// GPU feasibility check.
 ///
 /// The GPU attempt is viable only when a device of `backend_key` is found
 /// (matching `requested_device` by id/name, or the first such device with
 /// known memory when empty), its memory is known (`total_bytes > 0`), it
-/// reports at least `required_vram_mb` free VRAM and the host has
-/// `required_host_ram_mb` free RAM (with a known, non-zero value). Unknown
-/// memory, empty device lists and devices of other backends are never treated
-/// as viable. Returns the validated device.
+/// reports at least [`gpu_required_vram_mb`] free VRAM, and the host has
+/// enough free RAM for the GPU working set plus any model weights that must be
+/// offloaded to host RAM (with a known, non-zero RAM value). Unknown memory,
+/// empty device lists and devices of other backends are never treated as
+/// viable. Returns the validated device.
 pub fn evaluate_gpu_memory(
     devices: &[DeviceInfo],
     backend_key: &str,
     requested_device: &str,
-    required_vram_mb: u64,
-    required_host_ram_mb: u64,
+    params: &GenerationParams,
+    model_size_bytes: u64,
     avail_ram_mb: u64,
 ) -> Result<DeviceInfo, String> {
     let backend_devices: Vec<&DeviceInfo> = devices
@@ -1599,12 +1644,16 @@ pub fn evaluate_gpu_memory(
     };
     let free_mb = dev.free_bytes / MIB;
     let total_mb = dev.total_bytes / MIB;
+    let required_vram_mb = gpu_required_vram_mb(params, model_size_bytes);
     if dev.free_bytes == 0 || free_mb < required_vram_mb {
         return Err(format!(
-            "{backend_key} device '{}' has {free_mb} MB free VRAM of {total_mb} MB, but {required_vram_mb} MB is required (model weights + working memory + {VRAM_MARGIN_MB} MB reserve)",
+            "{backend_key} device '{}' has {free_mb} MB free VRAM of {total_mb} MB, but {required_vram_mb} MB is required (GPU working memory + minimum resident model weights + {VRAM_MARGIN_MB} MB reserve; the engine offloads the rest with auto_fit)",
             dev.name
         ));
     }
+    let weight_budget_mb = gpu_resident_weight_budget_mb(params, free_mb);
+    let required_host_ram_mb =
+        gpu_required_host_ram_mb(params, model_size_bytes, weight_budget_mb);
     if avail_ram_mb == 0 {
         return Err(format!(
             "available host RAM could not be determined (the GPU attempt requires at least {required_host_ram_mb} MB of RAM including a {RAM_MARGIN_MB} MB reserve)"
@@ -1612,7 +1661,7 @@ pub fn evaluate_gpu_memory(
     }
     if avail_ram_mb < required_host_ram_mb {
         return Err(format!(
-            "only {avail_ram_mb} MB free host RAM is available, but {required_host_ram_mb} MB is required for the GPU attempt (working memory + {RAM_MARGIN_MB} MB reserve)"
+            "only {avail_ram_mb} MB free host RAM is available, but {required_host_ram_mb} MB is required for the GPU attempt (offloaded model weights + working memory + {RAM_MARGIN_MB} MB reserve)"
         ));
     }
     Ok(dev.clone())
@@ -1691,8 +1740,8 @@ pub fn decide_memory(
             devices,
             resolved_backend,
             requested_device,
-            gpu_required_vram_mb(params, model_size_bytes),
-            gpu_required_host_ram_mb(params),
+            params,
+            model_size_bytes,
             avail_ram_mb,
         ),
     };
@@ -1775,9 +1824,10 @@ fn pick_backend(
 mod tests {
     use super::{
         backend_candidates, cpu_required_ram_mb, decide_memory, effective_device_request,
-        evaluate_cpu_memory, evaluate_gpu_memory, gpu_required_host_ram_mb, gpu_required_vram_mb,
+        evaluate_cpu_memory, evaluate_gpu_memory, gpu_offloaded_weights_mb,
+        gpu_required_host_ram_mb, gpu_required_vram_mb, gpu_resident_weight_budget_mb,
         match_backend_device, pick_backend, pick_notification_job, DeviceInfo, MemoryDecision,
-        RAM_MARGIN_MB, VRAM_MARGIN_MB,
+        GPU_MIN_RESIDENT_WEIGHT_DIVISOR, RAM_MARGIN_MB, VRAM_MARGIN_MB,
     };
     use wallpaper_core::*;
 
@@ -1909,82 +1959,148 @@ mod tests {
     }
 
     #[test]
-    fn gpu_memory_estimate_includes_weights_and_reserve() {
+    fn gpu_memory_estimate_includes_working_set_and_minimum_resident_weights() {
         let p = params_at(1920, 1080);
-        // (1920*1080/256) * 3/4 + 1200 = 6075 + 1200
-        assert_eq!(p.estimated_runtime_memory_mb(true), 7275);
-        assert_eq!(gpu_required_vram_mb(&p, MODEL_2G), 7275 + 2048 + VRAM_MARGIN_MB);
-        assert_eq!(gpu_required_host_ram_mb(&p), 7275 + RAM_MARGIN_MB);
+        // GPU working set: 2073600/1024 + 1024 = 3049 MB (auto_fit + tiling).
+        assert_eq!(p.estimated_runtime_memory_mb(true), 3049);
+        // CPU working set: 2073600/512 + 512 = 4562 MB (weights added below).
+        assert_eq!(p.estimated_runtime_memory_mb(false), 4562);
+        // 1920x1080 on a 512x512-sized model would be: 256 + 1024 = 1280 MB.
+        let small = params_at(512, 512);
+        assert_eq!(small.estimated_runtime_memory_mb(true), 1280);
+        assert_eq!(small.estimated_runtime_memory_mb(false), 1024);
+
+        // VRAM floor = working set + minimum resident weights (25%) + reserve.
+        assert_eq!(GPU_MIN_RESIDENT_WEIGHT_DIVISOR, 4);
+        assert_eq!(gpu_required_vram_mb(&p, MODEL_2G), 3049 + 2048 / 4 + VRAM_MARGIN_MB);
+        assert_eq!(gpu_required_vram_mb(&p, MODEL_2G), 3817);
+        // CPU requirement = full weights + CPU working set + reserve.
         assert_eq!(
             cpu_required_ram_mb(&p, MODEL_2G),
             p.estimated_total_memory_mb(MODEL_2G, false) + RAM_MARGIN_MB
         );
-        // The CPU estimate includes the model weights, unlike the GPU host-RAM one.
-        assert!(cpu_required_ram_mb(&p, MODEL_2G) > gpu_required_host_ram_mb(&p));
+        assert_eq!(cpu_required_ram_mb(&p, MODEL_2G), 2048 + 4562 + 256);
+        // GPU host RAM = working set + offloaded weights + reserve. With 4072
+        // MB free only 767 MB can be reserved for weights, so the other 1281 MB
+        // of the 2 GiB model must be offloaded.
+        let budget = gpu_resident_weight_budget_mb(&p, 4072);
+        assert_eq!(budget, 4072 - 3049 - 256);
+        assert_eq!(budget, 767);
+        assert_eq!(gpu_offloaded_weights_mb(MODEL_2G, budget), 2048 - 767);
+        assert_eq!(
+            gpu_required_host_ram_mb(&p, MODEL_2G, budget),
+            3049 + 1281 + RAM_MARGIN_MB
+        );
+        // Plenty of VRAM (8 GB card with 7107 MB free): the 2 GiB model fits
+        // entirely, so host RAM only covers the working set + reserve.
+        let roomy_budget = gpu_resident_weight_budget_mb(&p, 7107);
+        assert_eq!(roomy_budget, 7107 - 3049 - 256);
+        assert_eq!(gpu_offloaded_weights_mb(MODEL_2G, roomy_budget), 0);
+        assert_eq!(gpu_required_host_ram_mb(&p, MODEL_2G, roomy_budget), 3049 + 256);
+        // The CPU estimate still includes full weights and is more demanding.
+        assert!(cpu_required_ram_mb(&p, MODEL_2G) > gpu_required_host_ram_mb(&p, MODEL_2G, budget));
         assert_eq!((RAM_MARGIN_MB, VRAM_MARGIN_MB), (256, 256));
     }
 
     #[test]
-    fn gpu_memory_requires_full_vram_plus_reserve() {
+    fn gpu_memory_requires_working_set_plus_resident_floor() {
         let p = params_at(1920, 1080);
         let required = gpu_required_vram_mb(&p, MODEL_2G);
-        let host = gpu_required_host_ram_mb(&p);
+        assert_eq!(required, 3817);
         // Exactly the required free VRAM is enough.
         let exact = vec![dev("Vulkan0", "vulkan", required, 16384)];
-        assert!(evaluate_gpu_memory(&exact, "vulkan", "", required, host, 16384).is_ok());
-        // One MiB short is refused even though the old lenient 256 MB check
-        // would have allowed it.
+        assert!(evaluate_gpu_memory(&exact, "vulkan", "", &p, MODEL_2G, 16384).is_ok());
+        // One MiB short is refused with the numbers in the message.
         let short = vec![dev("Vulkan0", "vulkan", required - 1, 16384)];
-        let msg = evaluate_gpu_memory(&short, "vulkan", "", required, host, 16384).expect_err("must reject");
+        let msg = evaluate_gpu_memory(&short, "vulkan", "", &p, MODEL_2G, 16384).expect_err("must reject");
         assert!(msg.contains(&format!("{} MB free VRAM", required - 1)), "{msg}");
         assert!(msg.contains(&format!("{required} MB is required")), "{msg}");
         assert!(msg.contains("256 MB reserve"), "{msg}");
-        // Regression case from the bug report: 1920x1080 on an 8 GB card with
-        // ~4 GB free used to pass pre-flight; with a 2 GiB model it is now
-        // below the conservative total estimate + reserve.
-        let old = vec![dev("Vulkan0", "vulkan", 4072, 8188)];
-        let msg = evaluate_gpu_memory(&old, "vulkan", "", required, host, 16384).expect_err("must reject");
-        assert!(msg.contains("4072 MB free VRAM"), "{msg}");
-        assert!(msg.contains(&format!("{required} MB is required")), "{msg}");
+        // Regression cases from the bug report: an 8 GB card reporting 4072 MB
+        // or 7107 MB free must be accepted for 1920x1080 because auto_fit
+        // offloads weights and the VAE is tiled; the old strict formula asked
+        // for > 9 GB and forced CPU.
+        for free_mb in [4072, 7107, 7259] {
+            let card = vec![dev("Vulkan0", "vulkan", free_mb, 8188)];
+            assert!(
+                evaluate_gpu_memory(&card, "vulkan", "", &p, MODEL_2G, 16384).is_ok(),
+                "8 GB card with {free_mb} MB free should run 1080p"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_memory_allows_8gb_card_for_sdxl_1080p_with_offload() {
+        // Bug report: CUDA0 7107/8187 MB free; 1920x1080 with a 6.6 GB
+        // (6758 MiB) Illustrious/SDXL model and a 4.3 GB (4403 MiB) model.
+        // Old gate demanded 14147 MB and 11835 MB respectively.
+        let p = params_at(1920, 1080);
+        let avail_ram = 32_000;
+        let cuda = vec![dev("CUDA0", "cuda", 7107, 8187)];
+        for weights_mb in [6758u64, 4403u64] {
+            let model = weights_mb * 1024 * 1024;
+            let required_vram = gpu_required_vram_mb(&p, model);
+            assert!(required_vram < 7107, "{weights_mb} MiB model needs {required_vram} MB");
+            let budget = gpu_resident_weight_budget_mb(&p, 7107);
+            // The host-RAM check includes weights that do not fit in the cap.
+            let offload = gpu_offloaded_weights_mb(model, budget);
+            assert!(gpu_required_host_ram_mb(&p, model, budget) < avail_ram);
+            let picked = evaluate_gpu_memory(&cuda, "cuda", "CUDA0", &p, model, avail_ram)
+                .unwrap_or_else(|e| panic!("{weights_mb} MiB model must run on 8 GB card: {e}"));
+            assert_eq!(picked.name, "CUDA0");
+            if weights_mb == 6758 {
+                assert_eq!(required_vram, 3049 + 6758 / 4 + 256);
+                assert_eq!(budget, 7107 - 3049 - 256);
+                assert_eq!(offload, 6758 - budget);
+            }
+        }
+        // A genuinely exhausted GPU still falls back: 1024 MB free is far
+        // below the 4994 MB floor for the 6.6 GB model at 1080p.
+        let low = vec![dev("CUDA0", "cuda", 1024, 8188)];
+        let msg = evaluate_gpu_memory(&low, "cuda", "", &p, 6758 * 1024 * 1024, avail_ram)
+            .expect_err("1024 MB free must be refused");
+        assert!(msg.contains("1024 MB free VRAM"), "{msg}");
     }
 
     #[test]
     fn gpu_memory_unknown_or_wrong_backend_is_never_viable() {
         let p = params_at(512, 512);
         let model = 512 * 1024 * 1024u64;
-        let vram = gpu_required_vram_mb(&p, model);
-        let host = gpu_required_host_ram_mb(&p);
         // Empty device list.
-        let msg = evaluate_gpu_memory(&[], "vulkan", "", vram, host, 16384).unwrap_err();
+        let msg = evaluate_gpu_memory(&[], "vulkan", "", &p, model, 16384).unwrap_err();
         assert!(msg.contains("no vulkan GPU device"), "{msg}");
         // Only the CPU device listed by a GPU engine build: never enough for GPU.
         let cpu_only = vec![dev("CPU", "cpu", 16384, 16384)];
-        let msg = evaluate_gpu_memory(&cpu_only, "vulkan", "", vram, host, 16384).expect_err("cpu device must not satisfy vulkan");
+        let msg = evaluate_gpu_memory(&cpu_only, "vulkan", "", &p, model, 16384).expect_err("cpu device must not satisfy vulkan");
         assert!(msg.contains("no vulkan GPU device"), "{msg}");
         assert!(msg.contains("CPU [cpu]"), "{msg}");
         // Explicitly requesting "CPU" on a GPU backend is rejected.
         let mixed = vec![dev("CPU", "cpu", 16384, 16384), dev("Vulkan0", "vulkan", 8192, 8192)];
-        let msg = evaluate_gpu_memory(&mixed, "vulkan", "CPU", vram, host, 16384).expect_err("cpu device request on gpu backend");
+        let msg = evaluate_gpu_memory(&mixed, "vulkan", "CPU", &p, model, 16384).expect_err("cpu device request on gpu backend");
         assert!(msg.contains("requested vulkan device 'CPU' is not available"), "{msg}");
         assert!(msg.contains("vulkan0"), "{msg}");
         // Zero total memory (unknown VRAM) is refused for automatic and explicit requests.
         let unknown = vec![dev("Vulkan0", "vulkan", 0, 0)];
-        assert!(evaluate_gpu_memory(&unknown, "vulkan", "", vram, host, 16384).is_err());
-        let msg = evaluate_gpu_memory(&unknown, "vulkan", "Vulkan0", vram, host, 16384).unwrap_err();
+        assert!(evaluate_gpu_memory(&unknown, "vulkan", "", &p, model, 16384).is_err());
+        let msg = evaluate_gpu_memory(&unknown, "vulkan", "Vulkan0", &p, model, 16384).unwrap_err();
         assert!(msg.contains("does not report its memory size"), "{msg}");
         // Zero free VRAM is refused even when total memory is known.
         let exhausted = vec![dev("Vulkan0", "vulkan", 0, 8192)];
-        let msg = evaluate_gpu_memory(&exhausted, "vulkan", "", vram, host, 16384).unwrap_err();
+        let msg = evaluate_gpu_memory(&exhausted, "vulkan", "", &p, model, 16384).unwrap_err();
         assert!(msg.contains("0 MB free VRAM"), "{msg}");
         // Automatic selection skips an entry with unknown memory.
         let two = vec![dev("Vulkan0", "vulkan", 0, 0), dev("Vulkan1", "vulkan", 8000, 8000)];
-        let picked = evaluate_gpu_memory(&two, "vulkan", "", vram, host, 16384).expect("second device valid");
+        let picked = evaluate_gpu_memory(&two, "vulkan", "", &p, model, 16384).expect("second device valid");
         assert_eq!(picked.name, "Vulkan1");
         // Host RAM is required for the GPU attempt too; 0 means unknown.
+        // At 8192 MB free the small model fits entirely; host need = working
+        // set (1280) + reserve (256) = 1536 MB.
         let good = vec![dev("Vulkan0", "vulkan", 8192, 8192)];
-        let msg = evaluate_gpu_memory(&good, "vulkan", "", vram, host, 0).unwrap_err();
+        let host = gpu_required_host_ram_mb(&p, model, gpu_resident_weight_budget_mb(&p, 8192));
+        assert_eq!(host, 1280 + 256);
+        let msg = evaluate_gpu_memory(&good, "vulkan", "", &p, model, 0).unwrap_err();
         assert!(msg.contains("host RAM could not be determined"), "{msg}");
-        let msg = evaluate_gpu_memory(&good, "vulkan", "", vram, host, host - 1).unwrap_err();
+        let msg = evaluate_gpu_memory(&good, "vulkan", "", &p, model, host - 1).unwrap_err();
         assert!(msg.contains(&format!("{} MB free host RAM", host - 1)), "{msg}");
         assert!(msg.contains(&format!("{host} MB is required")), "{msg}");
     }
@@ -2007,14 +2123,15 @@ mod tests {
     fn memory_decision_falls_back_to_cpu_when_gpu_short_and_cpu_fits() {
         let p = params_at(1920, 1080);
         let vram_need = gpu_required_vram_mb(&p, MODEL_2G);
+        assert_eq!(vram_need, 3817);
         let cpu_need = cpu_required_ram_mb(&p, MODEL_2G);
-        // 8 GB card, ~4 GB free: not enough for the strict GPU estimate, but
-        // enough host RAM for the CPU fallback.
-        let short_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", 4072, 8188)]);
+        // A GPU card with only 2048 MB free is below the 3817 MB floor for
+        // 1920x1080 + 2 GiB model, but the host has enough RAM for CPU.
+        let short_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", 2048, 8188)]);
         let avail = cpu_need + 1024;
         match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", avail, true) {
             MemoryDecision::FallbackToCpu(reason) => {
-                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains("2048 MB free VRAM"), "{reason}");
                 assert!(reason.contains(&format!("{vram_need} MB is required")), "{reason}");
             }
             other => panic!("expected CPU fallback, got {other:?}"),
@@ -2023,7 +2140,7 @@ mod tests {
         match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", avail, false) {
             MemoryDecision::Refuse(reason) => {
                 assert!(reason.contains("GPU backend 'vulkan' cannot run"), "{reason}");
-                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains("2048 MB free VRAM"), "{reason}");
                 assert!(reason.contains("CPU fallback is also unavailable"), "{reason}");
                 assert!(reason.contains("not installed"), "{reason}");
             }
@@ -2033,13 +2150,20 @@ mod tests {
         match decide_memory("vulkan", &p, MODEL_2G, Some(&short_gpu), "", cpu_need - 1, true) {
             MemoryDecision::Refuse(reason) => {
                 assert!(reason.contains("GPU backend 'vulkan' cannot run"), "{reason}");
-                assert!(reason.contains("4072 MB free VRAM"), "{reason}");
+                assert!(reason.contains("2048 MB free VRAM"), "{reason}");
                 assert!(reason.contains("CPU fallback is also unavailable"), "{reason}");
                 assert!(reason.contains(&format!("{} MB free RAM", cpu_need - 1)), "{reason}");
                 assert!(reason.contains(&format!("{cpu_need} MB is required")), "{reason}");
             }
             other => panic!("expected refusal, got {other:?}"),
         }
+        // Plenty of VRAM (8 GB card, 7107 MB free) runs on the GPU backend
+        // with offload instead of falling back to CPU.
+        let enough_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", 7107, 8188)]);
+        assert_eq!(
+            decide_memory("vulkan", &p, MODEL_2G, Some(&enough_gpu), "", avail, true),
+            MemoryDecision::Run
+        );
         // Enough VRAM and RAM: run on the resolved GPU backend, even when the
         // CPU engine is not installed.
         let ok_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", vram_need + 100, 16384)]);
@@ -2051,6 +2175,18 @@ mod tests {
             decide_memory("vulkan", &p, MODEL_2G, Some(&ok_gpu), "", cpu_need + 1024, false),
             MemoryDecision::Run
         );
+        // Host RAM must cover offloaded weights: with just the VRAM floor
+        // (3817 MB free) 1536 MB of the 2 GiB model must live in host RAM, so
+        // the GPU attempt needs 4841 MB RAM; 4000 MB is not enough even though
+        // the CPU backend (6866 MB) is even larger.
+        let tight_gpu: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("Vulkan0", "vulkan", vram_need, 16384)]);
+        match decide_memory("vulkan", &p, MODEL_2G, Some(&tight_gpu), "", 4000, true) {
+            MemoryDecision::Refuse(reason) => {
+                assert!(reason.contains("only 4000 MB free host RAM"), "{reason}");
+                assert!(reason.contains("4841 MB is required"), "{reason}");
+            }
+            other => panic!("expected refusal, got {other:?}"),
+        }
         // A different backend's device cannot satisfy the GPU check.
         let cuda_only: Result<Vec<DeviceInfo>, String> = Ok(vec![dev("CUDA0", "cuda", 16384, 16384)]);
         assert!(matches!(

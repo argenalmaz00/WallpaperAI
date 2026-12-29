@@ -200,6 +200,12 @@ pub struct Worker {
     sink: EventSink,
     cache: Mutex<Option<CachedEngine>>,
     running: Mutex<Option<Running>>,
+    /// True while a `ProbeModel` runs on its own thread. Probes spend most of
+    /// their time blocking in engine load/FFI, so they must never run on the
+    /// stdin control loop (which has to keep answering Ping/Cancel). While set,
+    /// the worker counts as busy for Generate/Probe/Unload and the memory
+    /// monitor leaves it alone.
+    probe_running: AtomicBool,
     /// Last time the cached model was loaded or a generation/probe finished.
     last_activity: Mutex<Instant>,
 }
@@ -210,6 +216,7 @@ impl Worker {
             sink,
             cache: Mutex::new(None),
             running: Mutex::new(None),
+            probe_running: AtomicBool::new(false),
             last_activity: Mutex::new(Instant::now()),
         }
     }
@@ -224,8 +231,14 @@ impl Worker {
         }
     }
 
-    pub fn busy(&self) -> bool {
+    /// True while a generation job is registered (including model loading).
+    fn generating(&self) -> bool {
         self.running.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    /// True while a generation or a model probe occupies the worker.
+    pub fn busy(&self) -> bool {
+        self.generating() || self.probe_running.load(Ordering::SeqCst)
     }
 
     /// Handle one request line. Returns false when the worker should exit.
@@ -308,51 +321,34 @@ impl Worker {
                     });
                     return true;
                 }
-                let started = Instant::now();
-                let backend = backend_from_engine_dir(&engine_dir);
-                let res = self.get_engine(
-                    &engine_dir,
-                    &model_path,
-                    threads.max(1),
-                    false,
-                    false,
-                    &backend,
-                    "",
-                    device.as_deref(),
-                    vae_path.as_deref().unwrap_or(""),
-                    None,
-                );
-                // Start the idle countdown when the probe completes.
-                self.touch_activity();
-                let ev = match res {
-                    Ok(e) => {
-                        tracing::info!(
-                            "Model probe ok: {} ({}, {:.1}s)",
-                            e.model_name,
-                            e.backend,
-                            started.elapsed().as_secs_f32()
-                        );
-                        WorkerEvent::ProbeResult {
+                // Loading a model for a probe can block for minutes inside the
+                // engine; run it on its own thread so the control loop stays
+                // free to answer Ping/Cancel/Shutdown.
+                self.probe_running.store(true, Ordering::SeqCst);
+                let worker = self.clone();
+                let spawn_request_id = request_id.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("sd-probe".into())
+                    .spawn(move || {
+                        worker.run_probe(
                             request_id,
-                            ok: true,
-                            model_name: e.model_name.clone(),
-                            supported: true,
-                            message: format!(
-                                "Loaded in {:.1}s using {} thread(s)",
-                                started.elapsed().as_secs_f32(),
-                                e.threads
-                            ),
-                        }
-                    }
-                    Err(msg) => WorkerEvent::ProbeResult {
-                        request_id,
+                            model_path,
+                            engine_dir,
+                            threads,
+                            device,
+                            vae_path,
+                        );
+                    });
+                if let Err(e) = spawned {
+                    self.probe_running.store(false, Ordering::SeqCst);
+                    self.emit(WorkerEvent::ProbeResult {
+                        request_id: spawn_request_id,
                         ok: false,
                         model_name: String::new(),
                         supported: false,
-                        message: msg,
-                    },
-                };
-                self.emit(ev);
+                        message: format!("Failed to start model probe thread: {e}"),
+                    });
+                }
             }
             WorkerRequest::Generate {
                 job_id,
@@ -441,6 +437,72 @@ impl Worker {
         true
     }
 
+    /// Execute one model probe off the control thread. The `ProbeFlag` guard
+    /// clears `probe_running` even if the engine panics, and stays set until
+    /// the result event was emitted.
+    fn run_probe(
+        &self,
+        request_id: String,
+        model_path: String,
+        engine_dir: String,
+        threads: u32,
+        device: Option<String>,
+        vae_path: Option<String>,
+    ) {
+        struct ProbeFlag<'a>(&'a AtomicBool);
+        impl Drop for ProbeFlag<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _flag = ProbeFlag(&self.probe_running);
+        let started = Instant::now();
+        let backend = backend_from_engine_dir(&engine_dir);
+        let res = self.get_engine(
+            &engine_dir,
+            &model_path,
+            threads.max(1),
+            false,
+            false,
+            &backend,
+            "",
+            device.as_deref(),
+            vae_path.as_deref().unwrap_or(""),
+            None,
+        );
+        // Start the idle countdown when the probe completes.
+        self.touch_activity();
+        let ev = match res {
+            Ok(e) => {
+                tracing::info!(
+                    "Model probe ok: {} ({}, {:.1}s)",
+                    e.model_name,
+                    e.backend,
+                    started.elapsed().as_secs_f32()
+                );
+                WorkerEvent::ProbeResult {
+                    request_id,
+                    ok: true,
+                    model_name: e.model_name.clone(),
+                    supported: true,
+                    message: format!(
+                        "Loaded in {:.1}s using {} thread(s)",
+                        started.elapsed().as_secs_f32(),
+                        e.threads
+                    ),
+                }
+            }
+            Err(msg) => WorkerEvent::ProbeResult {
+                request_id,
+                ok: false,
+                model_name: String::new(),
+                supported: false,
+                message: msg,
+            },
+        };
+        self.emit(ev);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn get_engine(
         &self,
@@ -459,7 +521,11 @@ impl Worker {
         self.touch_activity();
         let device = device.unwrap_or("").trim().to_string();
         let vae_path = vae_path.trim().to_string();
-        let vram_limit_mb = if quiet && backend != "cpu" { vram_limit_mb } else { None };
+        // The CPU backend has no VRAM budget; GPU jobs keep the cap (quiet) or
+        // no cap (full: the engine applies its reserve-based max_vram). The
+        // value is part of the cache key so quiet and full budgets never share
+        // an engine context.
+        let vram_limit_mb = normalize_vram_limit(backend, vram_limit_mb);
         let key = (
             engine_dir.to_string(),
             model_path.to_string(),
@@ -618,6 +684,11 @@ impl Worker {
         vae_path: &str,
         vram_limit_mb: Option<u32>,
     ) -> Result<(crate::engine::GeneratedImage, String), String> {
+        // A cancel that arrived before this thread even started the engine
+        // load is honoured immediately instead of loading a model for nothing.
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Generation cancelled".into());
+        }
         let engine = self.get_engine(
             engine_dir,
             model_path,
@@ -631,11 +702,10 @@ impl Worker {
             vram_limit_mb,
         )?;
 
-        // A Cancel that arrived while the model was loading is honoured before
-        // any sampling starts (nothing is running yet, so this returns promptly).
-        if cancelled.load(Ordering::SeqCst) {
-            return Err("Generation cancelled".into());
-        }
+        // Register the loaded engine while holding the running lock. Cancel
+        // handlers take the same lock, so clearing a stale pending cancel here
+        // cannot race with a new cancel request for this job. A cancel that
+        // arrived while loading is honoured without touching the idle engine.
         {
             let mut run = self.running.lock().map_err(|_| "lock poisoned".to_string())?;
             match run.as_mut() {
@@ -643,19 +713,31 @@ impl Worker {
                     if r.cancelled.load(Ordering::SeqCst) {
                         return Err("Generation cancelled".into());
                     }
-                    r.engine = Some(engine.clone());
                 }
                 None => {
                     // Defensive fallback: normally `handle(Generate)` already
                     // registered the Running entry before spawning this thread.
+                    if cancelled.load(Ordering::SeqCst) {
+                        return Err("Generation cancelled".into());
+                    }
                     *run = Some(Running {
                         job_id: job_id.to_string(),
                         cancelled: cancelled.clone(),
-                        engine: Some(engine.clone()),
+                        engine: None,
                     });
                 }
             }
+            // The engine is idle here (no generation has started yet), but an
+            // earlier job cancelled around load/registration may have left a
+            // pending SD_CANCEL_ALL inside it. Start every generation clean.
+            engine.clear_cancel();
+            if let Some(r) = run.as_mut() {
+                r.engine = Some(engine.clone());
+            }
         }
+        // A Cancel that arrived while the engine was being registered must not
+        // start a new generation. Once sd_generate_image is running, a later
+        // Cancel takes the native cancellation path instead.
         if cancelled.load(Ordering::SeqCst) {
             return Err("Generation cancelled".into());
         }
@@ -792,6 +874,18 @@ fn backend_from_engine_dir(dir: &str) -> String {
         .to_string()
 }
 
+/// Normalize the requested GPU VRAM cap: CPU loads never carry one, GPU loads
+/// keep a positive cap (quiet mode) and drop zero/absent values (full mode,
+/// where `Engine::load` applies its reserve-based `max_vram`). Kept pure so
+/// the engine-cache key behavior is unit-tested.
+fn normalize_vram_limit(backend: &str, vram_limit_mb: Option<u32>) -> Option<u32> {
+    if backend.eq_ignore_ascii_case("cpu") {
+        None
+    } else {
+        vram_limit_mb.filter(|v| *v > 0)
+    }
+}
+
 /// Entry point for the `--stdio` worker mode. Returns the process exit code.
 pub fn run_stdio() -> i32 {
     let (tx, rx) = mpsc::channel::<String>();
@@ -845,9 +939,10 @@ pub fn run_stdio() -> i32 {
         // an orphan holding model memory.
         let _ = worker.handle(r#"{"type":"Cancel","job_id":""}"#);
     }
-    // Give an active generation a chance to stop/finish cleanly.
+    // Give an active generation a chance to stop/finish cleanly. A probe is
+    // not cancellable, but it does not block process exit either.
     for _ in 0..1200 {
-        if !worker.busy() {
+        if !worker.generating() {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -861,4 +956,114 @@ pub fn run_stdio() -> i32 {
         let _ = w.join();
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event_collector() -> (EventSink, Arc<Mutex<Vec<WorkerEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = events.clone();
+        let sink: EventSink = Arc::new(move |ev| {
+            if let Ok(mut list) = sink_events.lock() {
+                list.push(ev);
+            }
+        });
+        (sink, events)
+    }
+
+    fn wait_probe_result(
+        events: &Arc<Mutex<Vec<WorkerEvent>>>,
+    ) -> Option<(String, bool, String)> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(list) = events.lock() {
+                for ev in list.iter() {
+                    if let WorkerEvent::ProbeResult {
+                        request_id,
+                        ok,
+                        message,
+                        ..
+                    } = ev
+                    {
+                        return Some((request_id.clone(), *ok, message.clone()));
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn probe_model_runs_off_the_control_loop_and_ping_stays_responsive() {
+        let (sink, events) = event_collector();
+        let worker = Arc::new(Worker::new(sink));
+        let probe = concat!(
+            r#"{"type":"ProbeModel","request_id":"probe-1","#,
+            r#""model_path":"Z:/does-not-exist/model.safetensors","#,
+            r#""engine_dir":"Z:/does-not-exist/engines/cpu","threads":2}"#
+        );
+        // Handling the probe request returns immediately; the load/validation
+        // runs on the probe thread so Ping is answered on the control thread.
+        assert!(worker.handle(probe));
+        assert!(worker.handle(r#"{"type":"Ping"}"#));
+        {
+            let list = events.lock().unwrap();
+            assert!(
+                list.iter().any(|e| matches!(e, WorkerEvent::Pong)),
+                "Ping must be answered synchronously while a probe runs"
+            );
+        }
+        let (id, ok, message) = wait_probe_result(&events).expect("probe result event");
+        assert_eq!(id, "probe-1");
+        assert!(!ok);
+        assert!(message.contains("Model file not found"), "{message}");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while worker.busy() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!worker.busy(), "probe flag must clear when the probe finishes");
+    }
+
+    #[test]
+    fn cancel_is_recorded_while_engine_is_not_loaded_yet() {
+        let (sink, events) = event_collector();
+        let worker = Arc::new(Worker::new(sink));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *worker.running.lock().unwrap() = Some(Running {
+            job_id: "job-1".into(),
+            cancelled: cancelled.clone(),
+            engine: None,
+        });
+        // During model loading `engine` is still None; Cancel must record the
+        // flag (checked once generate_inner finishes loading, without sending
+        // a stale cancel into the idle engine) and keep the control loop
+        // responsive.
+        assert!(worker.busy());
+        assert!(worker.handle(r#"{"type":"Cancel","job_id":"job-1"}"#));
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert!(worker.handle(r#"{"type":"Cancel","job_id":"job-1"}"#));
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert!(worker.handle(r#"{"type":"Ping"}"#));
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e, WorkerEvent::Pong)));
+        *worker.running.lock().unwrap() = None;
+        assert!(!worker.busy());
+    }
+
+    #[test]
+    fn vram_limit_is_cpu_free_and_gpu_preserving() {
+        assert_eq!(normalize_vram_limit("cpu", Some(3072)), None);
+        assert_eq!(normalize_vram_limit("CPU", Some(1024)), None);
+        assert_eq!(normalize_vram_limit("vulkan", Some(3072)), Some(3072));
+        assert_eq!(normalize_vram_limit("cuda", None), None);
+        assert_eq!(normalize_vram_limit("vulkan", Some(0)), None);
+    }
 }

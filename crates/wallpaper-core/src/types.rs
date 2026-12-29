@@ -297,18 +297,27 @@ impl GenerationParams {
     }
 
     /// Estimate of the working memory (MiB) needed *in addition to* the model
-    /// file for a generation on the given backend category. On CPU the model
-    /// weights are memory-mapped/streamed by the engine, so only activation
-    /// buffers and runtime overhead are counted. On GPU the full weights plus
-    /// activation buffers and runtime overhead are expected to be resident in
-    /// VRAM. Used for pre-flight checks; the engine remains authoritative.
+    /// file for a generation on the given backend category.
+    ///
+    /// The engine always runs with `auto_fit` (graph splitting + weight
+    /// offload) and tiles the VAE for quiet jobs and large images, so the
+    /// working set is the activation/workspace peak before/after those
+    /// reductions rather than the old non-tiled estimate:
+    /// * GPU: ~1 MiB per 1024 pixels plus 1024 MiB runtime/context overhead
+    ///   (512x512 -> 1280 MiB, 1920x1080 -> 3049 MiB). Model weights are not
+    ///   included here; whatever does not fit in free VRAM is offloaded to
+    ///   host RAM and accounted for separately by the service.
+    /// * CPU: ~1 MiB per 512 pixels plus 512 MiB runtime overhead
+    ///   (512x512 -> 1024 MiB, 1920x1080 -> 4562 MiB). The weights are added
+    ///   in [`Self::estimated_total_memory_mb`].
+    ///
+    /// Used for pre-flight checks; the engine remains authoritative.
     pub fn estimated_runtime_memory_mb(&self, on_gpu: bool) -> u64 {
         let pixels = (self.width as u64) * (self.height as u64);
-        let activation = pixels / 256; // ~1 MiB per 256 pixels => 1024 MiB at 512x512
         if on_gpu {
-            activation * 3 / 4 + 1200 + 0
+            pixels / 1024 + 1024
         } else {
-            activation + 512
+            pixels / 512 + 512
         }
     }
 
@@ -323,13 +332,7 @@ impl GenerationParams {
     /// The real requirement depends on the model architecture, quantization
     /// and backend; the engine reports actual errors when memory runs out.
     pub fn estimated_memory_mb(&self, model_size_bytes: u64, on_gpu: bool) -> u64 {
-        let weights = model_size_bytes / (1024 * 1024);
-        // Activation / workspace estimate grows with pixel count.
-        let pixels = (self.width as u64) * (self.height as u64);
-        let base = pixels / 256; // ~1 MiB per 256 pixels at 512x512 => 1024 MiB
-        let compute = if on_gpu { base * 3 / 4 } else { base };
-        let runtime = if on_gpu { 1200 } else { 700 };
-        weights + compute + runtime
+        self.estimated_total_memory_mb(model_size_bytes, on_gpu)
     }
 }
 

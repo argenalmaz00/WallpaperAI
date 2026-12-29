@@ -259,19 +259,16 @@ impl Engine {
         if !vae_path.trim().is_empty() {
             opt.str("vae_path", vae_path.trim())?;
         }
-        if quiet {
-            // Keep peak VRAM/RAM lower for background generation: let the
-            // engine fit into free VRAM and optionally cap the GPU-resident
-            // weight budget (the engine offloads the rest to RAM). VAE tiling
-            // is an image-generation option (applied in `generate`), not a
-            // context option.
-            opt.boolean("auto_fit", true)?;
-            if backend != "cpu" {
-                if let Some(mb) = vram_limit_mb.filter(|v| *v > 0) {
-                    let gib = (mb as f64 / 1024.0).max(0.25);
-                    opt.str("max_vram", &format!("{gib:.3}"))?;
-                }
-            }
+        // Always let the engine fit the model into the available VRAM (graph
+        // splitting + weight offload to host RAM), both for quiet/background
+        // and full/interactive jobs. GPU loads always receive an explicit
+        // `max_vram` budget: a positive cap in quiet mode, otherwise a reserve
+        // from live free VRAM so the rest of the card can be used. VAE tiling
+        // is an image-generation option (applied in `generate`), not a context
+        // option.
+        opt.boolean("auto_fit", true)?;
+        if let Some(spec) = max_vram_option(backend, vram_limit_mb) {
+            opt.str("max_vram", &spec)?;
         }
         // `low_priority` is applied by the worker through the Windows process
         // priority class; nothing to set on the engine itself.
@@ -378,13 +375,13 @@ impl Engine {
             opt.str("sample.scheduler", &params.scheduler)?;
         }
         opt.int("batch_count", 1)?;
-        if should_tile_vae(&self.backend, self.quiet, params.width, params.height) {
+        if should_tile_vae(self.quiet, params.width, params.height) {
             // Tiled VAE decode keeps peak memory lower: always in quiet mode,
-            // and up front for large GPU outputs. At 1920x1080 on an 8 GB
-            // Vulkan card the full-frame decode allocates ~4.8 GB in one
-            // buffer, fails, and the engine retries with spatial tiling; asking
-            // for tiling directly avoids the failed attempt and its slower
-            // retry.
+            // and up front for large outputs on every backend (CPU included).
+            // At 1920x1080 the full-frame decode allocates a large single
+            // buffer (~4.8 GB on GPU), fails, and the engine retries with
+            // spatial tiling; asking for tiling directly avoids the failed
+            // attempt and its slower retry, and bounds CPU decode memory too.
             opt.boolean("vae_tiling.enabled", true)?;
         }
 
@@ -509,6 +506,20 @@ impl Engine {
         }
     }
 
+    /// Clear a pending cancellation request before a fresh generation starts.
+    ///
+    /// The native engine remembers a cancellation that arrives while it is idle
+    /// until the next generation ends. The worker only calls this while the
+    /// engine is idle and registered for a new job, so a cancel from the
+    /// previous job (for example around model loading) cannot make this job
+    /// fail once with a stale "cancelled" status.
+    pub fn clear_cancel(&self) {
+        if !self.ctx.is_null() {
+            // SAFETY: sd_cancel_generation is designed for cross-thread use.
+            unsafe { (self.api.sd_cancel_generation)(self.ctx, SD_CANCEL_RESET) };
+        }
+    }
+
     pub fn api(&self) -> &Arc<SdApi> {
         &self.api
     }
@@ -557,20 +568,39 @@ impl Drop for Engine {
     }
 }
 
+/// GPU `max_vram` option (GiB) for a context load.
+///
+/// The engine treats a positive value as a VRAM cap and a negative value as a
+/// reserve subtracted from the live free VRAM; `auto_fit` offloads weights
+/// beyond the resulting budget. GPU jobs always get an explicit budget: quiet
+/// jobs cap at `vram_limit_mb`, full jobs reserve 512 MiB for the desktop,
+/// driver and compositor and use the rest of free VRAM. CPU loads get none.
+fn max_vram_option(backend: &str, vram_limit_mb: Option<u32>) -> Option<String> {
+    if backend.eq_ignore_ascii_case("cpu") {
+        return None;
+    }
+    match vram_limit_mb.filter(|mb| *mb > 0) {
+        Some(mb) => {
+            let gib = (mb as f64 / 1024.0).max(0.25);
+            Some(format!("{gib:.3}"))
+        }
+        None => Some("-0.500".to_string()),
+    }
+}
+
 /// Whether to ask the engine for spatial VAE tiling up front.
 ///
-/// Quiet jobs always tile to keep peak memory low. GPU jobs above 1 megapixel
-/// (for example 1920x1080) tile too, because a full-frame VAE decode on an
-/// 8 GB card cannot allocate its ~4.8 GB working buffer and the engine has to
-/// fall back to tiling anyway. CPU jobs below the threshold keep the plain
-/// decode path.
-fn should_tile_vae(backend: &str, quiet: bool, width: u32, height: u32) -> bool {
+/// Quiet jobs always tile to keep peak memory low. Outputs above 1 megapixel
+/// (for example 1920x1080) tile on every backend: a full-frame VAE decode on
+/// an 8 GB GPU card cannot allocate its ~4.8 GB working buffer and the engine
+/// has to fall back to tiling anyway, and on CPU tiling bounds the decode's
+/// host-memory spike. Smaller full-mode jobs keep the plain decode path.
+fn should_tile_vae(quiet: bool, width: u32, height: u32) -> bool {
     if quiet {
         return true;
     }
-    let is_gpu = !backend.eq_ignore_ascii_case("cpu");
     let pixels = width as u64 * height as u64;
-    is_gpu && pixels > 1024 * 1024
+    pixels > 1024 * 1024
 }
 
 fn random_seed() -> i64 {
@@ -591,18 +621,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vae_tiling_enabled_for_quiet_and_large_gpu_outputs() {
+    fn vae_tiling_enabled_for_quiet_and_large_outputs_on_every_backend() {
         // Quiet jobs always tile.
-        assert!(should_tile_vae("cpu", true, 512, 512));
-        assert!(should_tile_vae("vulkan", true, 512, 512));
-        // Large GPU outputs tile up front (1080p full-frame decode fails to
-        // allocate on an 8 GB card and would retry with tiling anyway).
-        assert!(should_tile_vae("vulkan", false, 1920, 1080));
-        assert!(should_tile_vae("cuda", false, 1024, 1025));
-        // Small GPU jobs and ordinary CPU jobs use the plain decode path.
-        assert!(!should_tile_vae("vulkan", false, 1024, 1024));
-        assert!(!should_tile_vae("vulkan", false, 512, 512));
-        assert!(!should_tile_vae("cpu", false, 1920, 1080));
+        assert!(should_tile_vae(true, 512, 512));
+        assert!(should_tile_vae(true, 1024, 1024));
+        // Large outputs tile up front on GPU and CPU (1080p full-frame decode
+        // fails to allocate on an 8 GB card and would retry with tiling
+        // anyway; CPU decode would spike host memory similarly).
+        assert!(should_tile_vae(false, 1920, 1080));
+        assert!(should_tile_vae(false, 1024, 1025));
+        assert!(should_tile_vae(false, 1080, 1920));
+        // Small full-mode jobs use the plain decode path.
+        assert!(!should_tile_vae(false, 1024, 1024));
+        assert!(!should_tile_vae(false, 512, 512));
+    }
+
+    #[test]
+    fn max_vram_option_covers_all_gpu_modes_and_skips_cpu() {
+        assert_eq!(max_vram_option("cpu", Some(3072)), None);
+        assert_eq!(max_vram_option("cpu", None), None);
+        // Quiet mode: positive cap in GiB (clamped to 0.25 GiB).
+        assert_eq!(max_vram_option("vulkan", Some(3072)).as_deref(), Some("3.000"));
+        assert_eq!(max_vram_option("cuda", Some(512)).as_deref(), Some("0.500"));
+        assert_eq!(max_vram_option("vulkan", Some(100)).as_deref(), Some("0.250"));
+        // Full mode (or a zero limit): reserve 512 MiB from live free VRAM.
+        assert_eq!(max_vram_option("vulkan", None).as_deref(), Some("-0.500"));
+        assert_eq!(max_vram_option("cuda", Some(0)).as_deref(), Some("-0.500"));
     }
 
     #[test]
