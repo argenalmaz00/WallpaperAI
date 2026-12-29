@@ -92,13 +92,13 @@ export function humanError(err) {
 // so this is only a safety net.
 const serverMessages = {
   ru: {
-    'Prompt must not be empty': 'Введите описание изображения',
-    'Prompt is too long (max 8000 characters)': 'Слишком длинное описание (максимум 8000 символов)',
+    'Prompt must not be empty': 'Введите prompt',
+    'Prompt is too long (max 8000 characters)': 'Слишком длинный prompt (максимум 8000 символов)',
     'Image size must be at least 64x64': 'Минимальный размер изображения — 64×64',
     'Image size is too large (max 8192x8192)': 'Максимальный размер изображения — 8192×8192',
     'Width and height must be multiples of 8': 'Ширина и высота должны быть кратны 8',
-    'Steps must be between 1 and 150': 'Число шагов — от 1 до 150',
-    'CFG scale must be between 0 and 30': 'CFG — от 0 до 30',
+    'Steps must be between 1 and 150': 'Steps — от 1 до 150',
+    'CFG scale must be between 0 and 30': 'CFG scale — от 0 до 30',
     'Resolution is too large: memory requirements would be excessive': 'Слишком большое разрешение: не хватит памяти',
     'At most 16 LoRA adapters can be attached to one generation': 'К одной генерации можно прикрепить не больше 16 LoRA',
     'LoRA weight must be between -4.0 and 4.0': 'Вес LoRA должен быть от −4 до 4',
