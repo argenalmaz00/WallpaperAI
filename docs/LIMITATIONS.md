@@ -416,8 +416,10 @@ claims of failure or success.
   validation and empty states; unknown keys fall back to English, and
   placeholder substitution is simple `{name}` replacement without plural or
   grammatical rules. Switching the language re-renders the current page
-  without a restart. The agent's tray menu and native Windows toast
-  titles/statuses, service logs and CLI output, engine errors received
+  without a restart. Native Windows toasts follow the resolved notification
+  language (`ru`/`en`: completion `Notify` text is localized by the service and
+  the live progress toast uses `AgentActions.notification_language`), while the
+  agent's tray menu, service logs and CLI output, engine errors received
   verbatim, and the Inno Setup installer remain English-only. Native Windows
   file dialogs follow the OS display language, not the in-app language
   selector. Only Russian and English were exercised; other Windows UI
@@ -457,20 +459,31 @@ claims of failure or success.
 - Desktop notifications from the agent are **native Windows 11 system toasts**
   (`Windows.UI.Notifications`, ToastGeneric XML hosted by Windows Shell) for
   quiet and background generation (quiet flag, schedules, idle, lock and tray
-  sources) when `notifications_enabled` is true. They show title, prompt, live
-  stage/step/elapsed status, a native progress bar (determinate while sampling
-  steps are reported, indeterminate for queued/loading/starting/cancelling), a
-  bound status line and a native `Cancel` action. Cancel activates the
-  registered `wallpaperai:cancel/<job_id>` protocol URI, which launches
+  sources) when `notifications_enabled` is true. They display the application
+  icon, a localized title, prompt, live stage/step/elapsed status, a native
+  progress bar (determinate while sampling steps are reported, indeterminate
+  for queued/loading/starting/cancelling), a bound status line and a native
+  `Cancel` action; the live toast text and button labels follow
+  `AgentActions.notification_language` (`ru`/`en`, resolved from the
+  `language` setting or the Windows UI language for `auto`). Cancel activates
+  the registered `wallpaperai:cancel/<job_id>` protocol URI, which launches
   `WallpaperAIUserAgent.exe --toast-action <uri>` to send `CancelGeneration`;
   clicking the toast body activates `wallpaperai:open` to show the GUI. Ordinary
   manual foreground generation in the open GUI window intentionally shows no
   toast. When a background/quiet job finishes, a separate completion toast
-  (`wai-done`) shows localized text, the generated image as a hero preview and
-  (for desktop applies) a `wallpaperai:undo` button that restores the previous
-  wallpaper; if native toasts are unavailable or disabled the agent falls back
-  to a localized tray balloon without the preview/button. Tray `Generate`
-  actions no longer show an immediate "started" balloon. Unpackaged toasts
+  (`wai-done`) shows localized text, the application icon, the generated image
+  as a hero preview and one action button: a `wallpaperai:undo` button that
+  restores the previous wallpaper when the desktop was applied, or an
+  `Установить обои` / `Set wallpaper` button when the image was generated
+  without being applied or only the lock screen was updated. The apply button
+  sends `ApplyJobWallpaper { job_id }`; the service queues the desktop apply
+  and replaces the completion toast with a localized `Wallpaper updated` /
+  `Обои обновлены` toast carrying the preview and the undo button. Only a
+  desktop apply can be undone from the toast; a lock-screen-only update has no
+  undo action (restoring the previous lock-screen image is not supported). If
+  native toasts are unavailable or disabled the agent falls back to a localized
+  tray balloon without the preview/buttons. Tray `Generate` actions no longer
+  show an immediate "started" balloon. Unpackaged toasts
   depend on the `WallpaperAI.Desktop` AUMID
   registration, a Start Menu shortcut carrying `System.AppUserModel.ID`, and the
   per-user `wallpaperai` protocol registration (installed by Inno Setup /
@@ -484,17 +497,18 @@ claims of failure or success.
   toast creation fails, the agent logs a warning and generation continues
   (completion balloon still applies). The automated UI test suite never starts
   generation, so it did not exercise a toast automatically triggered by a real
-  quiet/background service job or a real Cancel click cancelling an actual
-  active job; those end-to-end paths are **NOT TESTED** automatically and are
-  covered only by unit tests (job selection, completion gating, status/XML/data
-  binding, URI validation), production parse-rejection checks for
-  `--toast-action`, and a synthetic-job native-toast probe
+  quiet/background service job or a real Cancel/apply-click action against an
+  actual job; those end-to-end paths are **NOT TESTED** automatically and are
+  covered only by unit tests (job selection, completion gating/action labels,
+  status/XML/data binding, URI validation), production parse-rejection checks
+  for `--toast-action`, and a synthetic-job native-toast probe
   (`build\notify_verify.py`) that verified real Windows Shell toast rendering,
   live `UpdateWithTagAndGroup` progress updates, a real `mouse_event` click on
   the native Cancel button activating the probe protocol handler, and removal.
-  The production `--toast-action` cancel request path against the real service
-  was deliberately not invoked in tests (it would send `CancelGeneration`). See
-  `docs\TESTING.md` §9b for the manual test steps.
+  The production `--toast-action` cancel/apply request paths against the real
+  service were deliberately not invoked in tests (they would send
+  `CancelGeneration` / `ApplyJobWallpaper`). See `docs\TESTING.md` §9b for the
+  manual test steps.
 - The scheduler runs while the service is running; scheduled jobs missed while
   the machine was off are not back-filled. On a running machine the scheduler
   ticks every 10 s, so a due job can start up to 10 s after its scheduled time

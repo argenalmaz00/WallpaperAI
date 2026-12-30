@@ -23,6 +23,10 @@ use wallpaper_scheduler as sched;
 const SCHEDULE_LATE_GRACE_SECS: i64 = 15 * 60;
 /// Re-check interval for a deferred schedule.
 const SCHEDULE_RETRY_SECS: u64 = 30;
+/// Minimum interval between repeated deferral log lines for the same schedule
+/// and deferral reason category. The schedule is still re-checked every
+/// [`SCHEDULE_RETRY_SECS`]; only the log output is throttled.
+const SCHEDULE_DEFER_LOG_SECS: u64 = 5 * 60;
 /// Cooldown between lock-triggered generations.
 const LOCK_COOLDOWN_SECS: u64 = 5 * 60;
 /// Backoff before re-evaluating a lock-triggered generation that was deferred
@@ -40,6 +44,8 @@ pub async fn run_background_loops(state: Arc<AppState>) {
     let mut lock_memory_retry_at: Option<Instant> = None;
     let mut was_locked = false;
     let mut sched_retry: HashMap<String, Instant> = HashMap::new();
+    // Last emitted deferral log per schedule: (timestamp, reason category).
+    let mut sched_defer_log: HashMap<String, (Instant, String)> = HashMap::new();
 
     let _ = state.sync_owner();
     loop {
@@ -83,6 +89,7 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                 &presence,
                 &metrics,
                 &mut sched_retry,
+                &mut sched_defer_log,
             );
         }
 
@@ -235,28 +242,34 @@ fn tick_schedules(
     presence: &Presence,
     metrics: &SystemMetrics,
     retry: &mut HashMap<String, Instant>,
+    defer_log: &mut HashMap<String, (Instant, String)>,
 ) {
     let now_local = Local::now();
     let now_naive = now_local.naive_local();
     let schedules = state.db.list_schedules();
     if schedules.is_empty() {
+        retry.clear();
+        defer_log.clear();
         return;
     }
     if !presence.has_user {
         // Nobody is signed in to the interactive desktop: the scheduler must
         // not generate wallpapers for a user who is not there.
         retry.clear();
+        defer_log.clear();
         return;
     }
     let mut rng = rand::thread_rng();
     for mut s in schedules {
         if !s.enabled {
             retry.remove(&s.id);
+            defer_log.remove(&s.id);
             continue;
         }
         if s.next_run_at.is_none() && s.mode != "once" {
             sched::refresh_next_run(&mut s, now_naive);
             let _ = state.db.upsert_schedule(&s);
+            defer_log.remove(&s.id);
             continue;
         }
         let due_at = s
@@ -267,6 +280,7 @@ fn tick_schedules(
         let due = due_at.map(|d| d <= now_local).unwrap_or(false);
         if !due {
             retry.remove(&s.id);
+            defer_log.remove(&s.id);
             continue;
         }
         if paused {
@@ -282,6 +296,7 @@ fn tick_schedules(
             later.next_run_at = Some((now_local + chrono::Duration::minutes(10)).to_rfc3339());
             let _ = state.db.upsert_schedule(&later);
             retry.insert(s.id.clone(), now + Duration::from_secs(60));
+            defer_log.remove(&s.id);
             tracing::info!("Schedule '{}' postponed: running on battery", s.name);
             continue;
         }
@@ -309,14 +324,23 @@ fn tick_schedules(
             match late_fire_action(require_locked, late) {
                 FireAction::Defer => {
                     retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
-                    tracing::info!(
-                        "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
-                        s.name,
-                        late
-                    );
+                    if should_log_defer(defer_log, &s.id, &reason, now) {
+                        tracing::info!(
+                            "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
+                            s.name,
+                            late
+                        );
+                    } else {
+                        tracing::debug!(
+                            "Schedule '{}' deferral log suppressed (same reason, late {}s): {reason}",
+                            s.name,
+                            late
+                        );
+                    }
                 }
                 FireAction::Skip => {
                     retry.remove(&s.id);
+                    defer_log.remove(&s.id);
                     advance_schedule_state(&mut s, now_local, now_naive);
                     if let Err(e) = state.db.upsert_schedule(&s) {
                         tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
@@ -331,6 +355,7 @@ fn tick_schedules(
             continue;
         }
         retry.remove(&s.id);
+        defer_log.remove(&s.id);
         let _ = state.sync_owner();
         match crate::runner::fire_schedule(state, &s, &mut rng) {
             Ok(()) => {
@@ -346,14 +371,23 @@ fn tick_schedules(
                 match memory_fire_action(require_locked, late) {
                     FireAction::Defer => {
                         retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
-                        tracing::info!(
-                            "Schedule '{}' deferred (waiting for free memory, late {}s): {reason}",
-                            s.name,
-                            late
-                        );
+                        if should_log_defer(defer_log, &s.id, &reason, now) {
+                            tracing::info!(
+                                "Schedule '{}' deferred (waiting for free memory, late {}s): {reason}",
+                                s.name,
+                                late
+                            );
+                        } else {
+                            tracing::debug!(
+                                "Schedule '{}' memory deferral log suppressed (same reason, late {}s): {reason}",
+                                s.name,
+                                late
+                            );
+                        }
                     }
                     FireAction::Skip => {
                         retry.remove(&s.id);
+                        defer_log.remove(&s.id);
                         advance_schedule_state(&mut s, now_local, now_naive);
                         if let Err(e) = state.db.upsert_schedule(&s) {
                             tracing::warn!("Failed to update skipped schedule '{}': {e}", s.name);
@@ -371,6 +405,7 @@ fn tick_schedules(
                 // quiet budget, ...): advance the schedule so it does not
                 // tight-loop, and report the failure.
                 retry.remove(&s.id);
+                defer_log.remove(&s.id);
                 advance_schedule_state(&mut s, now_local, now_naive);
                 if let Err(e2) = state.db.upsert_schedule(&s) {
                     tracing::warn!("Failed to update schedule '{}': {e2}", s.name);
@@ -408,6 +443,59 @@ fn late_fire_action(require_locked: bool, late_secs: i64) -> FireAction {
 /// the pre-run conditions passed.
 fn memory_fire_action(require_locked: bool, late_secs: i64) -> FireAction {
     late_fire_action(require_locked, late_secs)
+}
+
+/// Stable category for a deferral reason. Volatile details such as the current
+/// CPU load, idle seconds or free RAM change between ticks, so they must not
+/// defeat the log throttle.
+fn defer_reason_key(reason: &str) -> &str {
+    if reason.starts_with("desktop is not locked") {
+        "locked"
+    } else if reason.starts_with("desktop idle") {
+        "idle"
+    } else if reason.starts_with("CPU load") {
+        "cpu"
+    } else if reason.starts_with("free RAM") {
+        "ram"
+    } else if reason.starts_with("Not enough memory") {
+        "memory"
+    } else if reason.starts_with("another generation job") {
+        "busy"
+    } else if reason.starts_with("running on battery") {
+        "battery"
+    } else if reason.starts_with("no interactive user") {
+        "no-user"
+    } else if reason.starts_with("scheduler is paused") {
+        "paused"
+    } else {
+        reason
+    }
+}
+
+/// Returns `true` when a deferral log for `schedule_id` should be emitted now:
+/// the first occurrence, a changed reason category, or any occurrence at least
+/// [`SCHEDULE_DEFER_LOG_SECS`] after the previous log are emitted; repeated
+/// retry ticks with the same reason category in between are suppressed.
+fn should_log_defer(
+    last: &mut HashMap<String, (Instant, String)>,
+    schedule_id: &str,
+    reason: &str,
+    now: Instant,
+) -> bool {
+    let key = defer_reason_key(reason);
+    if let Some((at, prev)) = last.get_mut(schedule_id) {
+        if prev == key
+            && now.saturating_duration_since(*at) < Duration::from_secs(SCHEDULE_DEFER_LOG_SECS)
+        {
+            return false;
+        }
+        *at = now;
+        prev.clear();
+        prev.push_str(key);
+        return true;
+    }
+    last.insert(schedule_id.to_string(), (now, key.to_string()));
+    true
 }
 
 /// Mark a schedule occurrence as handled: record `last_run_at` and either
@@ -587,6 +675,75 @@ mod tests {
         assert_eq!(memory_fire_action(true, 86_400), FireAction::Defer);
         assert_eq!(TRIGGER_MEMORY_RETRY_SECS, 30);
         assert_eq!(SCHEDULE_RETRY_SECS, 30);
+        assert_eq!(SCHEDULE_DEFER_LOG_SECS, 300);
+    }
+
+    #[test]
+    fn defer_log_is_throttled_per_schedule_and_reason() {
+        let mut last: HashMap<String, (Instant, String)> = HashMap::new();
+        let t0 = Instant::now();
+        // First deferral logs immediately.
+        assert!(should_log_defer(
+            &mut last,
+            "s1",
+            "desktop is not locked",
+            t0
+        ));
+        // Same reason on the 30s retry ticks stays quiet until the window elapses.
+        assert!(!should_log_defer(
+            &mut last,
+            "s1",
+            "desktop is not locked",
+            t0 + Duration::from_secs(SCHEDULE_RETRY_SECS)
+        ));
+        assert!(!should_log_defer(
+            &mut last,
+            "s1",
+            "desktop is not locked",
+            t0 + Duration::from_secs(SCHEDULE_DEFER_LOG_SECS - 1)
+        ));
+        // Another schedule has its own throttle entry.
+        assert!(should_log_defer(
+            &mut last,
+            "s2",
+            "desktop is not locked",
+            t0 + Duration::from_secs(SCHEDULE_RETRY_SECS)
+        ));
+        // Once the window elapses the same reason logs again.
+        assert!(should_log_defer(
+            &mut last,
+            "s1",
+            "desktop is not locked",
+            t0 + Duration::from_secs(SCHEDULE_DEFER_LOG_SECS)
+        ));
+        // Volatile details do not count as a reason change...
+        assert!(should_log_defer(
+            &mut last,
+            "s2",
+            "CPU load 42.5% is above the 30.0% limit",
+            t0 + Duration::from_secs(60)
+        ));
+        assert!(!should_log_defer(
+            &mut last,
+            "s2",
+            "CPU load 51.0% is above the 30.0% limit",
+            t0 + Duration::from_secs(90)
+        ));
+        // ...but switching to another condition logs immediately.
+        assert!(should_log_defer(
+            &mut last,
+            "s2",
+            "free RAM 400 MB is below the required 1024 MB",
+            t0 + Duration::from_secs(120)
+        ));
+        // Clearing the entry (schedule ran, advanced or was disabled) resets it.
+        last.remove("s2");
+        assert!(should_log_defer(
+            &mut last,
+            "s2",
+            "free RAM 350 MB is below the required 1024 MB",
+            t0 + Duration::from_secs(150)
+        ));
     }
 
     #[test]

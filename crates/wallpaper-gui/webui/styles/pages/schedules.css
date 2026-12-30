@@ -345,6 +345,8 @@
   flex-wrap: wrap;
   gap: 5px;
   flex: none;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .sched-flag {
@@ -367,6 +369,28 @@
 .sched-flag .icon {
   flex: none;
   font-size: 11px;
+}
+
+/* Pre-run conditions (lock, idle, CPU, RAM) use the info tone so they stand
+   apart from the apply / quiet output flags. */
+.sched-flag.is-cond {
+  background: var(--info-soft);
+  border-color: transparent;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-flag.is-cond .icon {
+  color: var(--info);
+}
+
+.sched-row.is-off .sched-flag.is-cond {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.sched-row.is-off .sched-flag.is-cond .icon {
+  color: var(--text-3);
 }
 
 .sched-prompt {
@@ -432,6 +456,16 @@
 .sched-meta-next.is-accent .sched-meta-val {
   color: var(--accent-ink);
   font-weight: 660;
+}
+
+.sched-meta-next.is-waiting .sched-meta-val {
+  color: var(--warn);
+  font-weight: 650;
+  cursor: help;
+}
+
+.sched-meta-next.is-waiting .sched-meta-sub {
+  color: var(--text-3);
 }
 
 .sched-meta-next.is-muted .sched-meta-val {

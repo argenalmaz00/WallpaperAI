@@ -55,13 +55,14 @@ Two local-only protocols exist. Neither binds a network socket.
 | `UPDATE_SCHEDULE` | `schedule` | `SCHEDULES` |
 | `DELETE_SCHEDULE` | `id` | `SCHEDULES` |
 | `RUN_SCHEDULE_NOW` | `id` | `JOB` or `OK` |
-| `APPLY_WALLPAPER` | `path`, optional `fit`, optional `monitor_id` | `OK` (queued for agent) |
+| `APPLY_WALLPAPER` | `path`, optional `fit`, optional `monitor_id`, optional `target` | `OK` (queued for agent) |
+| `APPLY_JOB_WALLPAPER` | `job_id` | `OK` (queues a desktop apply of the completed job's image and replaces its completion toast) or `ERROR` (`not_found`) |
 | `RESTORE_PREVIOUS_WALLPAPER` | — | `OK` |
 | `RESTART_WORKER` | — | `OK` (or `ERROR` while a job is active) |
 | `GET_LOGS` | optional `lines` | `LOGS { lines }` |
 | `GET_SYSTEM_METRICS` | — | `METRICS { metrics }` (whole-PC CPU/RAM/disk) |
 | `GET_APP_METRICS` | — | `APP_METRICS { metrics: AppMetrics }` (backend service + worker only) |
-| `AGENT_POLL` | `poll: AgentPoll` (`user`, `session_id`, `monitors`, optional `ack`, `ping_only`, `idle_secs`, `session_locked`) | `AGENT_ACTIONS { actions, scheduler_paused }` |
+| `AGENT_POLL` | `poll: AgentPoll` (`user`, `session_id`, `monitors`, optional `ack`, `ping_only`, `idle_secs`, `session_locked`) | `AGENT_ACTIONS { actions, scheduler_paused, notification_job?, notification_language }` |
 | `PROBE_MODEL` | `model_id` | `PROBE_RESULT { ok, model_name, message }` |
 | `GET_MONITORS` | — | `MONITORS { monitors }` |
 | `GET_LORAS` | — | `LORAS { loras, loras_dir }` |
@@ -136,10 +137,14 @@ Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 The per-user agent polls `AGENT_POLL` periodically. The response
 `AGENT_ACTIONS` carries `WallpaperAction` entries queued by the service
 (`Apply { path, monitor_id, fit }`, `ApplyLockScreen { path }`,
-`Restore { paths, fit }`, `Notify { title, body, image_path?, undo_label? }`),
-the current `scheduler_paused` value, and an optional
+`Restore { paths, fit }`,
+`Notify { title, body, image_path?, undo_label?, apply_label?, apply_job_id? }`),
+the current `scheduler_paused` value, an optional
 `notification_job: Option<Job>` (`null` when absent, for backwards
-compatibility). When notifications are enabled in settings, the service fills
+compatibility), and `notification_language` (serde-defaulted `String`, `"ru"`
+or `"en"`): the resolved notification language for the agent-side live
+progress toast, derived from `Settings.language` (`auto` follows the Windows UI
+language, falling back to English). When notifications are enabled in settings, the service fills
 `notification_job` with the active job if it is a background job
 (`GenerationParams::is_background()`: `quiet`, schedule, idle, lock or tray
 sources), otherwise with the first queued background job; ordinary manual
@@ -159,9 +164,20 @@ activates `wallpaperai:open`; both are handled by
 Cancel sends the existing `CANCEL_GENERATION { job_id }` request; queued jobs
 are removed from the queue and running jobs are marked `cancelling` and stopped
 by the runner. Completion notifications arrive as a `Notify` action (localized
-title/body, optional preview `image_path`, optional `undo_label`); the agent
-shows them as a separate completion toast (`wallpaperai:undo` activates
-`RESTORE_PREVIOUS_WALLPAPER`), falling back to a tray balloon. `--register-toast
+title/body, optional preview `image_path`, optional `undo_label`, optional
+`apply_label` + `apply_job_id`); the agent shows them as a separate completion
+toast, falling back to a tray balloon. `Notify.undo_label` is set only when the
+desktop wallpaper was applied (`wallpaperai:undo` activates
+`RESTORE_PREVIOUS_WALLPAPER`). For generated-only and lock-screen-only jobs the
+action instead carries `apply_label` (`Установить обои` / `Set wallpaper`) and
+`apply_job_id`; clicking it sends
+`APPLY_JOB_WALLPAPER { job_id }`. The service validates that the completed job's
+generated image exists, queues a desktop apply for it, and (when notifications
+are enabled) replaces the completion toast with a localized `Wallpaper updated`
+/ `Обои обновлены` `Notify` that keeps the preview image and carries
+`undo_label`. Older senders omit the optional `Notify` fields and
+`AgentActions.notification_language`; serde defaults keep those payloads valid.
+`--register-toast
 [<shortcut.lnk>]` (and the agent's startup self-heal) writes the per-user
 AUMID/protocol keys and ensures a Start Menu shortcut carries
 `System.AppUserModel.ID`.

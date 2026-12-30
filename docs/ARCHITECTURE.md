@@ -121,30 +121,44 @@ inference, or cloud API is part of the product.
   device-wide utilization with a matching `gpu_note`. The sampler lives behind
   a `Mutex` in `AppState`.
 - **Agent queue**: actions for the desktop agent (`ApplyWallpaper`,
-  `RestoreWallpaper`, completion `Notify { title, body, image_path, undo_label }`)
+  `RestoreWallpaper`, completion
+  `Notify { title, body, image_path, undo_label, apply_label, apply_job_id }`)
   are queued in state and fetched by `AgentPoll`; the agent reports online
   status, wallpaper results (`ack` + additional `acks` for batched actions) and
   scheduler-pause state. Completion `Notify` text is localized (explicit
   `language` setting, or the Windows UI language for `auto`), carries the
-  generated image as a preview, and includes `undo_label` only when the desktop
-  wallpaper was applied. Each `AgentPoll` response also carries
-  `notification_job`, computed by `AppState::notification_job()`: when
-  `notifications_enabled` is true it selects the active background job or else
-  the first queued background job (`is_background()`: quiet / schedule / idle /
-  lock / tray), never a manual foreground GUI job. Completion notifications in
-  `runner::complete_job` are gated by the same background predicate, while the
-  agent's native toast module (`toast.rs`, `NativeToasts`) mirrors that job
-  into a real Windows 11 Shell notification (`ToastNotificationManager`,
-  ToastGeneric XML with title/prompt and a `<progress>` bar plus status bound to
+  generated image as a preview, and offers exactly one action: `undo_label`
+  (`Отменить применение` / `Undo apply`) when the desktop wallpaper was applied,
+  or `apply_label` (`Установить обои` / `Set wallpaper`) together with
+  `apply_job_id` when only the lock screen was updated or the image was generated
+  without being applied. Clicking the apply action sends
+  `ApplyJobWallpaper { job_id }`: `server::apply_job_wallpaper` loads the
+  completed job from the database, validates its generated image, queues a
+  desktop apply, and (when notifications are enabled) queues a replacement
+  `Notify` (`Wallpaper updated` / `Обои обновлены`, same preview, `undo_label`)
+  so the completion toast changes into the undo state. Each `AgentPoll` response
+  also carries `notification_job`, computed by `AppState::notification_job()`:
+  when `notifications_enabled` is true it selects the active background job or
+  else the first queued background job (`is_background()`: quiet / schedule /
+  idle / lock / tray), never a manual foreground GUI job, plus
+  `notification_language` (`"ru"` or `"en"`, resolved from `Settings.language`
+  by `runner::notification_language_code`, `auto` following the Windows UI
+  language with English fallback) so the live progress toast uses the same
+  language. Completion notifications in `runner::complete_job` are gated by the
+  same background predicate, while the agent's native toast module (`toast.rs`,
+  `NativeToasts`) mirrors that job into a real Windows 11 Shell notification
+  (`ToastNotificationManager`, ToastGeneric XML with the application icon,
+  localized title/status and prompt and a `<progress>` bar plus status bound to
   `NotificationData`): it is updated with `UpdateWithTagAndGroup`, removed via
   `History().RemoveGroupedTagWithId` when the job stops or notifications are
   off, honours `ToastNotifier::Setting()`, and stops updating after
-  `NotificationNotFound` (user dismissed or clicked an action). Cancel/body
+  `NotificationNotFound` (user dismissed or clicked an action). Cancel/body/apply
   activations are protocol URIs (`wallpaperai:cancel/<job_id>`,
-  `wallpaperai:open`) registered under HKCU/HKLM Classes; the Shell launches
+  `wallpaperai:open`, and the completion toast's apply/undo actions)
+  registered under HKCU/HKLM Classes; the Shell launches
   `WallpaperAIUserAgent.exe --toast-action <uri>` which sends
-  `CancelGeneration { job_id }`, restores the previous wallpaper, or opens the
-  GUI. Unpackaged toast delivery
+  `CancelGeneration { job_id }`, `ApplyJobWallpaper { job_id }`, restores the
+  previous wallpaper, or opens the GUI. Unpackaged toast delivery
   requires the `WallpaperAI.Desktop` AUMID registration and a Start Menu
   shortcut carrying `System.AppUserModel.ID`; the installer/`install-app.ps1`
   stamp the shortcut, `--register-toast` writes the keys, and the agent
@@ -270,11 +284,14 @@ inference, or cloud API is part of the product.
   Only one GUI instance exists per session (`Local\WallpaperAI.Gui` mutex).
 - **Quiet/background generation toast** (`toast.rs`): while a quiet or
   background job is active or queued (and `notifications_enabled` is true), the
-  agent synchronises a real Windows 11 system toast hosted by Windows Shell:
-  title (`Quiet generation`/`Background generation`), prompt, live
-  stage/step/elapsed status and a native `<progress>` bar (determinate while
-  sampling steps are reported, indeterminate for queued/loading/starting/
-  cancelling) plus a native `Cancel` action. The toast XML is posted through
+  agent synchronises a real Windows 11 system toast hosted by Windows Shell.
+  The toast displays the application icon, a localized title (`Quiet
+  generation`/`Background generation` or their Russian equivalents),
+  prompt, live stage/step/elapsed status and a native `<progress>` bar
+  (determinate while sampling steps are reported, indeterminate for
+  queued/loading/starting/cancelling) plus a native localized `Cancel` action;
+  its text follows `AgentActions.notification_language` (`"ru"`/`"en"` from the
+  poll response). The toast XML is posted through
   `ToastNotificationManager::CreateToastNotifierWithId` under AUMID
   `WallpaperAI.Desktop` and data-bound values are refreshed with
   `ToastNotifier::UpdateWithTagAndGroup` (tag `wai-progress`, group
@@ -282,19 +299,25 @@ inference, or cloud API is part of the product.
   activates `wallpaperai:cancel/<job_id>`; clicking the toast body activates
   `wallpaperai:open`; the registered protocol command runs
   `WallpaperAIUserAgent.exe --toast-action <uri>`, which validates the URI and
-  sends `CancelGeneration { job_id }`, restores the previous wallpaper, or
-  opens the GUI. The progress toast is removed
+  sends `CancelGeneration { job_id }`, `ApplyJobWallpaper { job_id }`, restores
+  the previous wallpaper, or opens the GUI. The progress toast is removed
   when the job finishes, fails, is cancelled, notifications are turned off, the
   system toast setting is not `Enabled`, the service is lost or the agent
   exits. Manual foreground generation in the open GUI window does not show a
   toast. The tray's Generate actions do not show an immediate "started" balloon
   any more. When a background/quiet job completes, the service queues a
   localized `Notify` action; the agent renders it as a separate completion toast
-  (tag `wai-done`) with the generated image as a hero preview and, when the
-  desktop was updated, an `Отменить применение` / `Undo apply` button
-  (`wallpaperai:undo`) that restores the previously captured wallpaper. If the
-  native toast is unavailable or disabled, the agent falls back to a tray
-  balloon with the localized title/body (without image/button).
+  (tag `wai-done`) with the application icon and the generated image as a hero
+  preview. When the desktop was updated, the toast carries an `Отменить
+  применение` / `Undo apply` button (`wallpaperai:undo`) that restores the
+  previously captured wallpaper. When the image was generated without being
+  applied, or only the lock screen was updated, the toast instead carries an
+  `Установить обои` / `Set wallpaper` button; clicking it invokes
+  `ApplyJobWallpaper` so the service queues the desktop apply and replaces the
+  completion toast with a localized `Wallpaper updated` / `Обои обновлены`
+  toast that keeps the preview and now offers the undo button. If the native
+  toast is unavailable or disabled, the agent falls back to a tray balloon with
+  the localized title/body (without image/button).
 - **Toast identity registration** (`--register-toast [<shortcut.lnk>]` and
   agent startup): writes `HKCU\Software\Classes\AppUserModelId\WallpaperAI.Desktop`
   (`DisplayName`, `IconUri`, `ShowInSettings`) and

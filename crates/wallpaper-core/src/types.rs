@@ -890,6 +890,13 @@ pub enum WallpaperActionKind {
         /// Localized label of the "undo apply" action button; `None` hides it.
         #[serde(default)]
         undo_label: Option<String>,
+        /// Localized label of the "set wallpaper" action button; `None` hides it.
+        #[serde(default)]
+        apply_label: Option<String>,
+        /// Job id whose generated image should be applied when the "set
+        /// wallpaper" action button is clicked.
+        #[serde(default)]
+        apply_job_id: Option<String>,
     },
 }
 
@@ -1116,11 +1123,15 @@ mod tests {
                 body,
                 image_path,
                 undo_label,
+                apply_label,
+                apply_job_id,
             } => {
                 assert_eq!(title, "Wallpaper AI");
                 assert_eq!(body, "Image generated");
                 assert!(image_path.is_none());
                 assert!(undo_label.is_none());
+                assert!(apply_label.is_none());
+                assert!(apply_job_id.is_none());
             }
             other => panic!("unexpected action: {other:?}"),
         }
@@ -1135,11 +1146,38 @@ mod tests {
                 body,
                 image_path,
                 undo_label,
+                apply_label,
+                apply_job_id,
             } => {
                 assert_eq!(title, "Обои обновлены");
                 assert_eq!(body, "кот");
                 assert_eq!(image_path.as_deref(), Some(r"C:\img.png"));
                 assert_eq!(undo_label.as_deref(), Some("Отменить применение"));
+                assert!(apply_label.is_none());
+                assert!(apply_job_id.is_none());
+            }
+            other => panic!("unexpected action: {other:?}"),
+        }
+
+        let apply = serde_json::from_str::<WallpaperActionKind>(
+            r#"{"Notify":{"title":"Image generated","body":"кот","image_path":"C:\\img.png","apply_label":"Set wallpaper","apply_job_id":"job-42"}}"#,
+        )
+        .unwrap();
+        match apply {
+            WallpaperActionKind::Notify {
+                title,
+                body,
+                image_path,
+                undo_label,
+                apply_label,
+                apply_job_id,
+            } => {
+                assert_eq!(title, "Image generated");
+                assert_eq!(body, "кот");
+                assert_eq!(image_path.as_deref(), Some(r"C:\img.png"));
+                assert!(undo_label.is_none());
+                assert_eq!(apply_label.as_deref(), Some("Set wallpaper"));
+                assert_eq!(apply_job_id.as_deref(), Some("job-42"));
             }
             other => panic!("unexpected action: {other:?}"),
         }

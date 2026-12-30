@@ -8,7 +8,7 @@ import {
 } from '../actions.js';
 import { icon } from '../icons.js';
 import {
-  esc, fmtCountdown, fmtRelative, fmtDateTime, isoDate, parseIntStrict, pad2, basename,
+  esc, fmtCountdown, fmtRelative, fmtDateTime, isoDate, parseIntStrict, pad2, basename, parseLocale,
 } from '../format.js';
 import * as ui from '../ui.js';
 import { qs, qsa } from '../ui.js';
@@ -70,6 +70,19 @@ register('schedules', {
     tipApplyBoth: 'The generated image is set as desktop wallpaper and lock screen',
     flagQuiet: 'Quiet',
     tipQuiet: 'Runs with fewer threads and low priority',
+    condLocked: 'Only when locked',
+    condLockedTip: 'Runs only while the desktop is locked.',
+    condIdle: 'Only when idle',
+    condIdleMin: 'Only when idle ≥ {min} min',
+    condIdleTip: 'Runs only when there is no keyboard or mouse input.',
+    condIdleMinTip: 'Runs only after at least {min} min without keyboard or mouse input.',
+    condCpu: 'CPU ≤ {value}%',
+    condCpuTip: 'Runs only while CPU load is at or below {value}%.',
+    condRam: 'RAM ≥ {value} MB',
+    condRamTip: 'Runs only while at least {value} MB of RAM is free.',
+    waitingConditions: 'Waiting for conditions',
+    waitingConditionsTip: 'The scheduled time has arrived, but the run is waiting for its run conditions to be met.',
+    summaryNextWaiting: 'next run waiting for conditions',
     emptyTitle: 'No schedules yet',
     emptyText: 'Create a schedule and Wallpaper AI will generate fresh wallpapers at the right time — daily, weekly, or whenever your PC is idle.',
     emptyCta: 'Create schedule',
@@ -278,6 +291,19 @@ register('schedules', {
     tipApplyBoth: 'Готовое изображение устанавливается на рабочий стол и экран блокировки',
     flagQuiet: 'Тихий',
     tipQuiet: 'Запуск с меньшим числом потоков и низким приоритетом',
+    condLocked: 'Только при блокировке',
+    condLockedTip: 'Запуск начнётся только при заблокированном экране.',
+    condIdle: 'Только при простое',
+    condIdleMin: 'Только при простое ≥ {min} мин',
+    condIdleTip: 'Запуск начнётся только при отсутствии ввода с клавиатуры и мыши.',
+    condIdleMinTip: 'Запуск начнётся только после ≥ {min} мин без ввода с клавиатуры и мыши.',
+    condCpu: 'CPU ≤ {value}%',
+    condCpuTip: 'Запуск начнётся, только когда загрузка CPU не выше {value}%.',
+    condRam: 'RAM ≥ {value} МБ',
+    condRamTip: 'Запуск начнётся, только когда свободно не менее {value} МБ RAM.',
+    waitingConditions: 'Ожидает условий',
+    waitingConditionsTip: 'Запланированное время наступило, но запуск ждёт выполнения условий запуска.',
+    summaryNextWaiting: 'ближайший запуск ожидает условий',
     emptyTitle: 'Расписаний пока нет',
     emptyText: 'Создайте расписание — Wallpaper AI будет сама создавать новые обои в нужное время: ежедневно, по дням недели или когда компьютер простаивает.',
     emptyCta: 'Создать расписание',
@@ -505,6 +531,73 @@ function intervalMinLabel(minutes) {
   return n === 1 ? t('schedules.everyMinOne') : t('schedules.everyN', { n });
 }
 
+/** Locale-aware number for condition badges ("25,5" in Russian, "25.5" in English). */
+function fmtCondNumber(value, lang, maxFractionDigits = 2) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value ?? '');
+  try {
+    return new Intl.NumberFormat(parseLocale(lang), { maximumFractionDigits: maxFractionDigits }).format(n);
+  } catch {
+    return String(n);
+  }
+}
+
+/** Active pre-run conditions configured on a schedule, in display order. */
+function preRunConditionKeys(p) {
+  const out = [];
+  if (!p) return out;
+  if (p.require_locked) out.push('locked');
+  if (p.require_idle) out.push('idle');
+  if (Number(p.max_cpu_percent) > 0) out.push('cpu');
+  if (Number(p.min_free_ram_mb) > 0) out.push('ram');
+  return out;
+}
+
+function hasPreRunCondition(p) {
+  return preRunConditionKeys(p).length > 0;
+}
+
+/** Badge markup for the schedule's active pre-run conditions, each with an explanatory tooltip. */
+function conditionFlagsHtml(p, lang) {
+  const flags = [];
+  for (const key of preRunConditionKeys(p)) {
+    if (key === 'locked') {
+      flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condLockedTip'))}">${icon('lock', 12)}<span>${esc(t('schedules.condLocked'))}</span></span>`);
+    } else if (key === 'idle') {
+      const min = Number(p.min_idle_minutes);
+      const hasMin = Number.isFinite(min) && min >= 1;
+      const value = hasMin ? fmtCondNumber(min, lang, 0) : '';
+      const label = hasMin ? t('schedules.condIdleMin', { min: value }) : t('schedules.condIdle');
+      const tip = hasMin ? t('schedules.condIdleMinTip', { min: value }) : t('schedules.condIdleTip');
+      flags.push(`<span class="sched-flag is-cond" data-tip="${esc(tip)}">${icon('clock', 12)}<span>${esc(label)}</span></span>`);
+    } else if (key === 'cpu') {
+      const value = fmtCondNumber(p.max_cpu_percent, lang);
+      flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condCpuTip', { value }))}">${icon('cpu', 12)}<span>${esc(t('schedules.condCpu', { value }))}</span></span>`);
+    } else if (key === 'ram') {
+      const value = fmtCondNumber(p.min_free_ram_mb, lang, 0);
+      flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condRamTip', { value }))}">${icon('memory-stick', 12)}<span>${esc(t('schedules.condRam', { value }))}</span></span>`);
+    }
+  }
+  return flags;
+}
+
+/**
+ * True when an enabled schedule's next run is due but cannot start yet because
+ * it is waiting on one or more pre-run conditions (lock, idle, CPU, RAM).
+ */
+function isWaitingForConditions(s, paused = false, now = Date.now()) {
+  if (!s || !s.enabled || paused || !s.next_run_at) return false;
+  if (!hasPreRunCondition(s.params)) return false;
+  const due = Date.parse(s.next_run_at);
+  return !Number.isNaN(due) && due <= now;
+}
+
+/** Countdown text for the next run; overdue condition-gated rows say they are waiting. */
+function nextCountdownText(s, paused, lang, now = Date.now()) {
+  if (isWaitingForConditions(s, paused, now)) return t('schedules.waitingConditions');
+  return fmtCountdown(s && s.next_run_at, lang, now);
+}
+
 function modeIcon(mode, p = {}) {
   if (mode === 'seasonal') return SEASON_ICONS[p.season] || 'leaf';
   return MODE_ICONS[mode] || 'clock';
@@ -628,13 +721,13 @@ function sortSchedules(list) {
   });
 }
 
-function earliestNext(list) {
+function earliestNextSchedule(list) {
   let best = null;
   let bestMs = Infinity;
   for (const s of list || []) {
     if (!s.enabled || !s.next_run_at) continue;
     const ms = Date.parse(s.next_run_at);
-    if (!Number.isNaN(ms) && ms < bestMs) { bestMs = ms; best = s.next_run_at; }
+    if (!Number.isNaN(ms) && ms < bestMs) { bestMs = ms; best = s; }
   }
   return best;
 }
@@ -753,9 +846,10 @@ export default {
       if (paused) {
         text += ` · ${t('schedules.summaryPaused')}`;
       } else {
-        const next = earliestNext(list);
-        const diff = next ? Date.parse(next) - Date.now() : NaN;
-        if (next && diff > 0) text += ` · ${t('schedules.summaryNext', { when: fmtRelative(next, langNow()) })}`;
+        const next = earliestNextSchedule(list);
+        const diff = next ? Date.parse(next.next_run_at) - Date.now() : NaN;
+        if (next && diff > 0) text += ` · ${t('schedules.summaryNext', { when: fmtRelative(next.next_run_at, langNow()) })}`;
+        else if (next && isWaitingForConditions(next, paused)) text += ` · ${t('schedules.summaryNextWaiting')}`;
         else if (next) text += ` · ${t('schedules.summaryNextDue')}`;
         else text += ` · ${t('schedules.summaryNoNext')}`;
       }
@@ -841,12 +935,17 @@ export default {
       if (p.quiet) {
         flags.push(`<span class="sched-flag" data-tip="${esc(t('schedules.tipQuiet'))}">${icon('moon', 12)}<span>${esc(t('schedules.flagQuiet'))}</span></span>`);
       }
+      for (const flag of conditionFlagsHtml(p, lang)) flags.push(flag);
 
       const nextIso = enabled && s.next_run_at && !Number.isNaN(Date.parse(s.next_run_at)) ? s.next_run_at : '';
-      const nextAccent = Boolean(nextIso) && !paused;
+      const nextWaiting = Boolean(nextIso) && isWaitingForConditions(s, paused);
+      const nextAccent = Boolean(nextIso) && !paused && !nextWaiting;
       const nextMuted = Boolean(nextIso) && paused;
+      const nextTip = nextMuted
+        ? t('schedules.nextPausedTip')
+        : nextWaiting ? t('schedules.waitingConditionsTip') : '';
       const nextHtml = nextIso
-        ? `<span class="sched-meta-val" data-next="${esc(nextIso)}">${esc(fmtCountdown(nextIso, lang))}</span>
+        ? `<span class="sched-meta-val" data-next="${esc(nextIso)}">${esc(nextCountdownText(s, paused, lang))}</span>
            <span class="sched-meta-sub" data-next-abs="${esc(nextIso)}">${esc(fmtDateTime(nextIso, lang))}</span>`
         : `<span class="sched-meta-val is-empty">${esc(t('schedules.notScheduled'))}</span>`;
       const lastIso = s.last_run_at && !Number.isNaN(Date.parse(s.last_run_at)) ? s.last_run_at : '';
@@ -879,8 +978,8 @@ export default {
           </div>
 
           <div class="sched-meta">
-            <div class="sched-meta-item sched-meta-next${nextAccent ? ' is-accent' : ''}${nextMuted ? ' is-muted' : ''}"
-              ${nextMuted ? `data-tip="${esc(t('schedules.nextPausedTip'))}"` : ''}>
+            <div class="sched-meta-item sched-meta-next${nextAccent ? ' is-accent' : ''}${nextMuted ? ' is-muted' : ''}${nextWaiting ? ' is-waiting' : ''}"
+              ${nextTip ? `data-tip="${esc(nextTip)}"` : ''}>
               <span class="sched-meta-label">${esc(t('schedules.nextRun'))}</span>
               ${nextHtml}
             </div>
@@ -951,8 +1050,21 @@ export default {
     function refreshTimes() {
       if (destroyed) return;
       const lang = langNow();
+      const paused = Boolean(getState().status?.scheduler_paused);
+      const now = Date.now();
       qsa('[data-next]', bodyEl).forEach((el) => {
-        el.textContent = fmtCountdown(el.dataset.next, lang);
+        const row = el.closest('.sched-row');
+        const s = row ? findSchedule(row.dataset.id) : null;
+        const waiting = s ? isWaitingForConditions(s, paused, now) : false;
+        el.textContent = s ? nextCountdownText(s, paused, lang, now) : fmtCountdown(el.dataset.next, lang, now);
+        const item = el.closest('.sched-meta-next');
+        if (!item) return;
+        item.classList.toggle('is-waiting', waiting);
+        item.classList.toggle('is-accent', !paused && !waiting);
+        item.classList.toggle('is-muted', paused);
+        if (paused) item.setAttribute('data-tip', t('schedules.nextPausedTip'));
+        else if (waiting) item.setAttribute('data-tip', t('schedules.waitingConditionsTip'));
+        else item.removeAttribute('data-tip');
       });
       qsa('[data-last]', bodyEl).forEach((el) => {
         el.textContent = fmtRelative(el.dataset.last, lang);

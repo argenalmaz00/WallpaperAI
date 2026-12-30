@@ -167,8 +167,12 @@ fn main() {
                 Ok(Response::AgentActions {
                     actions,
                     notification_job,
+                    notification_language,
                     ..
                 }) => {
+                    if !notification_language.trim().is_empty() {
+                        toasts.set_language(toast::ToastLang::from_code(&notification_language));
+                    }
                     toasts.sync(notification_job.as_ref());
                     for action in actions {
                         let ack = run_action(&shell, &mut toasts, &action);
@@ -240,6 +244,9 @@ fn toast_action_request(action: &toast::ToastAction) -> Option<Request> {
         toast::ToastAction::Cancel { job_id } => Some(Request::CancelGeneration {
             job_id: job_id.clone(),
         }),
+        toast::ToastAction::Apply { job_id } => Some(Request::ApplyJobWallpaper {
+            job_id: job_id.clone(),
+        }),
         toast::ToastAction::Undo => Some(Request::RestorePreviousWallpaper),
     }
 }
@@ -293,7 +300,8 @@ async fn undo_apply_from_toast() -> i32 {
 }
 
 /// Handle a click on the native toast body (`wallpaperai:open`), its Cancel
-/// button (`wallpaperai:cancel/<job-id>`) or Undo apply (`wallpaperai:undo`).
+/// button (`wallpaperai:cancel/<job-id>`), Set wallpaper
+/// (`wallpaperai:apply/<job-id>`) or Undo apply (`wallpaperai:undo`).
 /// Returns the process exit code.
 async fn handle_toast_action(uri: &str) -> i32 {
     let Some(action) = toast::parse_action(uri) else {
@@ -335,6 +343,35 @@ async fn handle_toast_action(uri: &str) -> i32 {
                 }
                 Err(e) => {
                     tracing::warn!("Cancel request for job {job_id} failed: {e}");
+                    3
+                }
+            }
+        }
+        Some(Request::ApplyJobWallpaper { job_id }) => {
+            match request_timeout(
+                &Request::ApplyJobWallpaper {
+                    job_id: job_id.clone(),
+                },
+                Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(Response::Ok) => {
+                    tracing::info!(
+                        "Apply wallpaper request for job {job_id} sent from the Windows toast notification"
+                    );
+                    0
+                }
+                Ok(Response::Error { message, .. }) => {
+                    tracing::warn!("Apply wallpaper request for job {job_id} was rejected: {message}");
+                    1
+                }
+                Ok(_) => {
+                    tracing::warn!("Unexpected response to apply wallpaper request for job {job_id}");
+                    2
+                }
+                Err(e) => {
+                    tracing::warn!("Apply wallpaper request for job {job_id} failed: {e}");
                     3
                 }
             }
@@ -412,12 +449,16 @@ fn run_action(
             body,
             image_path,
             undo_label,
+            apply_label,
+            apply_job_id,
         } => {
             let view = toast::CompletionToastView::new(
                 title,
                 body,
                 image_path.as_deref(),
                 undo_label.as_deref(),
+                apply_label.as_deref(),
+                apply_job_id.as_deref(),
             );
             if let Err(e) = toasts.show_completion(&view) {
                 tracing::warn!(
@@ -539,6 +580,24 @@ mod tests {
         assert!(matches!(
             toast_action_request(&parsed),
             Some(Request::RestorePreviousWallpaper)
+        ));
+        // End-to-end: the "set wallpaper" button URI routes to ApplyJobWallpaper.
+        assert!(matches!(
+            toast_action_request(&toast::ToastAction::Apply {
+                job_id: "job-8".into()
+            }),
+            Some(Request::ApplyJobWallpaper { job_id }) if job_id == "job-8"
+        ));
+        let parsed = toast::parse_action("wallpaperai:apply/job-8").expect("apply URI");
+        assert_eq!(
+            parsed,
+            toast::ToastAction::Apply {
+                job_id: "job-8".into()
+            }
+        );
+        assert!(matches!(
+            toast_action_request(&parsed),
+            Some(Request::ApplyJobWallpaper { job_id }) if job_id == "job-8"
         ));
     }
 

@@ -1411,6 +1411,8 @@ impl AppState {
             body: "New wallpaper generated".into(),
             image_path: None,
             undo_label: None,
+            apply_label: None,
+            apply_job_id: None,
         });
     }
 

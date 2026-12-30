@@ -421,6 +421,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             monitor_id,
             target,
         } => apply_wallpaper(state, &path, fit, monitor_id, target),
+        Request::ApplyJobWallpaper { job_id } => apply_job_wallpaper(state, &job_id),
         Request::RestorePreviousWallpaper => {
             let (prev, fit) = {
                 let inner = state.inner.lock().unwrap();
@@ -485,10 +486,13 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             let actions = state.agent_take_actions(&poll);
             let paused = state.inner.lock().unwrap().scheduler_paused;
             let notification_job = state.notification_job();
+            let settings = state.settings_snapshot();
             Response::AgentActions {
                 actions,
                 scheduler_paused: paused,
                 notification_job,
+                notification_language: crate::runner::notification_language_code(&settings.language)
+                    .to_string(),
             }
         }
     }
@@ -521,6 +525,41 @@ fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) ->
         },
         Err(e) => Response::error("storage", format!("Failed to save schedule: {e}")),
     }
+}
+
+/// Apply the generated image of a completed job to the desktop (toast "set
+/// wallpaper" action) and replace its completion toast with a localized
+/// "wallpaper updated" notification carrying the undo action.
+fn apply_job_wallpaper(state: &Arc<AppState>, job_id: &str) -> Response {
+    let Some(job) = state.db.get_job(job_id) else {
+        return Response::error("not_found", "Job not found");
+    };
+    let Some(path) = job
+        .image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    else {
+        return Response::error("not_found", "Job has no generated image");
+    };
+    if !Path::new(path).is_file() {
+        return Response::error("not_found", "Generated wallpaper image does not exist");
+    }
+    let resp = apply_wallpaper(state, path, None, None, Some("desktop".to_string()));
+    if matches!(resp, Response::Ok) {
+        let settings = state.settings_snapshot();
+        if settings.notifications_enabled {
+            if let Some(notify) = crate::runner::completion_notify(
+                &job,
+                true,
+                &settings.language,
+                crate::runner::CompletionOutcome::AppliedDesktop,
+            ) {
+                state.push_action(notify);
+            }
+        }
+    }
+    resp
 }
 
 fn apply_wallpaper(

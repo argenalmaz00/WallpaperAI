@@ -39,6 +39,7 @@ fn probe_config(exe: &Path, activation_file: &Path) -> ToastConfig {
         handler_command: format!("\"{exe_s}\" --probe-activation \"{act_s}\" \"%1\""),
         tag: "wai-prog".into(),
         group: "wallpaperai-probe".into(),
+        logo_uri: None,
     }
 }
 

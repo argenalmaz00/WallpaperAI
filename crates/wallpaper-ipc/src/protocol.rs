@@ -68,6 +68,10 @@ pub enum Request {
         target: Option<String>,
     },
     RestorePreviousWallpaper,
+    /// Apply the generated image of a completed job to the desktop and, when
+    /// desktop notifications are enabled, replace its completion toast with a
+    /// localized "wallpaper updated" notification carrying an undo action.
+    ApplyJobWallpaper { job_id: String },
     RestartWorker,
     /// Unload the inference model from memory immediately (used when the GUI
     /// window closes/hides; an active generation is cancelled first).
@@ -127,6 +131,10 @@ pub enum Response {
         /// notification (with Cancel), when notifications are enabled.
         #[serde(default)]
         notification_job: Option<Job>,
+        /// Resolved notification language code (`"ru"` or `"en"`) for the
+        /// agent-side live progress toast.
+        #[serde(default)]
+        notification_language: String,
     },
     Monitors { monitors: Vec<MonitorInfo> },
     ProbeResult { ok: bool, model_name: String, message: String },
@@ -210,5 +218,52 @@ mod tests {
         .unwrap();
         assert!(!p.use_model_loras);
         assert!(p.loras.is_empty());
+    }
+
+    #[test]
+    fn apply_job_wallpaper_request_roundtrips() {
+        let req: Request = serde_json::from_str(
+            r#"{"cmd":"APPLY_JOB_WALLPAPER","job_id":"job-1"}"#,
+        )
+        .unwrap();
+        assert!(matches!(req, Request::ApplyJobWallpaper { job_id } if job_id == "job-1"));
+        let json = serde_json::to_string(&Request::ApplyJobWallpaper { job_id: "job-1".into() })
+            .unwrap();
+        assert_eq!(json, r#"{"cmd":"APPLY_JOB_WALLPAPER","job_id":"job-1"}"#);
+    }
+
+    #[test]
+    fn agent_actions_defaults_notification_language_for_older_payloads() {
+        let resp: Response = serde_json::from_str(
+            r#"{"kind":"AGENT_ACTIONS","actions":[],"scheduler_paused":false}"#,
+        )
+        .unwrap();
+        match resp {
+            Response::AgentActions {
+                notification_language,
+                notification_job,
+                ..
+            } => {
+                assert!(notification_language.is_empty());
+                assert!(notification_job.is_none());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        let resp: Response = serde_json::from_str(
+            r#"{"kind":"AGENT_ACTIONS","actions":[],"scheduler_paused":true,"notification_language":"ru"}"#,
+        )
+        .unwrap();
+        match resp {
+            Response::AgentActions {
+                notification_language,
+                scheduler_paused,
+                ..
+            } => {
+                assert_eq!(notification_language, "ru");
+                assert!(scheduler_paused);
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
     }
 }
