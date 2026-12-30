@@ -18,6 +18,13 @@
          dist\WallpaperAI-Setup.exe. If installer\redist\MicrosoftEdgeWebView2Setup.exe
          (the Evergreen WebView2 bootstrapper) is present it is staged into
          redist\ so the installer can add the WebView2 Runtime when missing.
+      7. Authenticode-sign and verify the staged executables (and the installer
+         after ISCC compiles it) with scripts\sign.ps1 when a code-signing
+         certificate is available (local Cert:\CurrentUser\My certificate from
+         scripts\create-signing-cert.ps1, or WALLPAPERAI_SIGN_THUMBPRINT /
+         WALLPAPERAI_SIGN_PFX). If no certificate/signtool is available the
+         build prints a warning and continues with unsigned binaries. Signing
+         failures abort the build. See docs\SIGNING.md.
 
     CUDA/Vulkan are optional: a CPU-only build never requires the CUDA Toolkit
     or the Vulkan SDK.
@@ -37,6 +44,12 @@
 .PARAMETER SkipSmoke
     Run unit tests but skip the slower integration smoke test (real generation).
 
+.PARAMETER SkipSign
+    Do not Authenticode-sign the staged executables or the installer. By default
+    build.ps1 signs them when a signing certificate and signtool.exe are
+    available (set WALLPAPERAI_SIGN_THUMBPRINT / WALLPAPERAI_SIGN_PFX or run
+    scripts\create-signing-cert.ps1 once; see docs\SIGNING.md).
+
 .PARAMETER Jobs
     Parallel compile jobs for ninja (default 2; use 1 on low-RAM machines).
 
@@ -52,6 +65,7 @@ param(
     [switch]$SkipTests,
     [switch]$SkipInstaller,
     [switch]$SkipSmoke,
+    [switch]$SkipSign,
     [ValidateRange(1, 64)]
     [int]$Jobs = 2,
     [switch]$DebugBuild
@@ -79,6 +93,40 @@ function Invoke-External {
     } finally {
         $ErrorActionPreference = $prev
     }
+}
+
+# Runs scripts\sign.ps1 in a child Windows PowerShell process so its exit code
+# and strict error handling stay isolated from this build script.
+function Invoke-SignScript {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $signScript = Join-Path $Root 'scripts\sign.ps1'
+    if (-not (Test-Path -LiteralPath $signScript)) { throw "Missing signing script: $signScript" }
+    $allArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $signScript) + $Arguments
+    return (Invoke-External 'powershell' $allArgs)
+}
+
+# Quiet availability probe: scripts\sign.ps1 -Check exits 0 when both a
+# certificate and signtool.exe can be resolved, 1 otherwise.
+function Test-SigningAvailable {
+    $signScript = Join-Path $Root 'scripts\sign.ps1'
+    if (-not (Test-Path -LiteralPath $signScript)) {
+        return [pscustomobject]@{ Available = $false; Message = 'scripts\sign.ps1 not found' }
+    }
+    $prev = $ErrorActionPreference
+    $output = @()
+    $code = 1
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $signScript -Check 2>&1 | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+    } catch {
+        $output = @($_.Exception.Message)
+        $code = 1
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $text = (($output | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' ').Trim()
+    return [pscustomobject]@{ Available = ($code -eq 0); Message = $text }
 }
 
 function Find-Iscc {
@@ -259,6 +307,34 @@ if (Test-Path $wv2Bootstrapper) {
 }
 Write-Ok "dist\WallpaperAI staged ($((Get-ChildItem $dist -Recurse -File | Measure-Object).Count) files)"
 
+# Sign the staged executables before the installer packages them, so the
+# installer contains signed binaries and the setup executable can be signed
+# afterwards. Signing is best-effort only for availability: a missing
+# certificate warns and continues with unsigned binaries, while a signing or
+# verification failure aborts the build.
+$signAvailable = $false
+if ($SkipSign) {
+    Write-Step 'Skipping code signing (-SkipSign)'
+} else {
+    Write-Step 'Checking Authenticode code-signing availability'
+    $signProbe = Test-SigningAvailable
+    if ($signProbe.Available) {
+        $signAvailable = $true
+        Write-Ok ($signProbe.Message)
+        Write-Step 'Signing staged executables (Authenticode)'
+        if ((Invoke-SignScript -Arguments @('-Dist')) -ne 0) {
+            throw 'Code signing of staged executables failed (scripts\sign.ps1 -Dist). See the output above and docs\SIGNING.md.'
+        }
+        Write-Ok 'Staged executables signed and verified'
+    } else {
+        $why = if ($signProbe.Message) { $signProbe.Message } else { 'scripts\sign.ps1 -Check failed' }
+        Write-Warn2 ("Code signing unavailable: " + $why)
+        Write-Warn2 'Staged executables and installer will be UNSIGNED.'
+        Write-Warn2 'To enable signing run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-signing-cert.ps1'
+        Write-Warn2 'Or configure a real certificate via WALLPAPERAI_SIGN_THUMBPRINT / WALLPAPERAI_SIGN_PFX (see docs\SIGNING.md).'
+    }
+}
+
 if (-not $SkipInstaller) {
     if ($iscc) {
         Write-Step 'Compiling Windows installer (Inno Setup)'
@@ -266,6 +342,17 @@ if (-not $SkipInstaller) {
             throw "ISCC failed with exit code $LASTEXITCODE"
         }
         Write-Ok ("Installer: " + (Join-Path $Root 'dist\WallpaperAI-Setup.exe'))
+        if ($signAvailable) {
+            Write-Step 'Signing installer (Authenticode)'
+            if ((Invoke-SignScript -Arguments @('-Installer')) -ne 0) {
+                throw 'Code signing of dist\WallpaperAI-Setup.exe failed (scripts\sign.ps1 -Installer). See the output above and docs\SIGNING.md.'
+            }
+            Write-Ok 'Installer signed and verified'
+        } elseif ($SkipSign) {
+            Write-Warn2 'Installer was not signed (-SkipSign).'
+        } else {
+            Write-Warn2 'Installer was not signed (code signing unavailable).'
+        }
     } else {
         Write-Warn2 'Inno Setup not installed; skipping WallpaperAI-Setup.exe. Install with: choco install innosetup -y'
     }

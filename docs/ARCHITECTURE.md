@@ -566,3 +566,10 @@ inference, or cloud API is part of the product.
   swallowed. Worker crashes are counted and reported in Status.
 - Panics in IPC handlers are avoided where practical; the service's Tokio tasks
   log errors and continue accepting connections.
+- Release executables (`WallpaperAI.exe`, `WallpaperAIService.exe`,
+  `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe`, `tools\wai-cli.exe`)
+  and `WallpaperAI-Setup.exe` are Authenticode-signed by `scripts\build.ps1`
+  through `scripts\sign.ps1` when a code-signing certificate is available, and
+  verified after signing. See `docs\SIGNING.md` for the local self-signed
+  certificate, certificate resolution, timestamping/fallback and real
+  certificate options.

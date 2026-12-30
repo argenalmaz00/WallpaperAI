@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Wallpaper AI",
-  "version": "2.5.0",
   "identifier": "ai.wallpaper.desktop",
   "mainBinaryName": "WallpaperAI",
   "build": {
@@ -36,6 +35,10 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "Wallpaper AI",
+    "copyright": "© Wallpaper AI",
+    "shortDescription": "Wallpaper AI — генерация обоев",
+    "longDescription": "Wallpaper AI — генерация обоев с помощью ИИ",
     "icon": ["icons/icon.ico"]
   }
 }
