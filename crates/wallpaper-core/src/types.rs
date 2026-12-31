@@ -547,6 +547,10 @@ pub struct ScheduleParams {
     /// this percentage (0 = no CPU check).
     #[serde(default)]
     pub max_cpu_percent: f32,
+    /// Pre-run condition: only start while GPU usage is at or below this
+    /// percentage (0 = no GPU check).
+    #[serde(default)]
+    pub max_gpu_percent: f32,
     /// Pre-run condition: only start while at least this much RAM is free in MB
     /// (0 = no RAM check).
     #[serde(default)]
@@ -685,6 +689,12 @@ impl Schedule {
             || self.params.max_cpu_percent > 100.0
         {
             return Err("CPU condition must be between 0 and 100 percent".into());
+        }
+        if !self.params.max_gpu_percent.is_finite()
+            || self.params.max_gpu_percent < 0.0
+            || self.params.max_gpu_percent > 100.0
+        {
+            return Err("GPU condition must be between 0 and 100 percent".into());
         }
         if self.params.min_idle_minutes == Some(0) {
             return Err("Minimum idle minutes must be at least 1".into());
@@ -1109,6 +1119,46 @@ mod tests {
             negative_prompt: "y".repeat(MAX_PROMPT_BYTES),
         }];
         assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn schedule_validation_enforces_gpu_condition_range() {
+        let mut s = sched("daily");
+        assert_eq!(s.params.max_gpu_percent, 0.0);
+        assert!(s.validate().is_ok(), "0 disables the GPU check");
+
+        s.params.max_gpu_percent = 35.5;
+        assert!(s.validate().is_ok());
+
+        s.params.max_gpu_percent = 100.0;
+        assert!(s.validate().is_ok());
+
+        for bad in [-0.1, 100.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            s.params.max_gpu_percent = bad;
+            let err = s.validate().unwrap_err();
+            assert!(
+                err.contains("GPU condition must be between 0 and 100 percent"),
+                "unexpected error for {bad}: {err}"
+            );
+        }
+
+        // Existing CPU validation stays intact and independent.
+        s.params.max_gpu_percent = 50.0;
+        s.params.max_cpu_percent = 101.0;
+        let err = s.validate().unwrap_err();
+        assert!(err.contains("CPU condition"), "{err}");
+    }
+
+    #[test]
+    fn schedule_params_gpu_defaults_and_roundtrips() {
+        let legacy: ScheduleParams = serde_json::from_str(r#"{"time":"09:00"}"#).unwrap();
+        assert_eq!(legacy.max_gpu_percent, 0.0);
+        let mut params = ScheduleParams::default();
+        params.max_gpu_percent = 42.0;
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("max_gpu_percent"));
+        let back: ScheduleParams = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.max_gpu_percent, 42.0);
     }
 
     #[test]

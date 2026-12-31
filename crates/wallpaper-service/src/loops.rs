@@ -7,7 +7,8 @@
 //! must allow it and any per-schedule / per-trigger CPU, RAM, idle or lock
 //! checks must pass.
 
-use crate::runner::FireError;
+use crate::appmetrics::GpuTickSample;
+use crate::runner::{FireError, JobCommand};
 use crate::state::{new_id, AppState, Presence};
 use chrono::{DateTime, Local, NaiveDateTime};
 use std::collections::HashMap;
@@ -33,6 +34,344 @@ const LOCK_COOLDOWN_SECS: u64 = 5 * 60;
 /// because of insufficient memory (the 5-minute cooldown is not consumed).
 const TRIGGER_MEMORY_RETRY_SECS: u64 = 30;
 
+/// Consecutive 5s background-loop ticks of pressure required before pausing a
+/// running background job, or of clear conditions before resuming a paused one.
+const PREEMPT_CONFIRM_TICKS: u32 = 2;
+/// If a Pause command was sent but the job's stage is still not `"paused"`
+/// (runner failed to suspend or ignored the command), re-send Pause after this
+/// many further 5s ticks while pressure persists (~10s), instead of suppressing
+/// Pause attempts forever.
+const PREEMPT_PAUSE_RETRY_TICKS: u32 = 2;
+
+/// Whether the effective backend for a job/trigger is CPU.
+///
+/// An explicit non-empty override wins (`Some("cpu")`); otherwise the global
+/// settings backend decides (`settings.backend == "cpu"`). `"auto"`, `"cuda"`
+/// and `"vulkan"` are treated as non-CPU (GPU conditions apply).
+fn effective_cpu_backend(override_backend: Option<&str>, global_backend: &str) -> bool {
+    let explicit = override_backend.map(str::trim).filter(|s| !s.is_empty());
+    match explicit {
+        Some(b) => b.eq_ignore_ascii_case("cpu"),
+        None => global_backend.trim().eq_ignore_ascii_case("cpu"),
+    }
+}
+
+/// GPU condition threshold for automatic lock/idle triggers: disabled on CPU
+/// backends and when no GPU reading is available (fail-open for automatic
+/// triggers so upgraded systems without working GPU counters keep generating).
+fn auto_trigger_gpu_threshold(
+    idle_gpu_below: f32,
+    cpu_backend: bool,
+    gpu_total: Option<f32>,
+) -> f32 {
+    if cpu_backend || gpu_total.is_none() || idle_gpu_below <= 0.0 {
+        0.0
+    } else {
+        idle_gpu_below
+    }
+}
+
+/// Whether the automatic idle trigger's GPU-idle requirement is satisfied.
+/// CPU backends and disabled thresholds skip the check; an unavailable GPU
+/// reading (None) also passes (fail-open), while a real reading must be at or
+/// below the threshold. Explicit per-schedule GPU limits remain fail-closed in
+/// the scheduler.
+fn auto_trigger_gpu_ok(
+    idle_gpu_below: f32,
+    cpu_backend: bool,
+    gpu_total: Option<f32>,
+) -> bool {
+    if cpu_backend || idle_gpu_below <= 0.0 {
+        return true;
+    }
+    match gpu_total {
+        Some(g) => g <= idle_gpu_below,
+        None => true,
+    }
+}
+
+/// External (non-worker) CPU load percent.
+///
+/// `system_cpu` (from `SystemSampler`) and `worker_cpu` (from
+/// `AppMetricsSampler::worker_cpu_percent`/`sample`) are both normalized to
+/// percent of total machine CPU capacity (0..=100), so the worker's own
+/// contribution is subtracted directly. If a caller supplies a per-core sum
+/// (>100), it is normalized by `logical_cpus` first. Non-finite inputs are
+/// sanitized to 0 so a bad sample cannot manufacture CPU pressure.
+fn external_cpu_percent(system_cpu: f32, logical_cpus: u32, worker_cpu: f32) -> f32 {
+    let system = if system_cpu.is_finite() {
+        system_cpu.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let mut own = if worker_cpu.is_finite() {
+        worker_cpu.max(0.0)
+    } else {
+        0.0
+    };
+    if own > 100.0 {
+        own /= logical_cpus.max(1) as f32;
+    }
+    (system - own).clamp(0.0, 100.0)
+}
+
+/// Background/scheduled/quiet jobs in the running (or paused) state are
+/// eligible for preemption; manual jobs are never touched and a job already
+/// being cancelled is left alone.
+fn preempt_eligible(status: &JobStatus, is_background: bool, stage: &str) -> bool {
+    matches!(status, JobStatus::Running) && is_background && stage != "cancelling"
+}
+
+/// Whether the signed-in interactive user counts as actively using the
+/// desktop for preemption. Uses the agent-reported, session-aware idle time
+/// from `Presence` (the local `SystemMetrics.idle_secs` timer is session-local
+/// and meaningless in service session 0, where it is time since boot).
+fn preempt_user_active(
+    preempt_on_user_activity: bool,
+    has_user: bool,
+    locked: bool,
+    presence_idle_secs: u64,
+    away_minutes: u32,
+) -> bool {
+    preempt_on_user_activity
+        && has_user
+        && !locked
+        && presence_idle_secs < away_minutes as u64 * 60
+}
+
+/// Inputs for the pure soft-pressure decision helper.
+#[derive(Clone, Debug, Default)]
+struct PressureSignals {
+    user_active: bool,
+    scheduler_paused: bool,
+    on_battery_pause: bool,
+    external_cpu_percent: Option<f32>,
+    max_cpu_percent: f32,
+    external_gpu_percent: Option<f32>,
+    max_gpu_percent: f32,
+    gpu_applicable: bool,
+    avail_ram_mb: u64,
+    min_free_ram_mb: u64,
+}
+
+/// Soft pressure reasons for pausing a background job. An empty result means
+/// conditions are clear. Unavailable external CPU/GPU readings (and GPU load
+/// on a CPU backend) never produce pressure on their own.
+fn soft_pressure_reasons(s: &PressureSignals) -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if s.user_active {
+        reasons.push("user-active");
+    }
+    if s.scheduler_paused {
+        reasons.push("scheduler-paused");
+    }
+    if s.on_battery_pause {
+        reasons.push("battery");
+    }
+    if s.max_cpu_percent > 0.0 {
+        if let Some(cpu) = s.external_cpu_percent {
+            if cpu > s.max_cpu_percent {
+                reasons.push("external-cpu");
+            }
+        }
+    }
+    if s.gpu_applicable && s.max_gpu_percent > 0.0 {
+        if let Some(gpu) = s.external_gpu_percent {
+            if gpu > s.max_gpu_percent {
+                reasons.push("external-gpu");
+            }
+        }
+    }
+    if s.min_free_ram_mb > 0 && s.avail_ram_mb < s.min_free_ram_mb {
+        reasons.push("low-ram");
+    }
+    reasons
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreemptAction {
+    Pause { job_id: String },
+    Resume { job_id: String },
+    Cancel { job_id: String, reason: String },
+}
+
+/// Hysteresis controller for preemption across 5s ticks.
+///
+/// * Two consecutive pressure ticks while running -> Pause.
+/// * If the stage stays non-paused while pressure persists, Pause is re-sent
+///   after [`PREEMPT_PAUSE_RETRY_TICKS`] ticks (bounded retry, not every tick).
+/// * Critical free-RAM shortage -> immediate PreemptCancel (once per job).
+/// * While paused, two consecutive clear ticks -> Resume (once).
+/// * Streaks reset on job change and stage change; duplicates are suppressed
+///   while the runner applies a command / the stage actually becomes paused.
+#[derive(Default)]
+struct PreemptController {
+    job_id: Option<String>,
+    stage: Option<String>,
+    pause_streak: u32,
+    resume_streak: u32,
+    pause_sent: bool,
+    pause_retry_ticks: u32,
+    resume_sent: bool,
+    cancel_sent: bool,
+}
+
+impl PreemptController {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn observe(
+        &mut self,
+        job_id: &str,
+        stage: &str,
+        pressure: bool,
+        critical_reason: Option<&str>,
+    ) -> Option<PreemptAction> {
+        if self.job_id.as_deref() != Some(job_id) {
+            self.job_id = Some(job_id.to_string());
+            self.stage = None;
+            self.pause_streak = 0;
+            self.resume_streak = 0;
+            self.pause_sent = false;
+            self.pause_retry_ticks = 0;
+            self.resume_sent = false;
+            self.cancel_sent = false;
+        }
+        if self.stage.as_deref() != Some(stage) {
+            self.stage = Some(stage.to_string());
+            self.pause_streak = 0;
+            self.resume_streak = 0;
+            self.pause_sent = false;
+            self.pause_retry_ticks = 0;
+            self.resume_sent = false;
+        }
+        if self.cancel_sent {
+            return None;
+        }
+        if let Some(reason) = critical_reason {
+            self.cancel_sent = true;
+            return Some(PreemptAction::Cancel {
+                job_id: job_id.to_string(),
+                reason: reason.to_string(),
+            });
+        }
+        if stage == "paused" {
+            self.pause_streak = 0;
+            self.pause_sent = false;
+            self.pause_retry_ticks = 0;
+            if pressure {
+                self.resume_streak = 0;
+                None
+            } else {
+                self.resume_streak = self.resume_streak.saturating_add(1);
+                if self.resume_streak >= PREEMPT_CONFIRM_TICKS && !self.resume_sent {
+                    self.resume_sent = true;
+                    Some(PreemptAction::Resume {
+                        job_id: job_id.to_string(),
+                    })
+                } else {
+                    None
+                }
+            }
+        } else {
+            self.resume_streak = 0;
+            self.resume_sent = false;
+            if pressure {
+                self.pause_streak = self.pause_streak.saturating_add(1);
+                if self.pause_streak < PREEMPT_CONFIRM_TICKS {
+                    return None;
+                }
+                if !self.pause_sent {
+                    self.pause_sent = true;
+                    self.pause_retry_ticks = PREEMPT_PAUSE_RETRY_TICKS;
+                    return Some(PreemptAction::Pause {
+                        job_id: job_id.to_string(),
+                    });
+                }
+                // Pause was sent earlier but the stage is still not "paused":
+                // retry only after the bounded window so we neither give up
+                // forever nor spam a command every tick.
+                if self.pause_retry_ticks > 0 {
+                    self.pause_retry_ticks -= 1;
+                }
+                if self.pause_retry_ticks == 0 {
+                    self.pause_retry_ticks = PREEMPT_PAUSE_RETRY_TICKS;
+                    Some(PreemptAction::Pause {
+                        job_id: job_id.to_string(),
+                    })
+                } else {
+                    None
+                }
+            } else {
+                self.pause_streak = 0;
+                self.pause_sent = false;
+                self.pause_retry_ticks = 0;
+                None
+            }
+        }
+    }
+}
+
+/// Ensures a background job left in `stage == "paused"` is resumed once when
+/// preemption no longer applies to it (preemption disabled, or the active job
+/// no longer matches the eligibility criteria). Tracks the job id / sent flag
+/// so repeated ticks do not resend Resume; state is cleared when the active
+/// job changes or finishes, and re-armed when the job is no longer paused.
+#[derive(Default)]
+struct PausedJobResumeGuard {
+    job_id: Option<String>,
+    sent: bool,
+}
+
+impl PausedJobResumeGuard {
+    /// Returns `Some(job_id)` when a forced Resume should be sent this tick.
+    ///
+    /// * `active_job_id`: id of the currently active job, if any.
+    /// * `paused_background`: active job is a background job with stage `"paused"`.
+    /// * `needs_forced_resume`: it is paused and no longer eligible for the
+    ///   normal preemption controller (e.g. preemption disabled or not Running).
+    fn observe(
+        &mut self,
+        active_job_id: Option<&str>,
+        paused_background: bool,
+        needs_forced_resume: bool,
+    ) -> Option<String> {
+        let Some(id) = active_job_id else {
+            self.job_id = None;
+            self.sent = false;
+            return None;
+        };
+        if self.job_id.as_deref() != Some(id) {
+            self.job_id = Some(id.to_string());
+            self.sent = false;
+        }
+        if !paused_background {
+            // No longer paused (resumed/cancelled/new stage): re-arm for a
+            // possible future pause of this same job.
+            self.sent = false;
+            return None;
+        }
+        if !needs_forced_resume {
+            // Normal preemption controller owns this paused job again; re-arm
+            // so a later loss of eligibility can still resume it once.
+            self.sent = false;
+            return None;
+        }
+        if !self.sent {
+            self.sent = true;
+            return Some(id.to_string());
+        }
+        None
+    }
+
+    fn mark_sent(&mut self) {
+        if self.job_id.is_some() {
+            self.sent = true;
+        }
+    }
+}
+
 pub async fn run_background_loops(state: Arc<AppState>) {
     let mut last_sched_tick = Instant::now() - Duration::from_secs(60);
     let mut last_library_scan = Instant::now();
@@ -46,6 +385,8 @@ pub async fn run_background_loops(state: Arc<AppState>) {
     let mut sched_retry: HashMap<String, Instant> = HashMap::new();
     // Last emitted deferral log per schedule: (timestamp, reason category).
     let mut sched_defer_log: HashMap<String, (Instant, String)> = HashMap::new();
+    let mut preempt = PreemptController::default();
+    let mut paused_resume = PausedJobResumeGuard::default();
 
     let _ = state.sync_owner();
     loop {
@@ -58,11 +399,49 @@ pub async fn run_background_loops(state: Arc<AppState>) {
         let _ = state.sync_owner();
         let settings = state.settings_snapshot();
         let presence = state.presence();
+        // Snapshot the active job and worker pid with a brief lock before GPU
+        // sampling: one PDH snapshot per tick yields both the system total and
+        // the external (worker-excluded) GPU load for preemption.
+        let (active_job, worker_pid_hint) = {
+            let inner = state.inner.lock().unwrap();
+            (inner.active.clone(), inner.worker.pid)
+        };
+        let active_worker_pid = active_job.as_ref().and_then(|j| {
+            j.worker_pid
+                .filter(|p| *p != 0)
+                .or_else(|| worker_pid_hint.filter(|p| *p != 0))
+        });
+        // Sample worker CPU every tick only while a preempt-eligible
+        // background job has a worker, so the delta window stays fresh and is
+        // reset otherwise.
+        let preempt_worker_pid = match &active_job {
+            Some(j)
+                if settings.preempt_enabled
+                    && preempt_eligible(&j.status, j.params.is_background(), &j.stage) =>
+            {
+                active_worker_pid
+            }
+            _ => None,
+        };
         // CPU/RAM/battery sampling is blocking; keep it off the async workers.
         let sys_state = state.clone();
         let metrics = tokio::task::spawn_blocking(move || sys_state.sys.lock().unwrap().sample())
             .await
             .unwrap_or_default();
+        // ONE GPU PDH collection per 5s tick: system-wide utilization is reused
+        // by schedule/lock/idle pre-run checks, and external utilization
+        // (excluding the active worker pid) drives preemption.
+        let gpu_state = state.clone();
+        let (gpu_tick, worker_cpu) = tokio::task::spawn_blocking(move || {
+            let mut sampler = gpu_state.app_metrics.lock().unwrap();
+            let gpu = sampler.gpu_tick_sample(active_worker_pid);
+            let worker_cpu = sampler.sample_worker_cpu(preempt_worker_pid);
+            (gpu, worker_cpu)
+        })
+        .await
+        .unwrap_or_else(|_| (GpuTickSample::default(), None));
+        let gpu_total = gpu_tick.system_gpu_percent;
+        let external_gpu = gpu_tick.external_gpu_percent;
         // ---- models / LoRAs folder auto-discovery ----
         // Files copied into the library folders with Explorer show up without
         // going through Import (GET_MODELS/GET_LORAS also rescan on demand).
@@ -88,6 +467,7 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                 paused,
                 &presence,
                 &metrics,
+                gpu_total,
                 &mut sched_retry,
                 &mut sched_defer_log,
             );
@@ -133,12 +513,22 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                     "Lock-triggered generation still deferred: waiting for free memory before retrying"
                 );
             } else {
+                let cpu_backend = effective_cpu_backend(None, &settings.backend);
+                // Automatic lock/idle triggers must not fail closed on machines
+                // where GPU counters are unavailable (upgraded systems with the
+                // default idle_gpu_below = 20): skip the GPU check when no
+                // reading exists, but still enforce it when a value is present
+                // and the backend is not CPU.
+                let lock_gpu_threshold =
+                    auto_trigger_gpu_threshold(settings.idle_gpu_below, cpu_backend, gpu_total);
                 let req = sched::RunConditions {
                     max_cpu_percent: settings.idle_cpu_below,
                     min_free_ram_mb: settings.idle_min_free_ram_mb,
+                    max_gpu_percent: lock_gpu_threshold,
                     ..Default::default()
                 };
-                let input = condition_input(&presence, paused, busy, &metrics, &settings);
+                let gpu_input = if cpu_backend { None } else { gpu_total };
+                let input = condition_input(&presence, paused, busy, &metrics, &settings, gpu_input);
                 match sched::evaluate_conditions(&req, &input) {
                     Ok(()) => match fire_trigger_job(&state, &settings, "lock") {
                         Ok(()) => {
@@ -175,6 +565,12 @@ pub async fn run_background_loops(state: Arc<AppState>) {
             // In a service (session 0) the local idle timer is meaningless, so
             // the idle time reported by the interactive desktop agent is used.
             let idle_secs = if presence.has_user { presence.idle_secs } else { 0 };
+            let cpu_backend = effective_cpu_backend(None, &settings.backend);
+            // Unavailable GPU reading passes/skips the automatic idle GPU check
+            // (fail-open for idle/lock triggers); CPU backends skip it entirely.
+            // Explicit per-schedule max_gpu_percent remains fail-closed.
+            let gpu_idle_ok =
+                auto_trigger_gpu_ok(settings.idle_gpu_below, cpu_backend, gpu_total);
             let conditions = settings.idle_generation_enabled
                 && presence.has_user
                 && !paused
@@ -183,7 +579,8 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                 && Instant::now() >= idle_next_allowed
                 && idle_secs >= settings.idle_minutes as u64 * 60
                 && metrics.cpu_percent <= settings.idle_cpu_below
-                && metrics.avail_ram_mb >= settings.idle_min_free_ram_mb;
+                && metrics.avail_ram_mb >= settings.idle_min_free_ram_mb
+                && gpu_idle_ok;
             if conditions {
                 let since = *idle_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= Duration::from_secs(30) {
@@ -212,6 +609,147 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                 idle_since = None;
             }
         }
+
+        // ---- mid-generation preemption (background/scheduled/quiet jobs only) ----
+        {
+            let preempt_applies = active_job
+                .as_ref()
+                .map(|a| {
+                    settings.preempt_enabled
+                        && preempt_eligible(&a.status, a.params.is_background(), &a.stage)
+                })
+                .unwrap_or(false);
+            let active_id = active_job.as_ref().map(|a| a.id.as_str());
+            let paused_background = active_job
+                .as_ref()
+                .map(|a| a.params.is_background() && a.stage == "paused")
+                .unwrap_or(false);
+            let needs_forced_resume = paused_background && !preempt_applies;
+
+            // If preemption no longer applies to a paused background job
+            // (preemption disabled, or the active job no longer matches the
+            // eligibility rules), resume it once so it can never stay suspended
+            // forever.
+            if let Some(job_id) =
+                paused_resume.observe(active_id, paused_background, needs_forced_resume)
+            {
+                tracing::info!(
+                    "Preemption: background job {} is no longer eligible for preemption; resuming paused generation",
+                    job_id
+                );
+                let _ = state.job_tx.send(JobCommand::Resume { job_id });
+            }
+
+            if preempt_applies {
+                let job = active_job.as_ref().unwrap();
+                let job_id = job.id.clone();
+                let stage = job.stage.clone();
+                let cpu_backend = effective_cpu_backend(job.params.backend.as_deref(), &settings.backend);
+                let gpu_applicable = !cpu_backend;
+                let worker_pid = active_worker_pid;
+
+                let critical_reason = if settings.preempt_critical_free_ram_mb > 0
+                    && metrics.avail_ram_mb < settings.preempt_critical_free_ram_mb
+                {
+                    Some(format!(
+                        "critical free RAM: {} MB available, below the {} MB critical threshold",
+                        metrics.avail_ram_mb, settings.preempt_critical_free_ram_mb
+                    ))
+                } else {
+                    None
+                };
+
+                let mut pressure_reasons: Vec<&'static str> = Vec::new();
+                if critical_reason.is_none() {
+                    let logical = if metrics.logical_cpus > 0 {
+                        metrics.logical_cpus
+                    } else {
+                        sysinfo::logical_cpu_count()
+                    };
+                    // Worker CPU was sampled earlier this tick (every tick while
+                    // a preemptible background job has a worker), so the delta
+                    // window is fresh. External CPU = system load minus the
+                    // worker's own normalized contribution. If the worker's own
+                    // usage cannot be sampled we deliberately report None (no
+                    // CPU pressure) rather than risk pausing the job because of
+                    // its own CPU load.
+                    let external_cpu = if settings.preempt_max_cpu_percent > 0.0 {
+                        let system_cpu = metrics.cpu_percent;
+                        if worker_pid.is_some() {
+                            worker_cpu.map(|own| external_cpu_percent(system_cpu, logical, own))
+                        } else {
+                            Some(external_cpu_percent(system_cpu, logical, 0.0))
+                        }
+                    } else {
+                        None
+                    };
+
+                    // External GPU comes from the same single PDH snapshot as
+                    // the system sample and excludes the worker; unavailable
+                    // readings mean "cannot distinguish" -> no GPU pressure.
+                    let preempt_gpu = if gpu_applicable && settings.preempt_max_gpu_percent > 0.0 {
+                        external_gpu
+                    } else {
+                        None
+                    };
+
+                    let user_active = preempt_user_active(
+                        settings.preempt_on_user_activity,
+                        presence.has_user,
+                        presence.locked,
+                        presence.idle_secs,
+                        settings.away_minutes,
+                    );
+
+                    let signals = PressureSignals {
+                        user_active,
+                        scheduler_paused: paused,
+                        on_battery_pause: settings.pause_on_battery && metrics.on_battery,
+                        external_cpu_percent: external_cpu,
+                        max_cpu_percent: settings.preempt_max_cpu_percent,
+                        external_gpu_percent: preempt_gpu,
+                        max_gpu_percent: settings.preempt_max_gpu_percent,
+                        gpu_applicable,
+                        avail_ram_mb: metrics.avail_ram_mb,
+                        min_free_ram_mb: settings.preempt_min_free_ram_mb,
+                    };
+                    pressure_reasons = soft_pressure_reasons(&signals);
+                }
+
+                let pressure = !pressure_reasons.is_empty();
+                match preempt.observe(&job_id, &stage, pressure, critical_reason.as_deref()) {
+                    Some(PreemptAction::Pause { job_id }) => {
+                        tracing::info!(
+                            "Preemption: pausing background job {} (pressure: {})",
+                            job_id,
+                            pressure_reasons.join(", ")
+                        );
+                        let _ = state.job_tx.send(JobCommand::Pause { job_id });
+                    }
+                    Some(PreemptAction::Resume { job_id }) => {
+                        paused_resume.mark_sent();
+                        tracing::info!(
+                            "Preemption: pressure cleared, resuming background job {}",
+                            job_id
+                        );
+                        let _ = state.job_tx.send(JobCommand::Resume { job_id });
+                    }
+                    Some(PreemptAction::Cancel { job_id, reason }) => {
+                        tracing::info!(
+                            "Preemption: cancelling background job {} ({})",
+                            job_id,
+                            reason
+                        );
+                        let _ = state
+                            .job_tx
+                            .send(JobCommand::PreemptCancel { job_id, reason });
+                    }
+                    None => {}
+                }
+            } else {
+                preempt.reset();
+            }
+        }
     }
 }
 
@@ -221,6 +759,7 @@ fn condition_input(
     busy: bool,
     metrics: &SystemMetrics,
     settings: &Settings,
+    gpu_percent: Option<f32>,
 ) -> sched::ConditionInput {
     sched::ConditionInput {
         has_user: presence.has_user,
@@ -232,6 +771,7 @@ fn condition_input(
         pause_on_battery: settings.pause_on_battery,
         cpu_percent: metrics.cpu_percent,
         avail_ram_mb: metrics.avail_ram_mb,
+        gpu_percent,
     }
 }
 
@@ -241,6 +781,7 @@ fn tick_schedules(
     paused: bool,
     presence: &Presence,
     metrics: &SystemMetrics,
+    gpu_percent: Option<f32>,
     retry: &mut HashMap<String, Instant>,
     defer_log: &mut HashMap<String, (Instant, String)>,
 ) {
@@ -307,14 +848,17 @@ fn tick_schedules(
             let inner = state.inner.lock().unwrap();
             inner.active.is_some() || !inner.queue.is_empty()
         };
+        let cpu_backend = effective_cpu_backend(p.backend.as_deref(), &settings.backend);
         let req = sched::RunConditions {
             require_idle: p.require_idle,
             min_idle_secs: p.min_idle_minutes.unwrap_or(settings.idle_minutes).max(1) as u64 * 60,
             require_locked: p.require_locked,
             max_cpu_percent: p.max_cpu_percent,
             min_free_ram_mb: p.min_free_ram_mb,
+            max_gpu_percent: if cpu_backend { 0.0 } else { p.max_gpu_percent },
         };
-        let input = condition_input(presence, paused, busy, metrics, settings);
+        let gpu_input = if cpu_backend { None } else { gpu_percent };
+        let input = condition_input(presence, paused, busy, metrics, settings, gpu_input);
         let late = due_at
             .map(|d| (now_local - d).num_seconds().max(0))
             .unwrap_or(0);
@@ -453,6 +997,10 @@ fn defer_reason_key(reason: &str) -> &str {
         "locked"
     } else if reason.starts_with("desktop idle") {
         "idle"
+    } else if reason.starts_with("GPU load is unavailable") {
+        "gpu-unavailable"
+    } else if reason.starts_with("GPU load") {
+        "gpu"
     } else if reason.starts_with("CPU load") {
         "cpu"
     } else if reason.starts_with("free RAM") {
@@ -764,5 +1312,355 @@ mod tests {
         assert!(!once.enabled);
         assert!(once.next_run_at.is_none());
         assert!(once.last_run_at.is_some());
+    }
+
+    #[test]
+    fn cpu_backend_detection_uses_override_then_global() {
+        assert!(effective_cpu_backend(Some("cpu"), "auto"));
+        assert!(effective_cpu_backend(Some(" CPU "), "cuda"));
+        assert!(!effective_cpu_backend(Some("cuda"), "cpu"));
+        assert!(!effective_cpu_backend(Some("vulkan"), "cpu"));
+        assert!(effective_cpu_backend(None, "cpu"));
+        assert!(effective_cpu_backend(Some(""), "cpu"));
+        assert!(effective_cpu_backend(Some("   "), "cpu"));
+        assert!(!effective_cpu_backend(None, "auto"));
+        assert!(!effective_cpu_backend(None, "cuda"));
+    }
+
+    #[test]
+    fn external_cpu_subtracts_normalized_worker_share() {
+        // Both inputs are percent of total machine CPU capacity.
+        assert!((external_cpu_percent(60.0, 8, 25.0) - 35.0).abs() < 1e-4);
+        assert!((external_cpu_percent(55.5, 4, 0.0) - 55.5).abs() < 1e-4);
+        // Worker usage above system load never produces negative external load.
+        assert_eq!(external_cpu_percent(30.0, 8, 50.0), 0.0);
+        assert_eq!(external_cpu_percent(100.0, 1, 100.0), 0.0);
+        // A per-core sum (>100) is normalized by the logical CPU count.
+        assert!((external_cpu_percent(80.0, 8, 400.0) - 30.0).abs() < 1e-4);
+        // Non-finite values are sanitized instead of manufacturing pressure.
+        assert_eq!(external_cpu_percent(f32::NAN, 8, 10.0), 0.0);
+        assert_eq!(external_cpu_percent(50.0, 8, f32::NAN), 50.0);
+        assert_eq!(external_cpu_percent(50.0, 0, 10.0), 40.0);
+    }
+
+    #[test]
+    fn gpu_defer_reasons_map_to_stable_keys() {
+        assert_eq!(defer_reason_key("GPU load is unavailable"), "gpu-unavailable");
+        assert_eq!(
+            defer_reason_key("GPU load 85.0% is above the 50.0% limit"),
+            "gpu"
+        );
+        assert_eq!(defer_reason_key("GPU load 12.0% is above the 5.0% limit"), "gpu");
+        assert_eq!(
+            defer_reason_key("CPU load 42.5% is above the 30.0% limit"),
+            "cpu"
+        );
+    }
+
+    #[test]
+    fn soft_pressure_ignores_cpu_backend_gpu_and_unavailable_readings() {
+        let base = PressureSignals {
+            external_cpu_percent: Some(10.0),
+            max_cpu_percent: 35.0,
+            external_gpu_percent: Some(10.0),
+            max_gpu_percent: 35.0,
+            gpu_applicable: true,
+            avail_ram_mb: 4096,
+            min_free_ram_mb: 1024,
+            ..Default::default()
+        };
+        assert!(soft_pressure_reasons(&base).is_empty());
+
+        // CPU backend ignores the GPU threshold entirely.
+        let mut s = base.clone();
+        s.gpu_applicable = false;
+        s.external_gpu_percent = Some(99.0);
+        assert!(soft_pressure_reasons(&s).is_empty());
+
+        // Unavailable external GPU / CPU readings cannot produce pressure.
+        let mut s = base.clone();
+        s.external_gpu_percent = None;
+        s.external_cpu_percent = None;
+        assert!(soft_pressure_reasons(&s).is_empty());
+
+        // Thresholds of 0 disable the respective checks.
+        let mut s = base.clone();
+        s.external_cpu_percent = Some(99.0);
+        s.max_cpu_percent = 0.0;
+        s.external_gpu_percent = Some(99.0);
+        s.max_gpu_percent = 0.0;
+        s.avail_ram_mb = 1;
+        s.min_free_ram_mb = 0;
+        assert!(soft_pressure_reasons(&s).is_empty());
+    }
+
+    #[test]
+    fn soft_pressure_lists_each_active_reason() {
+        let s = PressureSignals {
+            user_active: true,
+            scheduler_paused: true,
+            on_battery_pause: true,
+            external_cpu_percent: Some(50.0),
+            max_cpu_percent: 35.0,
+            external_gpu_percent: Some(60.0),
+            max_gpu_percent: 35.0,
+            gpu_applicable: true,
+            avail_ram_mb: 800,
+            min_free_ram_mb: 1024,
+        };
+        let reasons = soft_pressure_reasons(&s);
+        assert_eq!(
+            reasons,
+            vec![
+                "user-active",
+                "scheduler-paused",
+                "battery",
+                "external-cpu",
+                "external-gpu",
+                "low-ram"
+            ]
+        );
+        // Exactly at the threshold is not "over" / "below".
+        let at_limit = PressureSignals {
+            user_active: false,
+            scheduler_paused: false,
+            on_battery_pause: false,
+            external_cpu_percent: Some(35.0),
+            max_cpu_percent: 35.0,
+            external_gpu_percent: Some(35.0),
+            max_gpu_percent: 35.0,
+            gpu_applicable: true,
+            avail_ram_mb: 1024,
+            min_free_ram_mb: 1024,
+        };
+        assert!(soft_pressure_reasons(&at_limit).is_empty());
+    }
+
+    #[test]
+    fn preempt_only_eligible_for_running_background_jobs() {
+        assert!(preempt_eligible(&JobStatus::Running, true, "sampling"));
+        assert!(preempt_eligible(&JobStatus::Running, true, "paused"));
+        assert!(preempt_eligible(&JobStatus::Running, true, "loading"));
+        // Manual jobs are never preempted.
+        assert!(!preempt_eligible(&JobStatus::Running, false, "sampling"));
+        // Already cancelling jobs are skipped.
+        assert!(!preempt_eligible(&JobStatus::Running, true, "cancelling"));
+        // Only Running jobs are acted on.
+        assert!(!preempt_eligible(&JobStatus::Queued, true, "loading"));
+        assert!(!preempt_eligible(&JobStatus::Completed, true, "sampling"));
+    }
+
+    #[test]
+    fn preempt_controller_pauses_after_two_pressure_ticks_without_duplicates() {
+        let mut c = PreemptController::default();
+        // One pressure tick is not enough.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        // Clear tick resets the pause streak.
+        assert_eq!(c.observe("job-1", "sampling", false, None), None);
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        // Second consecutive pressure tick sends Pause once.
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        // The next tick is suppressed (no spam every tick) while the runner
+        // has time to apply the Pause command.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+    }
+
+    #[test]
+    fn preempt_pause_rearms_after_retry_window_while_stage_still_running() {
+        let mut c = PreemptController::default();
+        // Reach the pause emission: tick 2 of pressure.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        // Runner failed to suspend (stage still "sampling"): retry after the
+        // bounded window (~10s = 2 ticks), not every tick and not never.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        // Retry window repeats if the command is still ignored.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        // Once the runner actually pauses the job, no further Pause commands
+        // are emitted while it stays paused.
+        assert_eq!(c.observe("job-1", "paused", true, None), None);
+        assert_eq!(c.observe("job-1", "paused", true, None), None);
+        // Pressure clearing while still running resets the retry state, so a
+        // later pressure episode again needs two fresh ticks.
+        c.reset();
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        assert_eq!(c.observe("job-1", "sampling", false, None), None);
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+    }
+
+    #[test]
+    fn preempt_controller_resumes_after_two_clear_ticks_and_handles_stage_changes() {
+        let mut c = PreemptController::default();
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+        // Runner applied the pause: stage changes to "paused".
+        assert_eq!(c.observe("job-1", "paused", true, None), None);
+        // Still under pressure: stays paused.
+        assert_eq!(c.observe("job-1", "paused", true, None), None);
+        // One clear tick is not enough; a pressure tick resets the resume streak.
+        assert_eq!(c.observe("job-1", "paused", false, None), None);
+        assert_eq!(c.observe("job-1", "paused", true, None), None);
+        assert_eq!(c.observe("job-1", "paused", false, None), None);
+        assert_eq!(
+            c.observe("job-1", "paused", false, None),
+            Some(PreemptAction::Resume {
+                job_id: "job-1".into()
+            })
+        );
+        // No duplicate Resume while the runner resumes the same generation.
+        assert_eq!(c.observe("job-1", "paused", false, None), None);
+        // Stage change back to sampling resets streaks; pressure needs 2 ticks again.
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-1", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-1".into()
+            })
+        );
+    }
+
+    #[test]
+    fn preempt_controller_cancels_immediately_and_once_per_job() {
+        let mut c = PreemptController::default();
+        let reason = "critical free RAM: 200 MB available, below the 512 MB critical threshold";
+        // Critical shortage cancels on the first tick, even when paused.
+        assert_eq!(
+            c.observe("job-1", "paused", false, Some(reason)),
+            Some(PreemptAction::Cancel {
+                job_id: "job-1".into(),
+                reason: reason.into(),
+            })
+        );
+        // No repeated cancel on subsequent ticks.
+        assert_eq!(c.observe("job-1", "paused", false, Some(reason)), None);
+        assert_eq!(c.observe("job-1", "sampling", true, Some(reason)), None);
+        // A new job gets a fresh controller state.
+        assert_eq!(
+            c.observe("job-2", "sampling", false, Some(reason)),
+            Some(PreemptAction::Cancel {
+                job_id: "job-2".into(),
+                reason: reason.into(),
+            })
+        );
+    }
+
+    #[test]
+    fn preempt_controller_resets_when_job_changes_or_controller_resets() {
+        let mut c = PreemptController::default();
+        assert_eq!(c.observe("job-1", "sampling", true, None), None);
+        // Switching jobs resets the pause streak.
+        assert_eq!(c.observe("job-2", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-2", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-2".into()
+            })
+        );
+        // Reset (e.g. active job disappeared / became manual) starts fresh.
+        c.reset();
+        assert_eq!(c.observe("job-2", "sampling", true, None), None);
+        assert_eq!(
+            c.observe("job-2", "sampling", true, None),
+            Some(PreemptAction::Pause {
+                job_id: "job-2".into()
+            })
+        );
+    }
+
+    #[test]
+    fn preempt_user_active_uses_presence_idle_not_system_idle() {
+        // Active user: signed in, unlocked, presence idle below away window.
+        assert!(preempt_user_active(true, true, false, 0, 5));
+        assert!(preempt_user_active(true, true, false, 299, 5));
+        // At/after the away window the user is not active.
+        assert!(!preempt_user_active(true, true, false, 300, 5));
+        assert!(!preempt_user_active(true, true, false, 3600, 5));
+        // Locked desktop, nobody signed in, or the setting disabled.
+        assert!(!preempt_user_active(true, true, true, 0, 5));
+        assert!(!preempt_user_active(true, false, false, 0, 5));
+        assert!(!preempt_user_active(false, true, false, 0, 5));
+    }
+
+    #[test]
+    fn auto_trigger_gpu_handles_unavailable_and_cpu_fail_open() {
+        // Unavailable GPU reading passes/skips automatic lock/idle checks.
+        assert_eq!(auto_trigger_gpu_threshold(20.0, false, None), 0.0);
+        assert!(auto_trigger_gpu_ok(20.0, false, None));
+        // Available reading is enforced when threshold is positive.
+        assert_eq!(auto_trigger_gpu_threshold(20.0, false, Some(10.0)), 20.0);
+        assert!(auto_trigger_gpu_ok(20.0, false, Some(20.0)));
+        assert!(!auto_trigger_gpu_ok(20.0, false, Some(20.5)));
+        // CPU backend disables the GPU check entirely.
+        assert_eq!(auto_trigger_gpu_threshold(20.0, true, Some(99.0)), 0.0);
+        assert!(auto_trigger_gpu_ok(20.0, true, Some(99.0)));
+        // Threshold 0 disables the check even with a high reading.
+        assert_eq!(auto_trigger_gpu_threshold(0.0, false, Some(99.0)), 0.0);
+        assert!(auto_trigger_gpu_ok(0.0, false, Some(99.0)));
+    }
+
+    #[test]
+    fn paused_job_resume_guard_resumes_once_when_ineligible_and_rearms() {
+        let mut g = PausedJobResumeGuard::default();
+        // Paused background job no longer eligible (e.g. preemption disabled):
+        // Resume is returned once, not repeated every tick.
+        assert_eq!(g.observe(Some("job-1"), true, true), Some("job-1".into()));
+        assert_eq!(g.observe(Some("job-1"), true, true), None);
+        // Still paused but eligible again (normal controller handles it): no
+        // forced Resume; if it later becomes ineligible it is resumed once.
+        assert_eq!(g.observe(Some("job-1"), true, false), None);
+        assert_eq!(g.observe(Some("job-1"), true, true), Some("job-1".into()));
+        // Stage leaves "paused" (resumed/running): guard re-arms for a future pause.
+        assert_eq!(g.observe(Some("job-1"), false, false), None);
+        assert_eq!(g.observe(Some("job-1"), true, true), Some("job-1".into()));
+        // A different job gets its own forced Resume.
+        assert_eq!(g.observe(Some("job-2"), true, true), Some("job-2".into()));
+        assert_eq!(g.observe(Some("job-2"), true, true), None);
+        // Job finishes: state clears, so a later job with the same id resumes.
+        assert_eq!(g.observe(None, false, false), None);
+        assert_eq!(g.observe(Some("job-2"), true, true), Some("job-2".into()));
+        // mark_sent suppresses a forced Resume (e.g. controller just sent one).
+        let mut g2 = PausedJobResumeGuard::default();
+        assert_eq!(g2.observe(Some("job-3"), true, false), None);
+        g2.mark_sent();
+        assert_eq!(g2.observe(Some("job-3"), true, true), None);
     }
 }

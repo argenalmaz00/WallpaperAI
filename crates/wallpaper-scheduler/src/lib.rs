@@ -224,6 +224,8 @@ pub struct RunConditions {
     pub require_locked: bool,
     /// Maximum CPU usage percent (0 = no CPU check).
     pub max_cpu_percent: f32,
+    /// Maximum GPU usage percent (0 = no GPU check).
+    pub max_gpu_percent: f32,
     /// Minimum free physical RAM in MB (0 = no RAM check).
     pub min_free_ram_mb: u64,
 }
@@ -240,6 +242,8 @@ pub struct ConditionInput {
     pub on_battery: bool,
     pub pause_on_battery: bool,
     pub cpu_percent: f32,
+    /// GPU utilization percent; None when the counters are unavailable.
+    pub gpu_percent: Option<f32>,
     pub avail_ram_mb: u64,
 }
 
@@ -279,6 +283,27 @@ pub fn evaluate_conditions(req: &RunConditions, input: &ConditionInput) -> Resul
             "free RAM {} MB is below the required {} MB",
             input.avail_ram_mb, req.min_free_ram_mb
         ));
+    }
+    // 0 and negative limits disable the GPU check. NaN and +infinity are not
+    // "off": they keep the check enabled and fail closed as unavailable below.
+    let gpu_check_enabled = !(req.max_gpu_percent <= 0.0);
+    if gpu_check_enabled {
+        if !req.max_gpu_percent.is_finite() {
+            return Err("GPU load is unavailable".to_string());
+        }
+        let limit = req.max_gpu_percent.clamp(0.0, 100.0);
+        match input.gpu_percent {
+            Some(g) if g.is_finite() => {
+                let gpu = g.clamp(0.0, 100.0);
+                if gpu > limit + 0.001 {
+                    return Err(format!(
+                        "GPU load {:.0}% is above the limit of {:.0}%",
+                        gpu, limit
+                    ));
+                }
+            }
+            _ => return Err("GPU load is unavailable".to_string()),
+        }
     }
     Ok(())
 }
@@ -492,6 +517,7 @@ mod tests {
             on_battery: false,
             pause_on_battery: true,
             cpu_percent: 5.0,
+            gpu_percent: Some(5.0),
             avail_ram_mb: 4096,
         }
     }
@@ -555,5 +581,137 @@ mod tests {
         i.cpu_percent = 99.0;
         i.avail_ram_mb = 1;
         assert!(evaluate_conditions(&RunConditions::default(), &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_gpu_passes_within_limit() {
+        let req = RunConditions { max_gpu_percent: 35.0, ..Default::default() };
+        let mut i = ok_input();
+        i.gpu_percent = Some(35.0);
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        i.gpu_percent = Some(10.0);
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        // Small floating point tolerance above the limit passes.
+        i.gpu_percent = Some(35.0005);
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        // Values outside 0..100 are clamped before comparison.
+        i.gpu_percent = Some(-5.0);
+        assert!(evaluate_conditions(&req, &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_gpu_fails_above_limit() {
+        let req = RunConditions { max_gpu_percent: 35.0, ..Default::default() };
+        let mut i = ok_input();
+        i.gpu_percent = Some(55.0);
+        let err = evaluate_conditions(&req, &i).unwrap_err();
+        assert_eq!(err, "GPU load 55% is above the limit of 35%");
+        i.gpu_percent = Some(150.0);
+        let err = evaluate_conditions(&req, &i).unwrap_err();
+        assert_eq!(err, "GPU load 100% is above the limit of 35%");
+    }
+
+    #[test]
+    fn conditions_gpu_unavailable_fails_when_check_enabled() {
+        let req = RunConditions { max_gpu_percent: 35.0, ..Default::default() };
+        let mut i = ok_input();
+        i.gpu_percent = None;
+        assert_eq!(
+            evaluate_conditions(&req, &i).unwrap_err(),
+            "GPU load is unavailable"
+        );
+        // Unavailable GPU is fine when the check is disabled.
+        assert!(evaluate_conditions(&RunConditions::default(), &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_gpu_non_finite_reading_is_unavailable() {
+        let req = RunConditions { max_gpu_percent: 35.0, ..Default::default() };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut i = ok_input();
+            i.gpu_percent = Some(bad);
+            assert_eq!(
+                evaluate_conditions(&req, &i).unwrap_err(),
+                "GPU load is unavailable",
+                "reading {bad} must fail closed"
+            );
+        }
+        // Non-finite readings still pass when the check is disabled.
+        let mut i = ok_input();
+        i.gpu_percent = Some(f32::NAN);
+        assert!(evaluate_conditions(&RunConditions::default(), &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_gpu_nan_or_infinite_threshold_fails_closed() {
+        let mut i = ok_input();
+        i.gpu_percent = Some(5.0);
+        for bad in [f32::NAN, f32::INFINITY] {
+            let req = RunConditions { max_gpu_percent: bad, ..Default::default() };
+            assert_eq!(
+                evaluate_conditions(&req, &i).unwrap_err(),
+                "GPU load is unavailable",
+                "threshold {bad} must fail closed"
+            );
+            i.gpu_percent = None;
+            assert_eq!(
+                evaluate_conditions(&req, &i).unwrap_err(),
+                "GPU load is unavailable"
+            );
+            i.gpu_percent = Some(5.0);
+        }
+        // Negative infinity counts as a negative (off) threshold.
+        let neg_inf = RunConditions { max_gpu_percent: f32::NEG_INFINITY, ..Default::default() };
+        let mut i = ok_input();
+        i.gpu_percent = Some(99.0);
+        assert!(evaluate_conditions(&neg_inf, &i).is_ok());
+        i.gpu_percent = None;
+        assert!(evaluate_conditions(&neg_inf, &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_gpu_zero_or_negative_disables_check() {
+        let mut i = ok_input();
+        i.gpu_percent = Some(99.0);
+        let zero = RunConditions { max_gpu_percent: 0.0, ..Default::default() };
+        assert!(evaluate_conditions(&zero, &i).is_ok());
+        let negative = RunConditions { max_gpu_percent: -10.0, ..Default::default() };
+        assert!(evaluate_conditions(&negative, &i).is_ok());
+        i.gpu_percent = None;
+        assert!(evaluate_conditions(&zero, &i).is_ok());
+        assert!(evaluate_conditions(&negative, &i).is_ok());
+    }
+
+    #[test]
+    fn conditions_cpu_and_gpu_checks_are_independent() {
+        // GPU passing does not bypass the CPU check.
+        let req = RunConditions {
+            max_cpu_percent: 20.0,
+            max_gpu_percent: 35.0,
+            ..Default::default()
+        };
+        let mut i = ok_input();
+        i.cpu_percent = 55.0;
+        i.gpu_percent = Some(5.0);
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("CPU load 55.0%"));
+        // CPU passing does not bypass the GPU check.
+        i.cpu_percent = 5.0;
+        i.gpu_percent = Some(80.0);
+        assert!(evaluate_conditions(&req, &i).unwrap_err().contains("GPU load 80%"));
+        // Both passing.
+        i.gpu_percent = Some(5.0);
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        // CPU limit of 0 leaves GPU check active.
+        let gpu_only = RunConditions { max_gpu_percent: 35.0, ..Default::default() };
+        i.cpu_percent = 99.0;
+        i.gpu_percent = Some(50.0);
+        assert!(evaluate_conditions(&gpu_only, &i).unwrap_err().contains("GPU load 50%"));
+        i.gpu_percent = Some(5.0);
+        assert!(evaluate_conditions(&gpu_only, &i).is_ok());
+        // GPU limit of 0 leaves CPU check active.
+        let cpu_only = RunConditions { max_cpu_percent: 20.0, ..Default::default() };
+        i.cpu_percent = 99.0;
+        i.gpu_percent = Some(99.0);
+        assert!(evaluate_conditions(&cpu_only, &i).unwrap_err().contains("CPU load 99.0%"));
     }
 }

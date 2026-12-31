@@ -39,7 +39,7 @@ register('settings', {
     subGeneration: 'Default prompt, sampling, compute engine and image size.',
     subWallpaper: 'How images are applied, fitted and rotated on your desktop.',
     subPerformance: 'CPU usage, priority and quiet mode limits.',
-    subBackground: 'Idle and lock triggers and power rules.',
+    subBackground: 'Idle and lock triggers, power rules and background preemption.',
     subStorage: 'Folders, history size and import behaviour.',
     subAdvanced: 'VAE weights, seasons and automation.',
     subAbout: 'Version, logs and data folders.',
@@ -190,7 +190,7 @@ register('settings', {
     subGeneration: 'Prompt по умолчанию, sampling, backend и размер изображения.',
     subWallpaper: 'Как изображения применяются, вписываются и сменяются на рабочем столе.',
     subPerformance: 'Нагрузка на процессор, приоритет и ограничения тихого режима.',
-    subBackground: 'Запуск по простою и блокировке и правила питания.',
+    subBackground: 'Запуск по простою и блокировке, правила питания и приостановка фоновых задач.',
     subStorage: 'Папки, размер истории и поведение при импорте.',
     subAdvanced: 'VAE, сезоны и автоматизация.',
     subAbout: 'Версия, журналы и папки с данными.',
@@ -614,6 +614,10 @@ register('settings', {
     idleCpu: 'CPU load at most',
     idleCpuHint: 'Run only while total CPU usage is at or below this value.',
     idleCpuTip: 'Checked continuously; the conditions must hold for 30 seconds before an idle job starts. The same limit applies to lock-triggered runs.',
+    idleGpu: 'GPU load at most',
+    idleGpuHint: 'Run only while total GPU usage is at or below this value. 0 disables the GPU check. Ignored on the CPU backend.',
+    idleGpuTip: 'Checked continuously together with the CPU limit; GPU load is unavailable and ignored when the CPU backend is selected.',
+    idleGpuCpuHint: 'Unavailable with the CPU backend — the GPU check is ignored.',
     idleMinutes: 'Idle for at least',
     idleMinutesHint: 'Minutes without keyboard or mouse input.',
     idleMinutesTip: 'Uses the Windows idle timer of the signed-in user. 1–240 minutes.',
@@ -630,6 +634,23 @@ register('settings', {
     awayMinutes: 'Away after',
     awayMinutesHint: 'Minutes without input before you count as away.',
     awayMinutesTip: 'When you are away or the desktop is locked, background jobs temporarily ignore quiet mode and run at full power after the usual checks. 1–240 minutes.',
+
+    // Background preemption
+    preemptGroup: 'Pausing background generation under load',
+    preemptGroupSub: 'Applies to background, scheduled and quiet generation only. Manual Studio generation is never paused.',
+    preemptEnabled: 'Pause background generation while the PC is in use',
+    preemptEnabledHint: 'When the PC is busy, a background job is suspended with its progress preserved and resumes automatically once the PC is free again. Critical low RAM cancels the job instead. Manual Studio generation is unaffected.',
+    preemptUserActivity: 'Pause while the user is at the PC',
+    preemptUserActivityHint: 'Suspend a background job while there is keyboard or mouse input. It resumes automatically after the configured away time.',
+    preemptCpu: 'Pause when CPU load exceeds',
+    preemptCpuHint: 'Total CPU load threshold in percent. 0 disables this check. The job’s own load is excluded.',
+    preemptGpu: 'Pause when GPU load exceeds',
+    preemptGpuHint: 'Total GPU load threshold in percent. 0 disables this check. The job’s own load is excluded. Ignored on the CPU backend.',
+    preemptGpuCpuHint: 'Unavailable with the CPU backend — the GPU check is ignored.',
+    preemptRam: 'Pause when free RAM is below',
+    preemptRamHint: 'Free memory threshold in MB. 0 disables this check. The job is suspended and its progress is preserved.',
+    preemptCriticalRam: 'Cancel when free RAM is below',
+    preemptCriticalRamHint: 'Critical free-memory threshold in MB. Below it the background job is cancelled instead of paused. 0 disables this check.',
 
     // Storage
     foldersGroup: 'Folders',
@@ -720,8 +741,13 @@ register('settings', {
     errQuietGpu: 'Enter a whole number from 0 to 65536 MB (0 disables the limit).',
     errAway: 'Enter a whole number from 1 to 240 minutes.',
     errIdleCpu: 'Enter a number from 0 to 100.',
+    errIdleGpu: 'Enter a number from 0 to 100.',
     errIdleMinutes: 'Enter a whole number from 1 to 240 minutes.',
     errIdleRam: 'Enter a whole number from 0 to 1000000 MB.',
+    errPreemptCpu: 'Enter a number from 0 to 100 (0 disables the check).',
+    errPreemptGpu: 'Enter a number from 0 to 100 (0 disables the check).',
+    errPreemptRam: 'Enter a whole number from 0 to 1000000 MB (0 disables the check).',
+    errPreemptCriticalRam: 'Enter a whole number from 0 to 1000000 MB (0 disables the check).',
     errRotation: 'Enter a whole number from 1 to 43200 minutes.',
     errHistory: 'Enter a whole number from 0 to 100000 (0 keeps everything).',
     errLoraWeightNamed: '{name}: weight must be between −4 and 4, or empty for 1.0.',
@@ -736,6 +762,10 @@ register('settings', {
     idleCpu: 'Загрузка CPU не выше',
     idleCpuHint: 'Запускать, только пока общая загрузка процессора не выше этого значения.',
     idleCpuTip: 'Проверяется постоянно; условия должны выполняться 30 секунд, прежде чем запустится задача по простою. Тот же лимит действует при запуске после блокировки.',
+    idleGpu: 'Загрузка GPU не выше',
+    idleGpuHint: 'Запускать, только пока общая загрузка GPU не выше этого значения. 0 отключает проверку GPU. Игнорируется при backend CPU.',
+    idleGpuTip: 'Проверяется постоянно вместе с лимитом CPU; при выбранном backend CPU загрузка GPU недоступна и не учитывается.',
+    idleGpuCpuHint: 'Недоступно при backend CPU — проверка GPU игнорируется.',
     idleMinutes: 'Простой не менее',
     idleMinutesHint: 'Минут без ввода с клавиатуры и мыши.',
     idleMinutesTip: 'Используется таймер простоя Windows вошедшего пользователя. 1–240 минут.',
@@ -752,6 +782,23 @@ register('settings', {
     awayMinutes: 'Нет активности через',
     awayMinutesHint: 'Минут без ввода, после которых компьютер считается неактивным.',
     awayMinutesTip: 'Когда вы не за ПК или экран заблокирован, фоновые задачи временно игнорируют тихий режим и после обычных проверок работают на полную мощность. 1–240 минут.',
+
+    // Background preemption
+    preemptGroup: 'Приостановка фоновой генерации под нагрузкой',
+    preemptGroupSub: 'Действует только для фоновых, плановых и тихих генераций. Ручная генерация в Студии никогда не приостанавливается.',
+    preemptEnabled: 'Приостанавливать фоновую генерацию при активности ПК',
+    preemptEnabledHint: 'Когда ПК занят, фоновая задача приостанавливается с сохранением прогресса и автоматически продолжается, когда ПК снова свободен. При критически низкой свободной RAM задача отменяется. Ручная генерация в Студии не затрагивается.',
+    preemptUserActivity: 'Пауза, когда пользователь за компьютером',
+    preemptUserActivityHint: 'Приостанавливать фоновую задачу при вводе с клавиатуры или мыши. Она продолжится автоматически после настроенного времени отсутствия.',
+    preemptCpu: 'Пауза при загрузке CPU выше',
+    preemptCpuHint: 'Порог общей загрузки CPU в процентах. 0 отключает проверку. Нагрузка самой задачи не учитывается.',
+    preemptGpu: 'Пауза при загрузке GPU выше',
+    preemptGpuHint: 'Порог общей загрузки GPU в процентах. 0 отключает проверку. Нагрузка самой задачи не учитывается. Игнорируется при backend CPU.',
+    preemptGpuCpuHint: 'Недоступно при backend CPU — проверка GPU игнорируется.',
+    preemptRam: 'Пауза, если свободно RAM меньше',
+    preemptRamHint: 'Порог свободной памяти в МБ. 0 отключает проверку. Задача приостанавливается с сохранением прогресса.',
+    preemptCriticalRam: 'Отмена, если свободно RAM меньше',
+    preemptCriticalRamHint: 'Критический порог свободной памяти в МБ. Ниже него фоновая задача отменяется вместо приостановки. 0 отключает проверку.',
 
     // Storage
     foldersGroup: 'Папки',
@@ -842,8 +889,13 @@ register('settings', {
     errQuietGpu: 'Введите целое число от 0 до 65536 МБ (0 снимает ограничение).',
     errAway: 'Введите целое число от 1 до 240 минут.',
     errIdleCpu: 'Введите число от 0 до 100.',
+    errIdleGpu: 'Введите число от 0 до 100.',
     errIdleMinutes: 'Введите целое число от 1 до 240 минут.',
     errIdleRam: 'Введите целое число от 0 до 1000000 МБ.',
+    errPreemptCpu: 'Введите число от 0 до 100 (0 отключает проверку).',
+    errPreemptGpu: 'Введите число от 0 до 100 (0 отключает проверку).',
+    errPreemptRam: 'Введите целое число от 0 до 1000000 МБ (0 отключает проверку).',
+    errPreemptCriticalRam: 'Введите целое число от 0 до 1000000 МБ (0 отключает проверку).',
     errRotation: 'Введите целое число от 1 до 43200 минут.',
     errHistory: 'Введите целое число от 0 до 100000 (0 — хранить всё).',
     errLoraWeightNamed: '{name}: вес должен быть от −4 до 4 или пустым для 1.0.',
@@ -888,7 +940,10 @@ const FIELD_CATEGORY = {
   cpu_threads: 'performance', cpu_cores: 'performance', quiet_threads: 'performance',
   quiet_memory_limit_mb: 'performance', quiet_gpu_limit_mb: 'performance',
   rotation_interval_minutes: 'wallpaper',
-  away_minutes: 'background', idle_cpu_below: 'background', idle_minutes: 'background', idle_min_free_ram_mb: 'background',
+  away_minutes: 'background', idle_cpu_below: 'background', idle_gpu_below: 'background', idle_minutes: 'background', idle_min_free_ram_mb: 'background',
+  preempt_enabled: 'background', preempt_on_user_activity: 'background',
+  preempt_max_cpu_percent: 'background', preempt_max_gpu_percent: 'background',
+  preempt_min_free_ram_mb: 'background', preempt_critical_free_ram_mb: 'background',
   history_limit: 'storage',
 };
 const STATUS_KEYS = new Set(['ready', 'unsupported', 'missing', 'unverified', 'unavailable']);
@@ -947,6 +1002,8 @@ function fmtWeightInput(w) {
 
 function formFromSettings(srcSettings) {
   const src = srcSettings || {};
+  const backend = BACKENDS.includes(src.backend) ? src.backend : 'auto';
+  const cpuBackend = isCpuBackendValue(backend);
   return {
     language: LANGUAGES.includes(src.language) ? src.language : 'auto',
     notifications_enabled: src.notifications_enabled !== false,
@@ -963,7 +1020,7 @@ function formFromSettings(srcSettings) {
     negative_prompt: String(src.negative_prompt ?? ''),
     sampler: SAMPLERS.includes(src.sampler) ? src.sampler : 'auto',
     scheduler: SCHEDULERS.includes(src.scheduler) ? src.scheduler : 'auto',
-    backend: BACKENDS.includes(src.backend) ? src.backend : 'auto',
+    backend,
     device: String(src.device ?? ''),
     width: String(src.width ?? 512),
     height: String(src.height ?? 512),
@@ -989,11 +1046,18 @@ function formFromSettings(srcSettings) {
     quiet_gpu_limit_mb: String(src.quiet_gpu_limit_mb ?? 0),
     idle_generation_enabled: Boolean(src.idle_generation_enabled),
     idle_cpu_below: String(src.idle_cpu_below ?? 20),
+    idle_gpu_below: cpuBackend ? '0' : String(src.idle_gpu_below ?? 20),
     idle_minutes: String(src.idle_minutes ?? 10),
     idle_min_free_ram_mb: String(src.idle_min_free_ram_mb ?? 1024),
     pause_on_battery: src.pause_on_battery !== false,
     lock_generation_enabled: Boolean(src.lock_generation_enabled),
     away_minutes: String(src.away_minutes ?? 5),
+    preempt_enabled: src.preempt_enabled !== false,
+    preempt_on_user_activity: src.preempt_on_user_activity !== false,
+    preempt_max_cpu_percent: String(src.preempt_max_cpu_percent ?? 35),
+    preempt_max_gpu_percent: cpuBackend ? '0' : String(src.preempt_max_gpu_percent ?? 35),
+    preempt_min_free_ram_mb: String(src.preempt_min_free_ram_mb ?? 1024),
+    preempt_critical_free_ram_mb: String(src.preempt_critical_free_ram_mb ?? 512),
     history_limit: String(src.history_limit ?? 0),
     vae_path: String(src.vae_path ?? ''),
     models_dir: String(src.models_dir ?? '').trim(),
@@ -1016,9 +1080,15 @@ function rawNum(raw, empty) {
   return parseNum(text);
 }
 
+/** True when the backend selection is explicitly CPU (GPU checks are unavailable). */
+function isCpuBackendValue(raw) {
+  return String(raw || 'auto').trim().toLowerCase() === 'cpu';
+}
+
 /** Converts the raw editable form into the Settings subset edited on this page. */
 function serializeSource(f) {
   const src = f || {};
+  const cpuBackend = isCpuBackendValue(src.backend);
   return {
     language: src.language,
     notifications_enabled: Boolean(src.notifications_enabled),
@@ -1064,11 +1134,18 @@ function serializeSource(f) {
     quiet_gpu_limit_mb: rawInt(src.quiet_gpu_limit_mb, 0),
     idle_generation_enabled: Boolean(src.idle_generation_enabled),
     idle_cpu_below: rawNum(src.idle_cpu_below, NaN),
+    idle_gpu_below: cpuBackend ? 0 : rawNum(src.idle_gpu_below, NaN),
     idle_minutes: rawInt(src.idle_minutes, NaN),
     idle_min_free_ram_mb: rawInt(src.idle_min_free_ram_mb, NaN),
     pause_on_battery: Boolean(src.pause_on_battery),
     lock_generation_enabled: Boolean(src.lock_generation_enabled),
     away_minutes: rawInt(src.away_minutes, NaN),
+    preempt_enabled: Boolean(src.preempt_enabled),
+    preempt_on_user_activity: Boolean(src.preempt_on_user_activity),
+    preempt_max_cpu_percent: rawNum(src.preempt_max_cpu_percent, NaN),
+    preempt_max_gpu_percent: cpuBackend ? 0 : rawNum(src.preempt_max_gpu_percent, NaN),
+    preempt_min_free_ram_mb: rawInt(src.preempt_min_free_ram_mb, NaN),
+    preempt_critical_free_ram_mb: rawInt(src.preempt_critical_free_ram_mb, NaN),
     history_limit: rawInt(src.history_limit, 0),
     vae_path: String(src.vae_path ?? '').trim(),
     models_dir: String(src.models_dir ?? '').trim(),
@@ -1097,6 +1174,7 @@ function validCoreMask(spec) {
 
 function validateSource(f) {
   const errors = [];
+  const cpuBackend = isCpuBackendValue(f.backend);
   const add = (field, msg) => errors.push({ field, cat: FIELD_CATEGORY[field] || 'general', msg });
   const intIn = (field, raw, min, max, msg, empty) => {
     const text = String(raw ?? '').trim();
@@ -1134,8 +1212,21 @@ function validateSource(f) {
 
   const idleCpu = parseNum(f.idle_cpu_below);
   if (!Number.isFinite(idleCpu) || idleCpu < 0 || idleCpu > 100) add('idle_cpu_below', t('settings.errIdleCpu'));
+  if (!cpuBackend) {
+    const idleGpu = parseNum(f.idle_gpu_below);
+    if (!Number.isFinite(idleGpu) || idleGpu < 0 || idleGpu > 100) add('idle_gpu_below', t('settings.errIdleGpu'));
+  }
   intIn('idle_minutes', f.idle_minutes, 1, 240, t('settings.errIdleMinutes'));
   intIn('idle_min_free_ram_mb', f.idle_min_free_ram_mb, 0, 1000000, t('settings.errIdleRam'));
+
+  const preemptCpu = parseNum(f.preempt_max_cpu_percent);
+  if (!Number.isFinite(preemptCpu) || preemptCpu < 0 || preemptCpu > 100) add('preempt_max_cpu_percent', t('settings.errPreemptCpu'));
+  if (!cpuBackend) {
+    const preemptGpu = parseNum(f.preempt_max_gpu_percent);
+    if (!Number.isFinite(preemptGpu) || preemptGpu < 0 || preemptGpu > 100) add('preempt_max_gpu_percent', t('settings.errPreemptGpu'));
+  }
+  intIn('preempt_min_free_ram_mb', f.preempt_min_free_ram_mb, 0, 1000000, t('settings.errPreemptRam'));
+  intIn('preempt_critical_free_ram_mb', f.preempt_critical_free_ram_mb, 0, 1000000, t('settings.errPreemptCriticalRam'));
   intIn('history_limit', f.history_limit, 0, 100000, t('settings.errHistory'), 0);
 
   for (const msg of loraIssues(f)) add('default_loras', msg);
@@ -1409,17 +1500,17 @@ export default {
         </div>`;
     }
 
-    function numField({ field, label, value, hint = '', tip = '', unit = '', placeholder = '', inputmode = 'numeric', inputClass = '' }) {
+    function numField({ field, label, value, hint = '', tip = '', unit = '', placeholder = '', inputmode = 'numeric', inputClass = '', disabled = false }) {
       const msg = fieldErrors[field] || '';
       const id = `set-f-${field}`;
       return `
         <div class="field">
           <label class="field-label" for="${esc(id)}"><span>${esc(label)}</span>${tip ? ui.infoTip(tip) : ''}</label>
           <div class="${unit ? 'set-unit-input' : ''}">
-            <input id="${esc(id)}" class="input${inputClass ? ` ${esc(inputClass)}` : ''}${msg ? ' is-invalid' : ''}" type="text" inputmode="${esc(inputmode)}" autocomplete="off" spellcheck="false" data-field="${esc(field)}" value="${esc(value ?? '')}" placeholder="${esc(placeholder)}"${msg ? ' aria-invalid="true"' : ''}>
+            <input id="${esc(id)}" class="input${inputClass ? ` ${esc(inputClass)}` : ''}${msg ? ' is-invalid' : ''}" type="text" inputmode="${esc(inputmode)}" autocomplete="off" spellcheck="false" data-field="${esc(field)}" value="${esc(value ?? '')}" placeholder="${esc(placeholder)}"${disabled ? ' disabled' : ''}${msg ? ' aria-invalid="true"' : ''}>
             ${unit ? `<span class="set-unit">${esc(unit)}</span>` : ''}
           </div>
-          ${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}
+          ${hint ? `<div class="field-hint" data-field-hint="${esc(field)}">${esc(hint)}</div>` : ''}
           ${fieldErrorEl(field)}
         </div>`;
     }
@@ -1723,6 +1814,7 @@ export default {
           form[name] = value;
           clearFieldError(name);
           if (name === 'backend' || name === 'device') refreshGenerationMeta();
+          if (name === 'backend') syncBackgroundGpuUi();
           if (name === 'hemisphere' || name === 'season_override') syncAdvancedMeta();
           if (name === 'default_model_id') renderModelsLib();
           afterChange();
@@ -1776,6 +1868,8 @@ export default {
         lastSigs.monitors = monitorsSig();
       } else if (activeTab === 'performance') {
         refreshQuietMeta();
+      } else if (activeTab === 'background') {
+        syncBackgroundGpuUi();
       } else if (activeTab === 'advanced') {
         const http = paneEl.querySelector('[data-switch="http_api_enabled"]');
         if (http) http.disabled = true;
@@ -2214,7 +2308,38 @@ export default {
         ${collapseHtml({ tab: 'performance', key: 'quietLimits', title: t('settings.quietLimitsTitle'), sub: t('settings.quietLimitsSub'), meta: quietMetaText(), body: quietBody })}`;
     }
 
+    function isCpuBackendSelected() {
+      return isCpuBackendValue(form.backend);
+    }
+
+    /** GPU checks are unavailable on the CPU backend: disable inputs, zero them and explain why. */
+    function syncBackgroundGpuUi() {
+      const cpu = isCpuBackendSelected();
+      // Keep form state consistent with validateSource/serializeSource even when
+      // the generation tab (where backend is chosen) is the visible tab.
+      const zeroFields = ['idle_gpu_below', 'preempt_max_gpu_percent'];
+      if (cpu) {
+        for (const field of zeroFields) {
+          form[field] = '0';
+          clearFieldError(field);
+        }
+      }
+      if (!paneEl || activeTab !== 'background') return;
+      const sync = (field, normalKey, cpuKey) => {
+        const inp = paneEl.querySelector(`[data-field="${field}"]`);
+        if (inp) {
+          inp.disabled = cpu;
+          if (cpu) inp.value = '0';
+        }
+        const hint = paneEl.querySelector(`[data-field-hint="${field}"]`);
+        if (hint) hint.textContent = t(cpu ? cpuKey : normalKey);
+      };
+      sync('idle_gpu_below', 'settings.idleGpuHint', 'settings.idleGpuCpuHint');
+      sync('preempt_max_gpu_percent', 'settings.preemptGpuHint', 'settings.preemptGpuCpuHint');
+    }
+
     function renderBackgroundPane() {
+      const cpuBackend = isCpuBackendSelected();
       return `
         <section class="set-group">
           <div class="set-group-head has-border">
@@ -2228,8 +2353,11 @@ export default {
               ${switchRow('idle_generation_enabled', { label: t('settings.idleEnabled'), hint: t('settings.idleEnabledHint') })}
             </div>
             <div class="set-pad">
-              <div class="set-grid-3">
+              <div class="set-grid-2">
                 ${numField({ field: 'idle_cpu_below', label: t('settings.idleCpu'), value: form.idle_cpu_below, hint: t('settings.idleCpuHint'), tip: t('settings.idleCpuTip'), unit: '%', inputmode: 'decimal' })}
+                ${numField({ field: 'idle_gpu_below', label: t('settings.idleGpu'), value: form.idle_gpu_below, hint: t(cpuBackend ? 'settings.idleGpuCpuHint' : 'settings.idleGpuHint'), tip: t('settings.idleGpuTip'), unit: '%', inputmode: 'decimal', disabled: cpuBackend })}
+              </div>
+              <div class="set-grid-2">
                 ${numField({ field: 'idle_minutes', label: t('settings.idleMinutes'), value: form.idle_minutes, hint: t('settings.idleMinutesHint'), tip: t('settings.idleMinutesTip'), unit: t('settings.unitMinShort') })}
                 ${numField({ field: 'idle_min_free_ram_mb', label: t('settings.idleRam'), value: form.idle_min_free_ram_mb, hint: t('settings.idleRamHint'), tip: t('settings.idleRamTip'), unit: 'MB' })}
               </div>
@@ -2253,6 +2381,30 @@ export default {
             <div class="set-pad">
               <div class="set-fields">
                 ${numField({ field: 'away_minutes', label: t('settings.awayMinutes'), value: form.away_minutes, hint: t('settings.awayMinutesHint'), tip: t('settings.awayMinutesTip'), unit: t('settings.unitMinShort') })}
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="set-group">
+          <div class="set-group-head has-border">
+            <div>
+              <div class="set-group-title">${esc(t('settings.preemptGroup'))}</div>
+              <div class="set-group-sub">${esc(t('settings.preemptGroupSub'))}</div>
+            </div>
+          </div>
+          <div class="set-group-body flush">
+            <div class="set-rows">
+              ${switchRow('preempt_enabled', { label: t('settings.preemptEnabled'), hint: t('settings.preemptEnabledHint') })}
+              ${switchRow('preempt_on_user_activity', { label: t('settings.preemptUserActivity'), hint: t('settings.preemptUserActivityHint') })}
+            </div>
+            <div class="set-pad">
+              <div class="set-grid-2">
+                ${numField({ field: 'preempt_max_cpu_percent', label: t('settings.preemptCpu'), value: form.preempt_max_cpu_percent, hint: t('settings.preemptCpuHint'), unit: '%', inputmode: 'decimal' })}
+                ${numField({ field: 'preempt_max_gpu_percent', label: t('settings.preemptGpu'), value: form.preempt_max_gpu_percent, hint: t(cpuBackend ? 'settings.preemptGpuCpuHint' : 'settings.preemptGpuHint'), unit: '%', inputmode: 'decimal', disabled: cpuBackend })}
+              </div>
+              <div class="set-grid-2">
+                ${numField({ field: 'preempt_min_free_ram_mb', label: t('settings.preemptRam'), value: form.preempt_min_free_ram_mb, hint: t('settings.preemptRamHint'), unit: 'MB' })}
+                ${numField({ field: 'preempt_critical_free_ram_mb', label: t('settings.preemptCriticalRam'), value: form.preempt_critical_free_ram_mb, hint: t('settings.preemptCriticalRamHint'), unit: 'MB' })}
               </div>
             </div>
           </div>

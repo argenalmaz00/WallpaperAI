@@ -109,6 +109,8 @@ register('activity', {
     'queue.stage.starting': 'Starting worker',
     'queue.stage.sampling': 'Step {step} of {total}',
     'queue.stage.running': 'Running',
+    'queue.stage.paused': 'Paused — waiting for conditions',
+    'queue.pausedBadge': 'Paused',
     'queue.stage.elapsed': '{time} elapsed',
     'queue.stage.eta': 'ETA {time}',
     'queue.took': 'Took {time}',
@@ -223,6 +225,8 @@ register('activity', {
     'queue.stage.starting': 'Запуск worker',
     'queue.stage.sampling': 'Step {step} of {total}',
     'queue.stage.running': 'Выполняется',
+    'queue.stage.paused': 'Пауза — ожидание условий',
+    'queue.pausedBadge': 'Пауза',
     'queue.stage.elapsed': 'Прошло {time}',
     'queue.stage.eta': 'Осталось {time}',
     'queue.took': 'Заняло {time}',
@@ -386,7 +390,8 @@ function jobProgress(job) {
   const determinate = total > 0 && (stage === 'sampling' || rawStep > 0);
   const pct = determinate ? clamp((step / total) * 100, 0, 100) : 0;
   let label = t('activity.queue.stage.running');
-  if (stage === 'loading') label = t('activity.queue.stage.loading');
+  if (stage === 'paused') label = t('activity.queue.stage.paused');
+  else if (stage === 'loading') label = t('activity.queue.stage.loading');
   else if (stage === 'starting') label = t('activity.queue.stage.starting');
   else if (determinate) label = t('activity.queue.stage.sampling', { step, total });
   const elapsedMs = Number(job.elapsed_ms) || 0;
@@ -725,6 +730,7 @@ function jobRowHtml(job, s) {
   const tone = statusTone(status);
   const badgeTone = tone === 'neutral' ? 'outline' : tone;
   const running = status === 'running';
+  const paused = running && String(job.stage || '').trim().toLowerCase() === 'paused';
   const terminal = isTerminal(status);
   const params = job.params || {};
   const prompt = String(params.prompt || '').trim() || '—';
@@ -737,10 +743,11 @@ function jobRowHtml(job, s) {
     job.created_at ? `<span class="activity-job-meta-item" title="${esc(fmtDateTime(job.created_at, l))}">${icon('clock', 13)}<span>${esc(t('activity.queue.created', { time: fmtRelative(job.created_at, l) }))}</span></span>` : '',
   ].filter(Boolean).join('');
   const extra = jobExtraHtml(job, status, running, terminal);
-  return `<article class="card activity-job${running ? ' is-running' : ''}${terminal ? ' is-terminal' : ''}" data-job-id="${esc(job.id)}"${running ? ' data-job-running="1"' : ''}>
+  return `<article class="card activity-job${running ? ' is-running' : ''}${paused ? ' is-paused' : ''}${terminal ? ' is-terminal' : ''}" data-job-id="${esc(job.id)}"${running ? ' data-job-running="1"' : ''}>
     <div class="activity-job-main">
       <div class="activity-job-top">
         <span class="badge badge-${badgeTone} activity-job-badge">${running ? '<span class="dot dot-accent dot-pulse"></span>' : ''}${esc(t(`common.status.${status}`))}</span>
+        ${paused ? `<span class="badge badge-warn activity-job-paused">${icon('pause', 11)}${esc(t('activity.queue.pausedBadge'))}</span>` : ''}
         <span class="activity-job-id" title="${esc(job.id)}">#${esc(String(job.id || '').slice(0, 8))}</span>
         ${job.priority ? `<span class="badge badge-outline">${esc(t('activity.queue.priority', { n: job.priority }))}</span>` : ''}
       </div>

@@ -3,7 +3,7 @@
 ; Expects staged files in ..\dist\WallpaperAI (created by scripts\build.ps1).
 
 #define MyAppName "Wallpaper AI"
-#define MyAppVersion "2.7.0"
+#define MyAppVersion "2.8.0"
 #define MyAppPublisher "Wallpaper AI"
 #define MyAppExeName "WallpaperAI.exe"
 #define MyServiceName "WallpaperAIService"
@@ -31,7 +31,7 @@ SetupIconFile=..\assets\wallpaperai.ico
 SetupLogging=yes
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=2.7.0.0
+VersionInfoVersion=2.8.0.0
 VersionInfoDescription=Wallpaper AI Setup
 VersionInfoProductName=Wallpaper AI
 CloseApplications=yes

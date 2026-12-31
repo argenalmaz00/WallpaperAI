@@ -241,6 +241,16 @@ impl Watchdog {
         self.cancel_deadline.unwrap_or(self.deadline)
     }
 
+    /// Shift the current phase deadline (and a pending cancel grace deadline,
+    /// if any) forward by `by`, excluding time during which the worker process
+    /// was suspended from the watchdog timeouts.
+    pub fn shift_deadlines(&mut self, by: Duration) {
+        self.deadline += by;
+        if let Some(cancel_deadline) = self.cancel_deadline.as_mut() {
+            *cancel_deadline += by;
+        }
+    }
+
     fn cancel_expired(&self, now: Instant) -> bool {
         self.cancel_deadline
             .map(|d| now >= d)
@@ -271,6 +281,14 @@ fn can_retry_on_cpu(backend_key: &str, cpu_retry_available: bool) -> bool {
 pub enum JobCommand {
     Run,
     Cancel { job_id: String },
+    /// Temporarily suspend the worker process of a running background job via
+    /// the OS so in-memory generation progress is preserved.
+    Pause { job_id: String },
+    /// Resume a previously paused background job's worker process.
+    Resume { job_id: String },
+    /// Cancel a running background job automatically (for example on critical
+    /// RAM shortage), preserving the reason in the job error/status.
+    PreemptCancel { job_id: String, reason: String },
     RestartWorker,
     /// Drop the cached inference model from memory now; an active generation
     /// is cancelled first. Sent when the GUI window closes or hides.
@@ -281,6 +299,91 @@ pub enum JobCommand {
         model_path: String,
         respond: oneshot::Sender<Result<String, String>>,
     },
+}
+
+/// `PROCESS_SUSPEND_RESUME` access right for `OpenProcess`.
+#[cfg(windows)]
+const PROCESS_SUSPEND_RESUME: u32 = 0x0800;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
+    fn CloseHandle(object: isize) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtSuspendProcess(process_handle: isize) -> i32;
+    fn NtResumeProcess(process_handle: isize) -> i32;
+}
+
+/// Suspend a running process (all of its threads) at the OS level so its
+/// in-memory state is preserved while it consumes no CPU/GPU time.
+#[cfg(windows)]
+pub fn suspend_process(pid: u32) -> Result<(), String> {
+    if pid == 0 {
+        return Err("Cannot suspend inference worker: invalid pid 0".into());
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid);
+        if handle == 0 {
+            return Err(format!(
+                "OpenProcess(PROCESS_SUSPEND_RESUME) failed for inference worker pid {pid}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let status = NtSuspendProcess(handle);
+        CloseHandle(handle);
+        if status < 0 {
+            return Err(format!(
+                "NtSuspendProcess failed for inference worker pid {pid}: NTSTATUS 0x{:08X} ({status})",
+                status as u32
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn suspend_process(pid: u32) -> Result<(), String> {
+    Err(format!(
+        "Suspending inference worker pid {pid} is not supported on this platform"
+    ))
+}
+
+/// Resume a process previously suspended with [`suspend_process`].
+#[cfg(windows)]
+pub fn resume_process(pid: u32) -> Result<(), String> {
+    if pid == 0 {
+        return Err("Cannot resume inference worker: invalid pid 0".into());
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid);
+        if handle == 0 {
+            return Err(format!(
+                "OpenProcess(PROCESS_SUSPEND_RESUME) failed for inference worker pid {pid}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let status = NtResumeProcess(handle);
+        CloseHandle(handle);
+        if status < 0 {
+            return Err(format!(
+                "NtResumeProcess failed for inference worker pid {pid}: NTSTATUS 0x{:08X} ({status})",
+                status as u32
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn resume_process(pid: u32) -> Result<(), String> {
+    Err(format!(
+        "Resuming inference worker pid {pid} is not supported on this platform"
+    ))
 }
 
 enum WorkerChild {
@@ -938,6 +1041,20 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                     let _ = w.send(&json!({"type":"Cancel","job_id":job_id})).await;
                 }
             }
+            JobCommand::Pause { job_id } => {
+                // No active job is running in the runner loop: stale Pause.
+                tracing::debug!("Ignoring Pause for job '{job_id}': no active generation");
+            }
+            JobCommand::Resume { job_id } => {
+                // No active job is running in the runner loop: stale Resume.
+                tracing::debug!("Ignoring Resume for job '{job_id}': no active generation");
+            }
+            JobCommand::PreemptCancel { job_id, reason } => {
+                // No active job is running in the runner loop: stale preemption.
+                tracing::debug!(
+                    "Ignoring PreemptCancel for job '{job_id}' ({reason}): no active generation"
+                );
+            }
             JobCommand::ReleaseMemory => {
                 // Window closed/hid while the runner was idle: unload the cached
                 // model from the worker right away (or terminate an
@@ -1528,10 +1645,20 @@ async fn run_job(
     // renews the backend-aware sampling deadline. Unloaded events, responses
     // for other jobs and unrecognized stages never extend it.
     let mut watchdog = Watchdog::new(&backend_key, Instant::now());
+    // Pause/preemption state for this attempt. `suspended` mirrors the
+    // OS-level suspend of the worker process; paused time is excluded from the
+    // watchdog by shifting its deadlines forward when the worker resumes.
+    let mut suspended = false;
+    let mut paused_at: Option<Instant> = None;
+    let mut stage_before_pause = String::new();
+    let mut preempt_cancel_reason: Option<String> = None;
     loop {
         let sleep =
             tokio::time::sleep_until(tokio::time::Instant::from_std(watchdog.next_deadline()));
         tokio::pin!(sleep);
+        // While the worker process is suspended the watchdog must not fire;
+        // its deadlines are shifted forward by the paused duration on resume.
+        let watchdog_active = !suspended;
         tokio::select! {
             ev = worker.events.recv() => {
                 match ev {
@@ -1549,6 +1676,16 @@ async fn run_job(
                     }
                     Some(WorkerEvent::Loading { job_id: loading_job, backend }) => {
                         if loading_job != job.id && !loading_job.is_empty() {
+                            continue;
+                        }
+                        if suspended {
+                            // Buffered event from before the process was
+                            // suspended: keep the watchdog phase accurate (its
+                            // deadline is shifted on resume) but leave the
+                            // paused stage and progress untouched.
+                            if !watchdog.cancel_pending() {
+                                watchdog.on_loading(Instant::now());
+                            }
                             continue;
                         }
                         let cancelling = watchdog.cancel_pending();
@@ -1575,6 +1712,16 @@ async fn run_job(
                         );
                     }
                     Some(WorkerEvent::Progress { job_id, stage, step, total }) => {
+                        if suspended {
+                            // Buffered event from before the process was
+                            // suspended: update only the watchdog phase (its
+                            // deadline is shifted on resume), keeping the
+                            // paused stage and progress untouched.
+                            if job_id == job.id && !watchdog.cancel_pending() {
+                                let _ = watchdog.on_progress(&stage, Instant::now());
+                            }
+                            continue;
+                        }
                         if job_id == job.id && !watchdog.cancel_pending() {
                             let now = Instant::now();
                             let st = watchdog.on_progress(&stage, now);
@@ -1584,6 +1731,33 @@ async fn run_job(
                     }
                     Some(WorkerEvent::Done { job_id, output_path: out, width, height, seed, model_name, backend, duration_ms }) => {
                         if job_id != job.id { continue; }
+                        // A buffered completion can arrive while the worker is
+                        // suspended; resume it so the process is not left frozen
+                        // for the next job (or stop it if resume fails).
+                        let mut worker_usable = true;
+                        let mut resume_error: Option<String> = None;
+                        if suspended {
+                            if let Err(e) = resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                false,
+                            ) {
+                                tracing::error!(
+                                    "Job {}: could not resume the suspended inference worker after completion ({e}); the worker will be restarted",
+                                    job.id
+                                );
+                                worker_usable = false;
+                                resume_error = Some(e);
+                            }
+                        }
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         if watchdog.cancel_pending() {
                             // The generation finished while cancellation was
                             // being delivered. The user asked to cancel, so
@@ -1594,28 +1768,91 @@ async fn run_job(
                                 "Job {}: worker finished after cancellation was requested; discarding the result",
                                 job.id
                             );
-                            finish_with_error(state, job, "Cancelled".into(), true, started);
-                            set_worker_status(state, |s| {
-                                s.stage = "idle".into();
-                                s.loaded_model = Some(model.file_name.clone());
-                                s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
-                                s.last_error = None;
-                            });
+                            finish_cancelled(state, job, preempt_cancel_reason.take(), started);
+                            if worker_usable {
+                                set_worker_status(state, |s| {
+                                    s.stage = "idle".into();
+                                    s.loaded_model = Some(model.file_name.clone());
+                                    s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                                    s.last_error = None;
+                                });
+                            } else {
+                                worker.kill().await;
+                                worker.alive = false;
+                                set_worker_status(state, |s| {
+                                    s.alive = false;
+                                    s.pid = None;
+                                    s.session_id = None;
+                                    s.loaded_model = None;
+                                    s.engine_dir = None;
+                                    s.stage = "restarting".into();
+                                    s.last_error = Some(format!(
+                                        "Inference worker could not be resumed after completion: {}",
+                                        resume_error.as_deref().unwrap_or("unknown error")
+                                    ));
+                                });
+                            }
                             return JobOutcome::Continue;
                         }
                         // Record the actual device used for this attempt (a
                         // fallback attempt has its device cleared), never the
                         // untouched user selection.
                         complete_job(state, &settings, &mut job, &out, width, height, seed, &model_name, &backend, &device, duration_ms);
-                        set_worker_status(state, |s| {
-                            s.stage = "idle".into();
-                            s.loaded_model = Some(model.file_name.clone());
-                            s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
-                        });
+                        if worker_usable {
+                            set_worker_status(state, |s| {
+                                s.stage = "idle".into();
+                                s.loaded_model = Some(model.file_name.clone());
+                                s.engine_dir = Some(engine_dir.to_string_lossy().to_string());
+                            });
+                        } else {
+                            worker.kill().await;
+                            worker.alive = false;
+                            set_worker_status(state, |s| {
+                                s.alive = false;
+                                s.pid = None;
+                                s.session_id = None;
+                                s.loaded_model = None;
+                                s.engine_dir = None;
+                                s.stage = "restarting".into();
+                                s.last_error = Some(format!(
+                                    "Inference worker could not be resumed after completion: {}",
+                                    resume_error.as_deref().unwrap_or("unknown error")
+                                ));
+                            });
+                        }
                         return JobOutcome::Continue;
                     }
                     Some(WorkerEvent::Error { job_id, message, cancelled }) => {
                         if job_id != job.id && !job_id.is_empty() { continue; }
+                        // A buffered error can arrive while the worker is
+                        // suspended; resume it (or stop it if resume fails) so
+                        // it is not left frozen for the next job.
+                        let mut worker_usable = true;
+                        let mut resume_error: Option<String> = None;
+                        if suspended {
+                            if let Err(e) = resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                false,
+                            ) {
+                                tracing::error!(
+                                    "Job {}: could not resume the suspended inference worker after an error ({e}); stopping the worker",
+                                    job.id
+                                );
+                                worker.kill().await;
+                                worker.alive = false;
+                                worker_usable = false;
+                                resume_error = Some(e);
+                            }
+                        }
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         let was_cancelled = cancelled || watchdog.cancel_pending();
                         if !was_cancelled && can_retry_on_cpu(&backend_key, cpu_retry_available) && is_gpu_memory_error(&message) {
                             // GPU load/generation ran out of memory: unload the
@@ -1631,6 +1868,11 @@ async fn run_job(
                             let oom_reason = format!(
                                 "GPU backend '{backend_key}' ran out of memory or failed to allocate GPU memory ({message})"
                             );
+                            if !worker_usable {
+                                // Failure to resume left the worker unusable:
+                                // the runner respawns it and retries on the CPU.
+                                return cpu_retry_or_fail(state, job, &backend_key, oom_reason, started);
+                            }
                             if request_worker_unload(worker, UNLOAD_ACK_TIMEOUT).await {
                                 set_worker_status(state, |s| {
                                     s.loaded_model = None;
@@ -1668,14 +1910,40 @@ async fn run_job(
                             tracing::warn!("Job {}: retrying generation on the CPU backend", job.id);
                             continue 'attempt;
                         }
-                        finish_with_error(state, job, message, was_cancelled, started);
-                        set_worker_status(state, |s| {
-                            s.stage = "idle".into();
-                            s.last_error = if was_cancelled { None } else { Some("see job error".into()) };
-                        });
+                        if was_cancelled {
+                            finish_cancelled(state, job, preempt_cancel_reason.take(), started);
+                        } else {
+                            finish_with_error(state, job, message, false, started);
+                        }
+                        if worker_usable {
+                            set_worker_status(state, |s| {
+                                s.stage = "idle".into();
+                                s.last_error = if was_cancelled { None } else { Some("see job error".into()) };
+                            });
+                        } else {
+                            worker.kill().await;
+                            worker.alive = false;
+                            set_worker_status(state, |s| {
+                                s.alive = false;
+                                s.pid = None;
+                                s.session_id = None;
+                                s.loaded_model = None;
+                                s.engine_dir = None;
+                                s.stage = "restarting".into();
+                                s.last_error = Some(format!(
+                                    "Inference worker could not be resumed after an error: {}",
+                                    resume_error.as_deref().unwrap_or("unknown error")
+                                ));
+                            });
+                        }
                         return JobOutcome::Continue;
                     }
                     Some(WorkerEvent::Bye) | None => {
+                        // The worker is gone; clear any pause bookkeeping (the
+                        // kill path handles a still-existing suspended process).
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         // Also flag the local handle so the runner takes the
                         // restart branch immediately instead of dispatching the
                         // next queued job to a dead worker.
@@ -1690,13 +1958,7 @@ async fn run_job(
                             s.last_error = Some("Inference worker exited unexpectedly".into());
                         });
                         if watchdog.cancel_pending() {
-                            finish_with_error(
-                                state,
-                                job,
-                                "Generation was cancelled; the inference worker exited before confirming cancellation".into(),
-                                true,
-                                started,
-                            );
+                            finish_cancelled(state, job, preempt_cancel_reason.take(), started);
                             return JobOutcome::Continue;
                         }
                         if can_retry_on_cpu(&backend_key, cpu_retry_available) {
@@ -1723,6 +1985,27 @@ async fn run_job(
                 match cmd {
                     Some(JobCommand::Cancel { job_id }) => {
                         if job_id == job.id || job_id.is_empty() {
+                            // A suspended worker cannot process the Cancel JSON:
+                            // resume it first (if resume fails, the grace timeout
+                            // kill below still works on a suspended process). The
+                            // cancel grace deadline starts after the resume.
+                            if suspended {
+                                if let Err(e) = resume_suspended_worker(
+                                    state,
+                                    &mut job,
+                                    worker.pid,
+                                    &mut watchdog,
+                                    &mut suspended,
+                                    &mut paused_at,
+                                    &mut stage_before_pause,
+                                    false,
+                                ) {
+                                    tracing::warn!(
+                                        "Job {}: could not resume suspended inference worker before cancelling ({e}); it will be stopped if it does not respond",
+                                        job.id
+                                    );
+                                }
+                            }
                             let now = Instant::now();
                             if watchdog.request_cancel(now) {
                                 tracing::info!(
@@ -1761,13 +2044,7 @@ async fn run_job(
                                                 .into(),
                                         );
                                     });
-                                    finish_with_error(
-                                        state,
-                                        job,
-                                        "Generation cancelled".into(),
-                                        true,
-                                        started,
-                                    );
+                                    finish_cancelled(state, job, preempt_cancel_reason.take(), started);
                                     return JobOutcome::Continue;
                                 }
                             }
@@ -1778,6 +2055,26 @@ async fn run_job(
                         // the server/state layer.
                     }
                     Some(JobCommand::Shutdown) => {
+                        if suspended {
+                            if let Err(e) = resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                true,
+                            ) {
+                                tracing::warn!(
+                                    "Job {}: could not resume suspended inference worker before shutdown ({e}); stopping it",
+                                    job.id
+                                );
+                            }
+                        }
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         state.inner.lock().unwrap().shutdown = true;
                         let _ = worker.send(&json!({"type":"Cancel","job_id":job.id})).await;
                         // Wait briefly for the worker to acknowledge cancellation.
@@ -1786,11 +2083,51 @@ async fn run_job(
                         return JobOutcome::Stop;
                     }
                     Some(JobCommand::RestartWorker) => {
+                        if suspended {
+                            if let Err(e) = resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                true,
+                            ) {
+                                tracing::warn!(
+                                    "Job {}: could not resume suspended inference worker before restarting it ({e}); killing it",
+                                    job.id
+                                );
+                            }
+                        }
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         worker.kill().await;
                         mark_interrupted(state, &mut job, "Inference worker was restarted while the job was running".into());
                         return JobOutcome::Continue;
                     }
                     Some(JobCommand::ReleaseMemory) => {
+                        if suspended {
+                            if let Err(e) = resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                true,
+                            ) {
+                                tracing::warn!(
+                                    "Job {}: could not resume suspended inference worker before releasing memory ({e}); it will be stopped",
+                                    job.id
+                                );
+                            }
+                        }
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         // Window closed/hid while this job was running: cancel
                         // generation, mark the job interrupted with a clear
                         // message and free the model memory immediately (unload
@@ -1850,18 +2187,248 @@ async fn run_job(
                         });
                         return JobOutcome::Continue;
                     }
+                    Some(JobCommand::Pause { job_id }) => {
+                        if job_id != job.id {
+                            tracing::debug!(
+                                "Job {}: Pause for job '{job_id}' ignored (not the active job)",
+                                job.id
+                            );
+                        } else if suspended {
+                            tracing::debug!(
+                                "Job {}: Pause ignored because the job is already paused",
+                                job.id
+                            );
+                        } else {
+                            let (active_stage, worker_stage) = {
+                                let inner = state.inner.lock().unwrap();
+                                let active_stage = inner
+                                    .active
+                                    .as_ref()
+                                    .filter(|a| a.id == job.id)
+                                    .map(|a| a.stage.clone())
+                                    .unwrap_or_default();
+                                (active_stage, inner.worker.stage.clone())
+                            };
+                            if watchdog.cancel_pending()
+                                || active_stage == "cancelling"
+                                || worker_stage == "cancelling"
+                            {
+                                tracing::debug!(
+                                    "Job {}: Pause ignored because cancellation is already in progress",
+                                    job.id
+                                );
+                            } else if worker.pid == 0 || !worker.alive {
+                                tracing::warn!(
+                                    "Job {}: Pause ignored because the inference worker process is not available",
+                                    job.id
+                                );
+                            } else {
+                                match suspend_process(worker.pid) {
+                                    Ok(()) => {
+                                        suspended = true;
+                                        paused_at = Some(Instant::now());
+                                        let remembered = if !active_stage.is_empty()
+                                            && active_stage != "paused"
+                                        {
+                                            active_stage
+                                        } else if !worker_stage.is_empty()
+                                            && worker_stage != "paused"
+                                            && worker_stage != "cancelling"
+                                        {
+                                            worker_stage
+                                        } else {
+                                            String::new()
+                                        };
+                                        if !remembered.is_empty() {
+                                            stage_before_pause = remembered;
+                                        }
+                                        let active_job_id = job.id.clone();
+                                        set_active_job_stage(
+                                            state,
+                                            &active_job_id,
+                                            "paused",
+                                            &mut job,
+                                        );
+                                        set_worker_status(state, |s| {
+                                            s.stage = "paused".into();
+                                        });
+                                        tracing::info!(
+                                            "Job {}: paused; inference worker pid {} suspended (stage before pause '{}', phase {:?}), progress preserved",
+                                            job.id,
+                                            worker.pid,
+                                            if stage_before_pause.is_empty() {
+                                                "sampling"
+                                            } else {
+                                                stage_before_pause.as_str()
+                                            },
+                                            watchdog.phase
+                                        );
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            "Job {}: could not suspend inference worker pid {} for Pause ({e}); the job keeps running",
+                                            job.id,
+                                            worker.pid
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(JobCommand::Resume { job_id }) => {
+                        if job_id != job.id {
+                            tracing::debug!(
+                                "Job {}: Resume for job '{job_id}' ignored (not the active job)",
+                                job.id
+                            );
+                        } else if !suspended {
+                            tracing::debug!(
+                                "Job {}: Resume ignored because the job is not paused",
+                                job.id
+                            );
+                        } else {
+                            match resume_suspended_worker(
+                                state,
+                                &mut job,
+                                worker.pid,
+                                &mut watchdog,
+                                &mut suspended,
+                                &mut paused_at,
+                                &mut stage_before_pause,
+                                true,
+                            ) {
+                                Ok(()) => {}
+                                Err(e) => {
+                                    tracing::error!(
+                                        "Job {}: could not resume paused inference worker pid {} ({e}); stopping the worker and interrupting the job",
+                                        job.id,
+                                        worker.pid
+                                    );
+                                    worker.kill().await;
+                                    worker.alive = false;
+                                    suspended = false;
+                                    paused_at = None;
+                                    stage_before_pause.clear();
+                                    set_worker_status(state, |s| {
+                                        s.alive = false;
+                                        s.pid = None;
+                                        s.session_id = None;
+                                        s.loaded_model = None;
+                                        s.engine_dir = None;
+                                        s.stage = "restarting".into();
+                                        s.last_error = Some(format!(
+                                            "Inference worker could not be resumed: {e}"
+                                        ));
+                                    });
+                                    mark_interrupted(
+                                        state,
+                                        &mut job,
+                                        format!("Could not resume the paused inference worker: {e}"),
+                                    );
+                                    return JobOutcome::Continue;
+                                }
+                            }
+                        }
+                    }
+                    Some(JobCommand::PreemptCancel { job_id, reason }) => {
+                        if job_id != job.id {
+                            tracing::debug!(
+                                "Job {}: PreemptCancel for job '{job_id}' ignored (not the active job): {reason}",
+                                job.id
+                            );
+                        } else if !preempt_cancel_can_start(watchdog.cancel_pending()) {
+                            // A user Cancel (or an earlier preemption) already
+                            // started cancellation: ignore this queued request
+                            // so the original cancel reason/semantics are kept.
+                            tracing::debug!(
+                                "Job {}: PreemptCancel ignored because cancellation is already in progress: {reason}",
+                                job.id
+                            );
+                        } else {
+                            // Resume a suspended worker first so it can receive
+                            // and acknowledge the Cancel JSON; the cancel grace
+                            // deadline is computed after the resume.
+                            if suspended {
+                                if let Err(e) = resume_suspended_worker(
+                                    state,
+                                    &mut job,
+                                    worker.pid,
+                                    &mut watchdog,
+                                    &mut suspended,
+                                    &mut paused_at,
+                                    &mut stage_before_pause,
+                                    false,
+                                ) {
+                                    tracing::warn!(
+                                        "Job {}: could not resume suspended inference worker before automatic cancellation ({e}); it will be stopped if it does not respond",
+                                        job.id
+                                    );
+                                }
+                            }
+                            preempt_cancel_reason = Some(reason.clone());
+                            let now = Instant::now();
+                            let first_cancel = watchdog.request_cancel(now);
+                            update_progress(state, &job.id, "cancelling", 0, 0, started);
+                            job.stage = "cancelling".into();
+                            persist_active_job(state, &job.id);
+                            set_worker_status(state, |s| s.stage = "cancelling".into());
+                            tracing::info!(
+                                "Job {}: automatic cancellation requested on backend '{}' (reason: {reason}; phase {:?}; first_request={first_cancel}); waiting up to {}s for the worker",
+                                job.id,
+                                backend_key,
+                                watchdog.phase,
+                                CANCEL_GRACE_TIMEOUT.as_secs()
+                            );
+                            if let Err(e) = worker
+                                .send(&json!({"type":"Cancel","job_id":job.id}))
+                                .await
+                            {
+                                tracing::warn!(
+                                    "Job {}: could not forward automatic cancellation to the worker ({e}); stopping it",
+                                    job.id
+                                );
+                                worker.kill().await;
+                                worker.alive = false;
+                                suspended = false;
+                                paused_at = None;
+                                stage_before_pause.clear();
+                                set_worker_status(state, |s| {
+                                    s.alive = false;
+                                    s.pid = None;
+                                    s.session_id = None;
+                                    s.loaded_model = None;
+                                    s.engine_dir = None;
+                                    s.stage = "restarting".into();
+                                    s.last_error = Some(
+                                        "Inference worker was stopped after automatic cancellation"
+                                            .into(),
+                                    );
+                                });
+                                finish_cancelled(
+                                    state,
+                                    job,
+                                    preempt_cancel_reason.take(),
+                                    started,
+                                );
+                                return JobOutcome::Continue;
+                            }
+                        }
+                    }
                     Some(JobCommand::Probe { respond, .. }) => {
                         let _ = respond.send(Err("The inference worker is busy generating an image".into()));
                     }
                     Some(JobCommand::Run) => {}
                     None => {
+                        suspended = false;
+                        paused_at = None;
+                        stage_before_pause.clear();
                         worker.kill().await;
                         mark_interrupted(state, &mut job, "Service shutting down".into());
                         return JobOutcome::Stop;
                     }
                 }
             }
-            _ = &mut sleep => {
+            _ = &mut sleep, if watchdog_active => {
                 let now = Instant::now();
                 if watchdog.cancel_expired(now) {
                     // The worker did not acknowledge cancellation within the
@@ -1886,7 +2453,10 @@ async fn run_job(
                             "Inference worker was stopped after a cancellation timeout".into(),
                         );
                     });
-                    finish_with_error(state, job, "Generation cancelled".into(), true, started);
+                    suspended = false;
+                    paused_at = None;
+                    stage_before_pause.clear();
+                    finish_cancelled(state, job, preempt_cancel_reason.take(), started);
                     return JobOutcome::Continue;
                 }
                 if !watchdog.phase_expired(now) {
@@ -1966,6 +2536,143 @@ fn finish_with_error(state: &Arc<AppState>, mut job: Job, message: String, cance
     let mut inner = state.inner.lock().unwrap();
     inner.active = None;
     inner.last_completed = Some(job);
+}
+
+/// Update the active job's stage in memory, persist it to the jobs table and
+/// mirror it on the local job value. Progress counters are left untouched.
+fn set_active_job_stage(state: &Arc<AppState>, job_id: &str, stage: &str, job: &mut Job) {
+    job.stage = stage.to_string();
+    let snapshot = {
+        let mut inner = state.inner.lock().unwrap();
+        match inner.active.as_mut() {
+            Some(a) if a.id == job_id => {
+                a.stage = stage.to_string();
+                Some(a.clone())
+            }
+            _ => None,
+        }
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = state.db.upsert_job(&snapshot);
+    }
+}
+
+/// Persist the current in-memory active job snapshot to the jobs table.
+fn persist_active_job(state: &Arc<AppState>, job_id: &str) {
+    let snapshot = {
+        let inner = state.inner.lock().unwrap();
+        inner
+            .active
+            .as_ref()
+            .filter(|a| a.id == job_id)
+            .cloned()
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = state.db.upsert_job(&snapshot);
+    }
+}
+
+/// Whether an incoming `PreemptCancel` may start cancellation. If a cancel
+/// request is already pending (for example a user Cancel), preemption is
+/// superseded and must be ignored so the original cancellation reason and
+/// semantics are preserved.
+fn preempt_cancel_can_start(cancel_pending: bool) -> bool {
+    !cancel_pending
+}
+
+/// Error/status message for a cancelled job. Ordinary user cancellation keeps
+/// the existing `"Cancelled"` text; automatic preemption records its reason.
+fn cancelled_error_message(preempt_reason: Option<&str>) -> String {
+    match preempt_reason {
+        Some(reason) => {
+            let reason = reason.trim();
+            if reason.is_empty() {
+                "Cancelled automatically".into()
+            } else {
+                format!("Cancelled automatically: {reason}")
+            }
+        }
+        None => "Cancelled".into(),
+    }
+}
+
+/// Finish a job as cancelled (user cancel or automatic preemption), recording
+/// any preemption reason in `Job.error` (persisted to the jobs table and
+/// exposed as `last_completed`). Mirrors `finish_with_error(..., true, ...)`.
+fn finish_cancelled(
+    state: &Arc<AppState>,
+    mut job: Job,
+    preempt_reason: Option<String>,
+    started: Instant,
+) {
+    job.status = JobStatus::Cancelled;
+    job.error = Some(cancelled_error_message(preempt_reason.as_deref()));
+    job.finished_at = Some(now_rfc3339());
+    job.stage = "cancelled".into();
+    job.elapsed_ms = started.elapsed().as_millis() as u64;
+    let _ = state.db.upsert_job(&job);
+    let mut inner = state.inner.lock().unwrap();
+    inner.active = None;
+    inner.last_completed = Some(job);
+}
+
+/// Resume a suspended inference worker process, clear the pause bookkeeping
+/// and shift the watchdog deadlines by the paused duration so phase/cancel
+/// timeouts exclude the paused time. On success optionally restores the
+/// pre-pause stage. Pause bookkeeping is cleared even when resuming fails so
+/// callers can proceed to cancel/kill the worker without stale paused state.
+#[allow(clippy::too_many_arguments)]
+fn resume_suspended_worker(
+    state: &Arc<AppState>,
+    job: &mut Job,
+    pid: u32,
+    watchdog: &mut Watchdog,
+    suspended: &mut bool,
+    paused_at: &mut Option<Instant>,
+    stage_before_pause: &mut String,
+    restore_stage: bool,
+) -> Result<(), String> {
+    if !*suspended {
+        return Ok(());
+    }
+    let paused_for = paused_at.take().map(|t| t.elapsed()).unwrap_or_default();
+    match resume_process(pid) {
+        Ok(()) => {
+            *suspended = false;
+            watchdog.shift_deadlines(paused_for);
+            let remembered = if stage_before_pause.is_empty() {
+                "sampling".to_string()
+            } else {
+                std::mem::take(stage_before_pause)
+            };
+            if restore_stage {
+                let job_id = job.id.clone();
+                set_active_job_stage(state, &job_id, &remembered, job);
+                set_worker_status(state, |s| s.stage = remembered.clone());
+            }
+            tracing::info!(
+                "Job {}: resumed inference worker pid {pid} after {:.1}s paused{}",
+                job.id,
+                paused_for.as_secs_f64(),
+                if restore_stage {
+                    format!("; stage restored to '{remembered}'")
+                } else {
+                    String::new()
+                }
+            );
+            Ok(())
+        }
+        Err(e) => {
+            *suspended = false;
+            stage_before_pause.clear();
+            tracing::warn!(
+                "Job {}: could not resume inference worker pid {pid} after {:.1}s paused: {e}",
+                job.id,
+                paused_for.as_secs_f64()
+            );
+            Err(e)
+        }
+    }
 }
 
 /// Hand a job whose GPU attempt failed and whose worker is dead/unusable to
@@ -2743,6 +3450,76 @@ mod tests {
         assert!(!w.phase_expired(t0 + JOB_LOAD_TIMEOUT + Duration::from_secs(10)));
         assert!(!w.cancel_expired(cancel_deadline - Duration::from_millis(1)));
         assert!(w.cancel_expired(cancel_deadline));
+    }
+
+    #[test]
+    fn watchdog_shift_deadlines_excludes_paused_time() {
+        let t0 = Instant::now();
+        let mut w = Watchdog::new("vulkan", t0);
+        let phase_deadline = t0 + JOB_START_TIMEOUT;
+        assert_eq!(w.next_deadline(), phase_deadline);
+
+        // Shifting forward by a paused duration moves the phase deadline and
+        // leaves the timeout unchanged otherwise.
+        let paused = Duration::from_secs(45);
+        w.shift_deadlines(paused);
+        assert_eq!(w.deadline, phase_deadline + paused);
+        assert_eq!(w.next_deadline(), phase_deadline + paused);
+        assert!(!w.phase_expired(phase_deadline + paused - Duration::from_millis(1)));
+        assert!(w.phase_expired(phase_deadline + paused));
+
+        // Zero shift is a no-op.
+        let before = w.next_deadline();
+        w.shift_deadlines(Duration::ZERO);
+        assert_eq!(w.next_deadline(), before);
+
+        // A pending cancel grace deadline is shifted as well.
+        let t1 = t0 + paused + Duration::from_secs(5);
+        w.on_loading(t1);
+        let load_deadline = t1 + JOB_LOAD_TIMEOUT;
+        assert_eq!(w.deadline, load_deadline);
+        assert!(w.request_cancel(t1));
+        let cancel_deadline = t1 + CANCEL_GRACE_TIMEOUT;
+        assert_eq!(w.next_deadline(), cancel_deadline);
+        w.shift_deadlines(Duration::from_secs(7));
+        assert_eq!(w.deadline, load_deadline + Duration::from_secs(7));
+        assert_eq!(
+            w.cancel_deadline,
+            Some(cancel_deadline + Duration::from_secs(7))
+        );
+        assert_eq!(
+            w.next_deadline(),
+            cancel_deadline + Duration::from_secs(7)
+        );
+        assert!(!w.cancel_expired(cancel_deadline + Duration::from_secs(6)));
+        assert!(w.cancel_expired(cancel_deadline + Duration::from_secs(7)));
+    }
+
+    #[test]
+    fn preempt_cancel_reason_is_recorded_without_changing_user_cancel_text() {
+        // A queued PreemptCancel only starts cancellation when no cancel is
+        // already pending; a prior user Cancel must keep its own semantics.
+        assert!(preempt_cancel_can_start(false));
+        assert!(!preempt_cancel_can_start(true));
+        let t0 = Instant::now();
+        let mut watchdog = Watchdog::new("vulkan", t0);
+        assert!(preempt_cancel_can_start(watchdog.cancel_pending()));
+        assert!(watchdog.request_cancel(t0));
+        assert!(!preempt_cancel_can_start(watchdog.cancel_pending()));
+
+        assert_eq!(cancelled_error_message(None), "Cancelled");
+        assert_eq!(
+            cancelled_error_message(Some("Critical RAM shortage")),
+            "Cancelled automatically: Critical RAM shortage"
+        );
+        assert_eq!(
+            cancelled_error_message(Some("  low memory  ")),
+            "Cancelled automatically: low memory"
+        );
+        assert_eq!(
+            cancelled_error_message(Some("   ")),
+            "Cancelled automatically"
+        );
     }
 
     #[test]

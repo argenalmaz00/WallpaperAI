@@ -415,11 +415,16 @@ inference, or cloud API is part of the product.
     prompt / negative prompt or a per-schedule random prompt list whose entries
     each have a required prompt and optional negative prompt), parameter
     overrides, model/backend/LoRA overrides and launch conditions (idle, lock,
-    CPU/RAM thresholds, quiet mode, apply wallpaper).
+    CPU/RAM/GPU thresholds, quiet mode, apply wallpaper). All enabled launch
+    conditions are checked together; the GPU threshold is unavailable and
+    cleared when the selected backend is CPU. Drawer conditions also explain
+    that they are combined (AND).
   - **Activity** — Overview (service, worker, scheduler and agent status, job
     counters, system and app resource monitors), Queue (running and queued
-    jobs with progress and cancel; finished jobs can be removed or loaded into
-    Studio as an editable scenario with prompt, parameters and LoRAs) and Logs
+    jobs with progress and cancel; paused background jobs show a localized
+    paused badge while keeping progress and cancel; finished jobs can be
+    removed or loaded into Studio as an editable scenario with prompt,
+    parameters and LoRAs) and Logs
     (live-tail console with follow mode, copy, refresh and open-folder
     actions). The sidebar Studio item shows a rotating spinner while a
     generation started from Studio is running or queued.
@@ -506,8 +511,13 @@ inference, or cloud API is part of the product.
   `auto_fit_desktop` / `upscale_to_desktop` settings for every job source.
 - Pre-run conditions: `wallpaper_scheduler::evaluate_conditions` is a pure
   function over `RunConditions` (require idle + minutes, require locked, max
-  CPU %, min free RAM MB) and `ConditionInput` (user signed in, paused, busy,
-  locked, idle seconds, battery, CPU %, free RAM). The scheduler loop calls it
+  CPU %, min free RAM MB, max GPU %) and `ConditionInput` (user signed in,
+  paused, busy, locked, idle seconds, battery, CPU %, free RAM, optional GPU
+  %). All enabled conditions are ANDed; GPU is disabled (threshold treated as
+  off) when the effective backend for the schedule is CPU. A positive GPU
+  threshold requires a measurement: unavailable/non-finite GPU utilization or
+  load above the limit returns a `GPU load ...` error (fail-closed for
+  explicit schedule limits). The scheduler loop calls it
   before every automatic enqueue. A failed condition defers the run (retry
   every 30 s, logged); after the 15-minute grace window the occurrence is
   skipped, `last_run_at` updated and the next run computed (once-schedules are
@@ -516,11 +526,65 @@ inference, or cloud API is part of the product.
 - Background triggers (idle and lock) live in `loops.rs` and go through the
   same evaluator before `enqueue_job`. The lock trigger fires on a real
   unlocked→locked transition (`presence.has_user && presence.locked`) when
-  `settings.lock_generation_enabled` is on, checks paused/busy/battery/CPU/RAM,
-  retries while locked, and has a 5-minute cooldown; `source = "lock"` jobs
-  are background jobs (boosted to full power while locked and cancelled on a
-  user switch). Idle generation (`source = "idle"`) keeps its existing 30-min
-  spacing and full-power boost while away.
+  `settings.lock_generation_enabled` is on, checks paused/busy/battery/CPU/RAM
+  plus the idle GPU threshold on non-CPU backends, retries while locked, and
+  has a 5-minute cooldown; `source = "lock"` jobs are background jobs
+  (boosted to full power while locked and cancelled on a user switch). Idle
+  generation (`source = "idle"`) keeps its existing 30-min spacing and
+  full-power boost while away, and likewise requires GPU load at or below
+  `settings.idle_gpu_below` (skipped on CPU backend). Automatic idle/lock
+  triggers are fail-open when GPU counters are unavailable: an unreadable GPU
+  sample skips the threshold instead of blocking existing idle/lock generation.
+- GPU sampling for conditions lives in `appmetrics.rs`: PDH
+  `\GPU Engine(*)\Utilization Percentage` is summed across all engine
+  instances and clamped to 0–100%; `gpu_tick_sample(worker_pid)` collects PDH
+  once per 5 s tick and derives both the system total (NVML device-wide
+  fallback only when PDH is unavailable or zero) and the external total
+  (PDH-only: raw total minus raw worker instances, then clamped 0–100; NVML is
+  never used because it includes the worker itself). One PDH snapshot per tick
+  avoids rate-counter delta noise between consecutive collections.
+- Mid-generation background preemption: while automatic generation is
+  running, the 5 s background loop inspects the active job. Only background
+  jobs (`GenerationParams::is_background()`: quiet/scheduled/idle/lock/tray)
+  are eligible; manual Studio generation is never paused or auto-cancelled.
+  When `settings.preempt_enabled` is on, the controller samples user presence
+  using the session-aware `presence.idle_secs` (`preempt_on_user_activity`:
+  signed-in, unlocked, idle below `away_minutes`), scheduler pause, battery
+  policy (`pause_on_battery`), and
+  external/system pressure: CPU above `preempt_max_cpu_percent` (minus the
+  worker's own normalized CPU usage), GPU above `preempt_max_gpu_percent`
+  (PDH external usage, ignored for CPU backend; unavailable measurement is
+  treated as no GPU pressure), or free RAM below `preempt_min_free_ram_mb`.
+  Worker CPU is sampled every tick so the external CPU subtraction uses a
+  fresh window (unavailable own-CPU data never triggers a self-pause). Any
+  soft pressure for two consecutive ticks (10 s) sends `Pause`; if the worker
+  did not enter `paused` (failed/ignored suspend), the controller re-arms and
+  retries after two ticks while pressure persists. When pressure clears for
+  two consecutive ticks while `stage == "paused"`, it sends `Resume`. A paused
+  background job is also resumed once if preemption is disabled or the job is
+  no longer preemption-eligible, so it cannot stay suspended forever. `Pause`
+  OS-suspends the worker process
+  (`NtSuspendProcess`) so in-memory generation progress is preserved and CPU
+  usage drops; the job stays `Running` with `stage = "paused"` (persisted and
+  shown in Activity), the watchdog phase/cancel deadlines are shifted by the
+  paused duration on resume (`NtResumeProcess`), and the same generation
+  continues. Critical free RAM below `preempt_critical_free_ram_mb`
+  immediately sends `PreemptCancel`: a paused worker is resumed first, then
+  cancelled through the normal cancel path, and the job error records
+  `Cancelled automatically: <reason>`; output from a cancelled job is
+  discarded. If a user cancel is already pending, `PreemptCancel` is ignored
+  so the user's cancellation reason is preserved. Cancel/Shutdown/Restart/
+  ReleaseMemory commands also resume a suspended worker before graceful
+  cancellation. Pause/Resume/Cancel are
+  logged once per transition. New settings fields default to
+  `idle_gpu_below = 20`, `preempt_enabled = true`,
+  `preempt_on_user_activity = true`, `preempt_max_cpu_percent = 35`,
+  `preempt_max_gpu_percent = 35`, `preempt_min_free_ram_mb = 1024`,
+  `preempt_critical_free_ram_mb = 512`; the Settings → Background UI exposes
+  them and disables GPU fields with a hint when the global backend is CPU;
+  on CPU those GPU thresholds are cleared and saved as `0` and skipped by
+  validation. The title-bar status pill and Activity queue show a non-busy
+  paused state (“Paused — waiting for conditions”) for `stage = "paused"`.
 - Desktop fit target: `AppState::desktop_target_size()` uses the primary
   monitor reported by the agent, else `GetSystemMetrics(SM_CXSCREEN/SM_CYSCREEN)`
   of the service process; `enqueue_job` fills `target_width/height` when
@@ -542,7 +606,11 @@ inference, or cloud API is part of the product.
   compatibility is handled by `#[serde(default)]` fields (including new
   `default_loras`, `auto_fit_desktop`, `upscale_to_desktop`,
   `lock_generation_enabled`, `copy_imports_to_library` defaulting to `true`,
-  `language` defaulting to `auto`, and `history_limit` defaulting to `100`).
+  `language` defaulting to `auto`, `history_limit` defaulting to `100`, and
+  the idle/preemption fields `idle_gpu_below`, `preempt_enabled`,
+  `preempt_on_user_activity`, `preempt_max_cpu_percent`,
+  `preempt_max_gpu_percent`, `preempt_min_free_ram_mb`,
+  `preempt_critical_free_ram_mb`).
   Legacy schedule data is migrated by `Schedule::normalize_legacy` on DB load
   and before schedule save: the removed `mode: "random"` timing mode becomes
   `interval`, and legacy `params_json` keys `categories` and `custom_prompt`

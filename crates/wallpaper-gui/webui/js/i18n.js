@@ -169,6 +169,7 @@ register('common', {
     // Titlebar status pill (live service / generation state)
     'status.generatingStep': 'Generating {step}/{total}',
     'status.generating': 'Generating…',
+    'status.pausedJob': 'Paused — waiting for conditions',
     'status.loadingModel': 'Loading model…',
     'status.startingWorker': 'Starting worker…',
     'status.restartingWorker': 'Restarting worker…',
@@ -196,6 +197,7 @@ register('common', {
     'status.tipWorkerStage': 'Worker stage: {stage}',
     'status.tipWorkerStopped': 'Worker process is not running (starts on demand).',
     'status.tipPaused': 'Scheduled runs are paused until resumed.',
+    'status.tipPausedJob': 'The background job is paused while waiting for conditions; progress is preserved and it resumes automatically.',
     'status.tipWorkerError': 'Last worker error: {error}',
     'status.tipNoModel': 'No model is loaded in memory.',
     'status.tipOpenActivity': 'Click to open Activity',
@@ -404,6 +406,7 @@ register('common', {
 
     'status.generatingStep': 'Генерация {step}/{total}',
     'status.generating': 'Генерация…',
+    'status.pausedJob': 'Пауза — ожидание условий',
     'status.loadingModel': 'Загрузка модели…',
     'status.startingWorker': 'Запуск worker…',
     'status.restartingWorker': 'Перезапуск worker…',
@@ -431,6 +434,7 @@ register('common', {
     'status.tipWorkerStage': 'Этап worker: {stage}',
     'status.tipWorkerStopped': 'Процесс worker не запущен (запускается по требованию).',
     'status.tipPaused': 'Запланированные запуски приостановлены до снятия паузы.',
+    'status.tipPausedJob': 'Фоновая задача приостановлена в ожидании условий; прогресс сохранён, она продолжится автоматически.',
     'status.tipWorkerError': 'Последняя ошибка worker: {error}',
     'status.tipNoModel': 'В памяти нет загруженной модели.',
     'status.tipOpenActivity': 'Нажмите, чтобы открыть «Активность»',

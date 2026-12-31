@@ -227,11 +227,12 @@ function jobProgressOf(job) {
   const rawStep = Math.max(0, Number(job?.progress_step) || 0);
   const step = total > 0 ? Math.min(rawStep, total) : rawStep;
   const stage = String(job?.stage || '');
+  const paused = stage === 'paused';
   const determinate = total > 0 && (stage === 'sampling' || rawStep > 0);
   const pct = determinate ? Math.max(0, Math.min(100, (step / total) * 100)) : 0;
   const elapsedMs = Math.max(0, Number(job?.elapsed_ms) || 0);
   let etaMs = null;
-  if (determinate && total > step) {
+  if (!paused && determinate && total > step) {
     const declared = Number(job?.eta_ms);
     if (job?.eta_ms !== null && job?.eta_ms !== undefined && Number.isFinite(declared) && declared >= 0) {
       etaMs = declared;
@@ -239,10 +240,11 @@ function jobProgressOf(job) {
       etaMs = Math.round((elapsedMs / step) * (total - step));
     }
   }
-  return { params, total, rawStep, step, stage, determinate, pct, elapsedMs, etaMs };
+  return { params, total, rawStep, step, stage, paused, determinate, pct, elapsedMs, etaMs };
 }
 
 function activeJobLabel(info) {
+  if (info.paused || info.stage === 'paused') return t('common.status.pausedJob');
   if (isSamplingLabel(info)) {
     return info.total > 0
       ? t('common.status.generatingStep', { step: info.step, total: info.total })
@@ -254,6 +256,7 @@ function activeJobLabel(info) {
 }
 
 function activeJobStageText(stage) {
+  if (stage === 'paused') return t('common.status.paused');
   if (stage === 'loading') return t('common.status.loading');
   if (stage === 'sampling') return t('common.status.sampling');
   if (stage === 'starting' || !stage) return t('common.status.starting');
@@ -293,7 +296,12 @@ function activeJobTooltip(s, worker, info, queued, primary) {
   const lines = [primary];
   const prompt = String(info.params?.prompt || '').trim();
   if (prompt) lines.push(t('common.status.tipPrompt', { prompt }));
-  if (isSamplingLabel(info) && info.total > 0) {
+  if (info.paused || info.stage === 'paused') {
+    lines.push(t('common.status.tipPausedJob'));
+    if (info.total > 0) {
+      lines.push(t('common.status.tipStep', { step: info.step, total: info.total, percent: Math.round(info.pct) }));
+    }
+  } else if (isSamplingLabel(info) && info.total > 0) {
     lines.push(t('common.status.tipStep', { step: info.step, total: info.total, percent: Math.round(info.pct) }));
   } else {
     lines.push(t('common.status.tipStage', { stage: activeJobStageText(info.stage) }));
@@ -386,6 +394,19 @@ function statusPillView(s) {
   if (job) {
     const info = jobProgressOf(job);
     const text = activeJobLabel(info);
+    if (info.paused) {
+      return {
+        text,
+        sub: activeJobSub(info, queued),
+        tip: activeJobTooltip(s, worker, info, queued, text),
+        pillClass: 'is-warn',
+        dotClass: 'dot-warn',
+        bar: 'none',
+        pct: 0,
+        icon: 'pause',
+        paused: true,
+      };
+    }
     return {
       text,
       sub: activeJobSub(info, queued),
@@ -446,16 +467,31 @@ function statusPillView(s) {
     };
   }
 
-  if (stage === 'loading' || stage === 'sampling') {
-    const text = stage === 'loading' ? t('common.status.loadingModel') : t('common.status.generating');
+  if (stage === 'loading' || stage === 'sampling' || stage === 'paused') {
+    const pausedStage = stage === 'paused';
+    const text = pausedStage
+      ? t('common.status.pausedJob')
+      : (stage === 'loading' ? t('common.status.loadingModel') : t('common.status.generating'));
+    let tip;
+    if (pausedStage) {
+      const lines = [text, t('common.status.tipStage', { stage: activeJobStageText(stage) }), t('common.status.tipPausedJob')];
+      if (worker?.alive && worker.pid) lines.push(t('common.status.tipWorkerPid', { pid: worker.pid }));
+      lines.push(...deviceLines(s));
+      lines.push(t('common.status.tipOpenActivity'));
+      tip = tooltipText(lines);
+    } else {
+      tip = workerBusyTooltip(s, worker, text, stage === 'loading' ? t('common.status.loading') : t('common.status.sampling'));
+    }
     return {
       text,
       sub: '',
-      tip: workerBusyTooltip(s, worker, text, stage === 'loading' ? t('common.status.loading') : t('common.status.sampling')),
-      pillClass: 'is-busy',
-      dotClass: 'dot-accent dot-pulse',
-      bar: 'indeterminate',
+      tip,
+      pillClass: pausedStage ? 'is-warn' : 'is-busy',
+      dotClass: pausedStage ? 'dot-warn' : 'dot-accent dot-pulse',
+      bar: pausedStage ? 'none' : 'indeterminate',
       pct: 0,
+      icon: pausedStage ? 'pause' : '',
+      paused: pausedStage,
     };
   }
 
@@ -521,6 +557,8 @@ function applyStatusPill(view) {
     view.dotClass || '',
     view.bar || 'none',
     view.bar === 'determinate' ? pct.toFixed(1) : '',
+    view.icon || '',
+    view.paused ? 'paused' : '',
   ].join('\u0001');
   if (key === lastPillKey) return;
   lastPillKey = key;
@@ -529,8 +567,13 @@ function applyStatusPill(view) {
   pill.classList.toggle('is-warn', view.pillClass === 'is-warn');
   pill.classList.toggle('is-error', view.pillClass === 'is-error');
   pill.classList.toggle('is-offline', view.pillClass === 'is-offline');
+  pill.classList.toggle('is-paused', Boolean(view.paused));
   dot.className = `dot ${view.dotClass || ''}`.trim();
-  text.textContent = view.text;
+  if (view.icon) {
+    text.innerHTML = `${icon(view.icon, 13)} <span>${esc(view.text)}</span>`;
+  } else {
+    text.textContent = view.text;
+  }
 
   const sub = document.getElementById('tb-status-sub');
   if (sub) {

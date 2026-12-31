@@ -78,6 +78,8 @@ register('schedules', {
     condIdleMinTip: 'Runs only after at least {min} min without keyboard or mouse input.',
     condCpu: 'CPU ≤ {value}%',
     condCpuTip: 'Runs only while CPU load is at or below {value}%.',
+    condGpu: 'GPU ≤ {value}%',
+    condGpuTip: 'Runs only while GPU load is at or below {value}%.',
     condRam: 'RAM ≥ {value} MB',
     condRamTip: 'Runs only while at least {value} MB of RAM is free.',
     waitingConditions: 'Waiting for conditions',
@@ -107,6 +109,7 @@ register('schedules', {
     secGeneration: 'Generation overrides',
     secLoras: 'LoRA adapters',
     secConditions: 'Run conditions',
+    conditionsAndNote: 'All enabled conditions are checked together: the run starts only when every one of them is met.',
     secOutput: 'Output',
     fName: 'Name',
     fNamePh: 'e.g. Morning mountains',
@@ -196,6 +199,9 @@ register('schedules', {
     fRequireLockedHint: 'Start only while the Windows session is locked.',
     fMaxCpu: 'Max CPU load',
     fMaxCpuHint: 'Skip the run while CPU usage is higher. 0 — no limit.',
+    fMaxGpu: 'Max GPU load',
+    fMaxGpuHint: 'Skip the run while GPU usage is higher. 0 — no limit.',
+    fMaxGpuCpuHint: 'GPU condition is unavailable with the CPU backend.',
     fMinRam: 'Minimum free RAM',
     fMinRamHint: 'Skip the run when less memory is available. 0 — no limit.',
     unitMb: 'MB',
@@ -236,6 +242,7 @@ register('schedules', {
     errLoraWeightNum: 'LoRA weight must be a number',
     errLoraRef: 'LoRA reference has neither an id nor a path',
     errMaxCpu: 'CPU condition must be between 0 and 100 percent',
+    errMaxGpu: 'GPU condition must be between 0 and 100 percent',
     errMinRam: 'Free RAM must be a whole number of megabytes, 0 or more',
     errMinIdle: 'Minimum idle minutes must be a whole number, 1 or more',
     errPromptLong: 'Prompt is too long (max 8000 bytes)',
@@ -299,6 +306,8 @@ register('schedules', {
     condIdleMinTip: 'Запуск начнётся только после ≥ {min} мин без ввода с клавиатуры и мыши.',
     condCpu: 'CPU ≤ {value}%',
     condCpuTip: 'Запуск начнётся, только когда загрузка CPU не выше {value}%.',
+    condGpu: 'GPU ≤ {value}%',
+    condGpuTip: 'Запуск начнётся, только когда загрузка GPU не выше {value}%.',
     condRam: 'RAM ≥ {value} МБ',
     condRamTip: 'Запуск начнётся, только когда свободно не менее {value} МБ RAM.',
     waitingConditions: 'Ожидает условий',
@@ -328,6 +337,7 @@ register('schedules', {
     secGeneration: 'Параметры генерации',
     secLoras: 'LoRA-адаптеры',
     secConditions: 'Условия запуска',
+    conditionsAndNote: 'Все включённые условия проверяются одновременно: запуск начнётся, только когда выполнены все они.',
     secOutput: 'Результат',
     fName: 'Название',
     fNamePh: 'Например, «Утренние горы»',
@@ -417,6 +427,9 @@ register('schedules', {
     fRequireLockedHint: 'Запускать только при заблокированном сеансе Windows.',
     fMaxCpu: 'Максимальная загрузка CPU',
     fMaxCpuHint: 'Пропускать запуск, если загрузка CPU выше. 0 — без ограничения.',
+    fMaxGpu: 'Максимальная загрузка GPU',
+    fMaxGpuHint: 'Пропускать запуск, если загрузка GPU выше. 0 — без ограничения.',
+    fMaxGpuCpuHint: 'Условие GPU недоступно при backend CPU.',
     fMinRam: 'Минимум свободной RAM',
     fMinRamHint: 'Пропускать запуск, если свободной памяти меньше. 0 — без ограничения.',
     unitMb: 'МБ',
@@ -457,6 +470,7 @@ register('schedules', {
     errLoraWeightNum: 'Вес LoRA должен быть числом',
     errLoraRef: 'У LoRA не указан ID или путь',
     errMaxCpu: 'Загрузка CPU должна быть от 0 до 100%',
+    errMaxGpu: 'Загрузка GPU должна быть от 0 до 100%',
     errMinRam: 'Свободная память — целое число мегабайт, не меньше 0',
     errMinIdle: 'Минимальное время простоя — целое число минут, не меньше 1',
     errPromptLong: 'Слишком длинный prompt (максимум 8000 байт)',
@@ -542,6 +556,16 @@ function fmtCondNumber(value, lang, maxFractionDigits = 2) {
   }
 }
 
+/**
+ * True when the schedule's effective backend is CPU: an explicit CPU override,
+ * or no override (inherit) while the global Settings backend is CPU.
+ */
+function isEffectiveCpuBackend(scheduleBackend, globalBackend) {
+  const own = scheduleBackend === null || scheduleBackend === undefined ? '' : String(scheduleBackend).trim().toLowerCase();
+  if (own) return own === 'cpu';
+  return String(globalBackend || '').trim().toLowerCase() === 'cpu';
+}
+
 /** Active pre-run conditions configured on a schedule, in display order. */
 function preRunConditionKeys(p) {
   const out = [];
@@ -549,6 +573,7 @@ function preRunConditionKeys(p) {
   if (p.require_locked) out.push('locked');
   if (p.require_idle) out.push('idle');
   if (Number(p.max_cpu_percent) > 0) out.push('cpu');
+  if (Number(p.max_gpu_percent) > 0) out.push('gpu');
   if (Number(p.min_free_ram_mb) > 0) out.push('ram');
   return out;
 }
@@ -573,6 +598,9 @@ function conditionFlagsHtml(p, lang) {
     } else if (key === 'cpu') {
       const value = fmtCondNumber(p.max_cpu_percent, lang);
       flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condCpuTip', { value }))}">${icon('cpu', 12)}<span>${esc(t('schedules.condCpu', { value }))}</span></span>`);
+    } else if (key === 'gpu') {
+      const value = fmtCondNumber(p.max_gpu_percent, lang);
+      flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condGpuTip', { value }))}">${icon('gauge', 12)}<span>${esc(t('schedules.condGpu', { value }))}</span></span>`);
     } else if (key === 'ram') {
       const value = fmtCondNumber(p.min_free_ram_mb, lang, 0);
       flags.push(`<span class="sched-flag is-cond" data-tip="${esc(t('schedules.condRamTip', { value }))}">${icon('memory-stick', 12)}<span>${esc(t('schedules.condRam', { value }))}</span></span>`);
@@ -583,7 +611,7 @@ function conditionFlagsHtml(p, lang) {
 
 /**
  * True when an enabled schedule's next run is due but cannot start yet because
- * it is waiting on one or more pre-run conditions (lock, idle, CPU, RAM).
+ * it is waiting on one or more pre-run conditions (lock, idle, CPU, GPU, RAM).
  */
 function isWaitingForConditions(s, paused = false, now = Date.now()) {
   if (!s || !s.enabled || paused || !s.next_run_at) return false;
@@ -1306,7 +1334,7 @@ export default {
         width: '', height: '', steps: '', seed: '', cfg: '',
         sampler: null, backend: null, modelId: null,
         useDefaultLoras: true, loras: [],
-        requireIdle: false, minIdle: '5', requireLocked: false, maxCpu: '', minRam: '',
+        requireIdle: false, minIdle: '5', requireLocked: false, maxCpu: '', maxGpu: '', minRam: '',
       };
     }
 
@@ -1369,6 +1397,7 @@ export default {
         minIdle: p.min_idle_minutes !== null && p.min_idle_minutes !== undefined ? String(p.min_idle_minutes) : '5',
         requireLocked: Boolean(p.require_locked),
         maxCpu: Number(p.max_cpu_percent) > 0 ? String(Number(p.max_cpu_percent)) : '',
+        maxGpu: Number(p.max_gpu_percent) > 0 ? String(Number(p.max_gpu_percent)) : '',
         minRam: Number(p.min_free_ram_mb) > 0 ? String(p.min_free_ram_mb) : '',
       };
     }
@@ -1705,6 +1734,7 @@ export default {
 
           <section class="sched-sec">
             <div class="section-label">${esc(t('schedules.secConditions'))}</div>
+            <div class="sched-prompt-note sched-conds-note">${icon('info', 13)}<span>${esc(t('schedules.conditionsAndNote'))}</span></div>
             <div class="sched-conds">
               <div class="sched-cond">
                 <div class="sched-cond-row">
@@ -1736,6 +1766,16 @@ export default {
                 </div>
                 <div class="input-affix has-suffix sched-num-input">
                   <input class="input" id="sched-f-max-cpu" data-f="maxCpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxCpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxCpu'))}">
+                  <span class="suffix">%</span>
+                </div>
+              </div>
+              <div class="sched-cond sched-cond-row" data-gpu-cond>
+                <div class="sched-opt-text">
+                  <label class="sched-opt-title" for="sched-f-max-gpu">${esc(t('schedules.fMaxGpu'))}</label>
+                  <div class="field-hint" data-gpu-hint>${esc(t('schedules.fMaxGpuHint'))}</div>
+                </div>
+                <div class="input-affix has-suffix sched-num-input">
+                  <input class="input" id="sched-f-max-gpu" data-f="maxGpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxGpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxGpu'))}">
                   <span class="suffix">%</span>
                 </div>
               </div>
@@ -2050,7 +2090,7 @@ export default {
           value: form.backend ?? '',
           ariaLabel: t('schedules.fBackend'),
           emptyText: t('schedules.noResults'),
-          onChange: (v) => { form.backend = v === '' ? null : v; updateGenSummary(); clearSelectInvalid('backend'); },
+          onChange: (v) => { form.backend = v === '' ? null : v; updateGenSummary(); clearSelectInvalid('backend'); syncGpuCondition(); },
         });
         backendHost.appendChild(selects.backend.el);
       }
@@ -2112,6 +2152,24 @@ export default {
         const ok = Number.isInteger(n) && n >= 1;
         el.classList.toggle('is-bad', !ok);
         el.innerHTML = `${icon(ok ? 'timer' : 'circle-alert', 13)}<span>${esc(ok ? everyLabel(n) : t('schedules.intervalBad'))}</span>`;
+      }
+
+      /** GPU condition is unavailable (and forced off) when the effective backend is CPU. */
+      function syncGpuCondition() {
+        const input = qs('#sched-f-max-gpu', body);
+        const hint = qs('[data-gpu-hint]', body);
+        const row = qs('[data-gpu-cond]', body);
+        if (!input || !hint) return;
+        const globalBackend = (getState().settings || {}).backend;
+        const cpu = isEffectiveCpuBackend(form.backend, globalBackend);
+        if (row) row.classList.toggle('is-disabled', cpu);
+        input.disabled = cpu;
+        if (cpu) {
+          form.maxGpu = '';
+          input.value = '';
+          clearInvalid(input);
+        }
+        hint.textContent = t(cpu ? 'schedules.fMaxGpuCpuHint' : 'schedules.fMaxGpuHint');
       }
 
       let loraLibSig = '';
@@ -2261,6 +2319,7 @@ export default {
         if (!handle.isOpen) return;
         if (selects.model) selects.model.setOptions(modelOptions(form), form.modelId ?? '');
         if (selects.backend) selects.backend.setOptions(backendOptions(form), form.backend ?? '');
+        syncGpuCondition();
         if (selects.sampler) selects.sampler.setOptions(samplerOptions(form), form.sampler ?? '');
         if (selects.season) selects.season.setOptions(seasonOptions(), form.season);
         const hint = qs('[data-lora-default-hint]', body);
@@ -2272,6 +2331,7 @@ export default {
 
       renderWhen();
       renderLoraPanel();
+      syncGpuCondition();
 
       /* --------------------------- Body handlers --------------------------- */
       function clearInvalid(el) {
@@ -2403,7 +2463,7 @@ export default {
         if (!(tgt instanceof HTMLElement)) return;
         if (tgt.matches('[data-f]')) {
           const key = tgt.dataset.f;
-          const allowed = ['name', 'prompt', 'negative', 'width', 'height', 'steps', 'seed', 'cfg', 'minIdle', 'maxCpu', 'minRam'];
+          const allowed = ['name', 'prompt', 'negative', 'width', 'height', 'steps', 'seed', 'cfg', 'minIdle', 'maxCpu', 'maxGpu', 'minRam'];
           if (allowed.includes(key)) form[key] = tgt.value;
           clearInvalid(tgt);
           return;
@@ -2508,6 +2568,7 @@ export default {
         const cfgEl = qs('#sched-f-cfg', body);
         const minIdleEl = qs('#sched-f-min-idle', body);
         const maxCpuEl = qs('#sched-f-max-cpu', body);
+        const maxGpuEl = qs('#sched-f-max-gpu', body);
         const minRamEl = qs('#sched-f-min-ram', body);
 
         const mode = String(form.mode || '');
@@ -2573,6 +2634,20 @@ export default {
           maxCpu = parseDecimalStrict(maxCpuRaw);
           if (Number.isNaN(maxCpu) || maxCpu < 0 || maxCpu > 100) {
             return invalid(t('schedules.errMaxCpu'), maxCpuEl);
+          }
+        }
+
+        // GPU load condition: forced off when the effective backend is CPU.
+        const globalBackend = (getState().settings || {}).backend;
+        const cpuBackend = isEffectiveCpuBackend(backend, globalBackend);
+        let maxGpu = 0;
+        if (!cpuBackend) {
+          const maxGpuRaw = String(form.maxGpu ?? '').trim();
+          if (maxGpuRaw !== '') {
+            maxGpu = parseDecimalStrict(maxGpuRaw);
+            if (Number.isNaN(maxGpu) || maxGpu < 0 || maxGpu > 100) {
+              return invalid(t('schedules.errMaxGpu'), maxGpuEl);
+            }
           }
         }
 
@@ -2719,6 +2794,7 @@ export default {
           min_idle_minutes: minIdle,
           require_locked: Boolean(form.requireLocked),
           max_cpu_percent: maxCpu,
+          max_gpu_percent: maxGpu,
           min_free_ram_mb: minRam,
         };
 

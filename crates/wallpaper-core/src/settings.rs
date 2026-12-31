@@ -79,11 +79,28 @@ pub struct Settings {
     pub pause_on_battery: bool,
     pub idle_generation_enabled: bool,
     pub idle_cpu_below: f32,
+    /// GPU usage must be below this percentage for idle generation (0 = no GPU check).
+    #[serde(default = "default_idle_gpu_below")]
+    pub idle_gpu_below: f32,
     pub idle_minutes: u32,
     pub idle_min_free_ram_mb: u64,
     /// Generate a wallpaper when the desktop gets locked (pre-checks: user
     /// present, scheduler active, system load/RAM/battery conditions).
     pub lock_generation_enabled: bool,
+    /// Pause/preempt background (quiet/scheduled) jobs when the user becomes
+    /// active or resource usage exceeds the thresholds below.
+    #[serde(default = "default_preempt_enabled")]
+    pub preempt_enabled: bool,
+    #[serde(default = "default_preempt_on_user_activity")]
+    pub preempt_on_user_activity: bool,
+    #[serde(default = "default_preempt_max_cpu_percent")]
+    pub preempt_max_cpu_percent: f32,
+    #[serde(default = "default_preempt_max_gpu_percent")]
+    pub preempt_max_gpu_percent: f32,
+    #[serde(default = "default_preempt_min_free_ram_mb")]
+    pub preempt_min_free_ram_mb: u64,
+    #[serde(default = "default_preempt_critical_free_ram_mb")]
+    pub preempt_critical_free_ram_mb: u64,
 
     // ---- Wallpaper ----
     /// `fill`, `fit`, `stretch`, `center`, `tile`, `span`
@@ -154,9 +171,16 @@ impl Default for Settings {
             pause_on_battery: true,
             idle_generation_enabled: false,
             idle_cpu_below: 20.0,
+            idle_gpu_below: default_idle_gpu_below(),
             idle_minutes: 10,
             idle_min_free_ram_mb: 1024,
             lock_generation_enabled: false,
+            preempt_enabled: default_preempt_enabled(),
+            preempt_on_user_activity: default_preempt_on_user_activity(),
+            preempt_max_cpu_percent: default_preempt_max_cpu_percent(),
+            preempt_max_gpu_percent: default_preempt_max_gpu_percent(),
+            preempt_min_free_ram_mb: default_preempt_min_free_ram_mb(),
+            preempt_critical_free_ram_mb: default_preempt_critical_free_ram_mb(),
             wallpaper_fit: "fill".into(),
             wallpaper_target: "desktop".into(),
             wallpaper_monitor: String::new(),
@@ -173,6 +197,43 @@ impl Default for Settings {
             http_api_enabled: false,
             presets: Vec::new(),
         }
+    }
+}
+
+fn default_idle_gpu_below() -> f32 {
+    20.0
+}
+
+fn default_preempt_enabled() -> bool {
+    true
+}
+
+fn default_preempt_on_user_activity() -> bool {
+    true
+}
+
+fn default_preempt_max_cpu_percent() -> f32 {
+    35.0
+}
+
+fn default_preempt_max_gpu_percent() -> f32 {
+    35.0
+}
+
+fn default_preempt_min_free_ram_mb() -> u64 {
+    1024
+}
+
+fn default_preempt_critical_free_ram_mb() -> u64 {
+    512
+}
+
+/// Sanitize a percentage threshold into the finite range 0..=100 (NaN -> 0).
+fn sanitize_percent(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 100.0)
     }
 }
 
@@ -207,8 +268,13 @@ impl Settings {
             Err(_) => String::new(),
         };
         self.idle_cpu_below = self.idle_cpu_below.clamp(0.0, 100.0);
+        self.idle_gpu_below = sanitize_percent(self.idle_gpu_below);
         self.idle_minutes = self.idle_minutes.clamp(1, 240);
         self.idle_min_free_ram_mb = self.idle_min_free_ram_mb.clamp(0, 1_000_000);
+        self.preempt_max_cpu_percent = sanitize_percent(self.preempt_max_cpu_percent);
+        self.preempt_max_gpu_percent = sanitize_percent(self.preempt_max_gpu_percent);
+        self.preempt_min_free_ram_mb = self.preempt_min_free_ram_mb.clamp(0, 1_000_000);
+        self.preempt_critical_free_ram_mb = self.preempt_critical_free_ram_mb.clamp(0, 1_000_000);
         self.default_loras.truncate(16);
         self.default_loras.retain(|l| !l.lora_id.trim().is_empty() || !l.path.trim().is_empty());
         for l in &mut self.default_loras {
@@ -521,6 +587,90 @@ mod tests {
         assert!(!out.contains("random_categories"));
         assert!(!out.contains("random_custom_prompts"));
         assert!(!out.contains("custom:"));
+    }
+
+    #[test]
+    fn sanitize_clamps_idle_gpu_and_preempt_fields() {
+        let d = Settings::default();
+        assert_eq!(d.idle_gpu_below, 20.0);
+        assert!(d.preempt_enabled);
+        assert!(d.preempt_on_user_activity);
+        assert_eq!(d.preempt_max_cpu_percent, 35.0);
+        assert_eq!(d.preempt_max_gpu_percent, 35.0);
+        assert_eq!(d.preempt_min_free_ram_mb, 1024);
+        assert_eq!(d.preempt_critical_free_ram_mb, 512);
+
+        let mut s = Settings::default();
+        s.idle_gpu_below = -5.0;
+        s.preempt_max_cpu_percent = 150.0;
+        s.preempt_max_gpu_percent = f32::NAN;
+        s.preempt_min_free_ram_mb = 2_000_000;
+        s.preempt_critical_free_ram_mb = 0;
+        s.sanitize();
+        assert_eq!(s.idle_gpu_below, 0.0);
+        assert_eq!(s.preempt_max_cpu_percent, 100.0);
+        assert_eq!(s.preempt_max_gpu_percent, 0.0);
+        assert_eq!(s.preempt_min_free_ram_mb, 1_000_000);
+        assert_eq!(s.preempt_critical_free_ram_mb, 0);
+
+        s.idle_gpu_below = f32::NAN;
+        s.preempt_max_cpu_percent = -1.0;
+        s.preempt_max_gpu_percent = f32::INFINITY;
+        s.sanitize();
+        assert_eq!(s.idle_gpu_below, 0.0);
+        assert_eq!(s.preempt_max_cpu_percent, 0.0);
+        assert_eq!(s.preempt_max_gpu_percent, 100.0);
+    }
+
+    #[test]
+    fn old_json_gets_new_idle_gpu_and_preempt_defaults() {
+        let old: Settings = serde_json::from_str(r#"{"backend":"cpu","idle_cpu_below":12.5}"#).unwrap();
+        let d = Settings::default();
+        assert_eq!(old.idle_cpu_below, 12.5);
+        assert_eq!(old.idle_gpu_below, 20.0);
+        assert_eq!(old.idle_gpu_below, d.idle_gpu_below);
+        assert!(old.preempt_enabled);
+        assert!(old.preempt_on_user_activity);
+        assert_eq!(old.preempt_max_cpu_percent, 35.0);
+        assert_eq!(old.preempt_max_gpu_percent, 35.0);
+        assert_eq!(old.preempt_min_free_ram_mb, 1024);
+        assert_eq!(old.preempt_critical_free_ram_mb, 512);
+        assert_eq!(old.preempt_enabled, d.preempt_enabled);
+        assert_eq!(old.preempt_on_user_activity, d.preempt_on_user_activity);
+        assert_eq!(old.preempt_max_cpu_percent, d.preempt_max_cpu_percent);
+        assert_eq!(old.preempt_max_gpu_percent, d.preempt_max_gpu_percent);
+        assert_eq!(old.preempt_min_free_ram_mb, d.preempt_min_free_ram_mb);
+        assert_eq!(old.preempt_critical_free_ram_mb, d.preempt_critical_free_ram_mb);
+
+        // Roundtrip with explicit values.
+        let mut s = Settings::default();
+        s.idle_gpu_below = 5.0;
+        s.preempt_enabled = false;
+        s.preempt_on_user_activity = false;
+        s.preempt_max_cpu_percent = 10.0;
+        s.preempt_max_gpu_percent = 11.0;
+        s.preempt_min_free_ram_mb = 2048;
+        s.preempt_critical_free_ram_mb = 256;
+        let json = serde_json::to_string(&s).unwrap();
+        for key in [
+            "idle_gpu_below",
+            "preempt_enabled",
+            "preempt_on_user_activity",
+            "preempt_max_cpu_percent",
+            "preempt_max_gpu_percent",
+            "preempt_min_free_ram_mb",
+            "preempt_critical_free_ram_mb",
+        ] {
+            assert!(json.contains(key), "missing key {key}");
+        }
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.idle_gpu_below, 5.0);
+        assert!(!back.preempt_enabled);
+        assert!(!back.preempt_on_user_activity);
+        assert_eq!(back.preempt_max_cpu_percent, 10.0);
+        assert_eq!(back.preempt_max_gpu_percent, 11.0);
+        assert_eq!(back.preempt_min_free_ram_mb, 2048);
+        assert_eq!(back.preempt_critical_free_ram_mb, 256);
     }
 
     #[test]
