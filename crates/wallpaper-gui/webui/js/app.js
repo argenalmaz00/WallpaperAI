@@ -57,21 +57,45 @@ function activeJobOf(s) {
   return s.status?.active_job || (s.jobs || []).find((j) => j.status === 'running') || null;
 }
 
-
+// True while a generation started from Studio (source: 'manual') is running
+// or queued. Scheduled, retry, tray, CLI, idle and lock jobs do not count.
+function studioJobActive(s) {
+  const list = [];
+  if (s.status?.active_job) list.push(s.status.active_job);
+  if (Array.isArray(s.status?.queued_jobs)) list.push(...s.status.queued_jobs);
+  if (Array.isArray(s.jobs)) list.push(...s.jobs);
+  return list.some((j) => j && (j.status === 'running' || j.status === 'queued') && j.params && j.params.source === 'manual');
+}
 
 /* ==========================================================================
    Shell rendering
    ========================================================================== */
+let navRenderKey = '';
+
 function renderNav() {
   const nav = document.getElementById('nav');
   if (!nav) return;
   const s = getState();
   if (s.onboarding) {
-    nav.innerHTML = '';
+    if (navRenderKey !== 'onboarding') {
+      nav.innerHTML = '';
+      navRenderKey = 'onboarding';
+    }
     return;
   }
+  const studioBusy = studioJobActive(s);
   const activeCount = countActiveJobs(s);
   const enabledSchedules = (s.schedules || []).filter((x) => x.enabled).length;
+  // Memoize: polling updates call renderNav constantly, and rebuilding the nav
+  // would restart the Studio spinner animation.
+  const key = JSON.stringify([
+    s.page || '',
+    activeCount,
+    enabledSchedules,
+    getLang(),
+    studioBusy,
+  ]);
+  if (key === navRenderKey) return;
   const html = [];
   for (const group of NAV) {
     html.push(`<div class="nav-group"><div class="nav-group-label">${esc(t(`common.nav.group${group.group === 'create' ? 'Create' : 'System'}`))}</div>`);
@@ -82,9 +106,14 @@ function renderNav() {
       if (id === 'activity' && activeCount > 0) badge = `<span class="nav-badge">${activeCount}</span>`;
       if (id === 'schedules' && enabledSchedules > 0) badge = `<span class="nav-badge neutral">${enabledSchedules}</span>`;
       const active = s.page === id ? ' active' : '';
+      const busy = id === 'studio' && studioBusy;
+      const tip = busy ? `${label} — ${t('common.nav.studioBusy')}` : label;
+      const navIcon = busy
+        ? `<span class="nav-spinner" aria-hidden="true">${ui.spinner(18)}</span>`
+        : icon(def.icon || 'circle', 18);
       html.push(`
-        <button class="nav-item${active}" type="button" data-page="${id}" data-tip="${esc(label)}" data-tip-side="right" aria-current="${active ? 'page' : 'false'}">
-          ${icon(def.icon || 'circle', 18)}
+        <button class="nav-item${active}${busy ? ' is-busy' : ''}" type="button" data-page="${id}"${busy ? ' data-studio-busy="1"' : ''} data-tip="${esc(tip)}" data-tip-side="right" aria-label="${esc(tip)}" aria-current="${active ? 'page' : 'false'}">
+          ${navIcon}
           <span class="nav-label">${esc(label)}</span>
           ${badge}
         </button>`);
@@ -92,6 +121,7 @@ function renderNav() {
     html.push('</div>');
   }
   nav.innerHTML = html.join('');
+  navRenderKey = key;
 }
 
 const SIDEBAR_FORCED_QUERY = '(max-width: 1120px)';

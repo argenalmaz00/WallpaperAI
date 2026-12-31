@@ -6,7 +6,7 @@ import * as actions from '../actions.js';
 import * as ui from '../ui.js';
 import { icon } from '../icons.js';
 import { register, t } from '../i18n.js';
-import { getState, subscribe, prefs, savePrefs } from '../store.js';
+import { getState, subscribe, prefs, savePrefs, persistSession } from '../store.js';
 import { createTabs } from '../components.js';
 import { navigate } from '../router.js';
 import {
@@ -113,9 +113,10 @@ register('activity', {
     'queue.stage.eta': 'ETA {time}',
     'queue.took': 'Took {time}',
     'queue.created': 'Created {time}',
+    'queue.useInStudio': 'Use in Studio',
+    'queue.useInStudioTip': 'Load this scenario into Studio to edit and generate again',
     'confirm.clearTitle': 'Clear finished jobs?',
     'confirm.clearMessage': 'Remove {count} finished jobs from the list? Generated images stay in History.',
-    'toast.retried': 'Job queued again',
     'toast.removed': 'Job removed',
     'toast.cleared': 'Finished jobs removed: {count}',
     'toast.clearFailed': 'Could not remove some jobs: {count}',
@@ -226,9 +227,10 @@ register('activity', {
     'queue.stage.eta': 'Осталось {time}',
     'queue.took': 'Заняло {time}',
     'queue.created': 'Создано {time}',
+    'queue.useInStudio': 'Установить сценарий',
+    'queue.useInStudioTip': 'Загрузить сценарий в Студию, чтобы изменить параметры и сгенерировать снова',
     'confirm.clearTitle': 'Очистить завершённые задачи?',
     'confirm.clearMessage': 'Убрать из списка завершённые задачи ({count})? Готовые изображения останутся в истории.',
-    'toast.retried': 'Задача снова в очереди',
     'toast.removed': 'Задача убрана из списка',
     'toast.cleared': 'Удалено завершённых задач: {count}',
     'toast.clearFailed': 'Не удалось удалить часть задач: {count}',
@@ -691,7 +693,7 @@ function jobActionsHtml(job, terminal) {
   const folder = job.image_path
     ? `<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="show-image" data-id="${id}" aria-label="${esc(t('activity.queue.showFolder'))}" data-tip="${esc(t('activity.queue.showFolder'))}">${icon('folder-open', 15)}</button>`
     : '';
-  return `${folder}<button type="button" class="btn btn-secondary btn-sm" data-act="retry-job" data-id="${id}">${icon('rotate-ccw', 14)}<span>${esc(t('common.action.retry'))}</span></button><button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="remove-job" data-id="${id}" aria-label="${esc(t('common.action.remove'))}" data-tip="${esc(t('common.action.remove'))}">${icon('trash-2', 15)}</button>`;
+  return `${folder}<button type="button" class="btn btn-secondary btn-sm" data-act="load-studio" data-id="${id}" title="${esc(t('activity.queue.useInStudioTip'))}">${icon('wand-sparkles', 14)}<span>${esc(t('activity.queue.useInStudio'))}</span></button><button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="remove-job" data-id="${id}" aria-label="${esc(t('common.action.remove'))}" data-tip="${esc(t('common.action.remove'))}">${icon('trash-2', 15)}</button>`;
 }
 
 function jobExtraHtml(job, status, running, terminal) {
@@ -838,13 +840,38 @@ async function cancelJob(id) {
   await Promise.allSettled([actions.refreshJobs(), actions.refreshStatus(), actions.refreshLogs()]);
 }
 
-// RETRY_JOB re-enqueues the stored params on the service (source "retry", priority 0)
-// and drops the old terminal row.
-async function retryJob(id) {
+// Loads a finished job's full generation scenario into Studio as an editable draft.
+// The history row stays in the queue; nothing is re-enqueued on the service.
+function loadScenarioInStudio(id) {
   if (!id) return;
-  await api.request({ cmd: 'RETRY_JOB', job_id: id });
-  ui.toast.success(t('activity.toast.retried'));
-  await Promise.allSettled([actions.refreshJobs(), actions.refreshStatus(), actions.refreshLogs()]);
+  const s = getState();
+  const listed = Array.isArray(s.jobs) ? s.jobs : [];
+  const active = s.status?.active_job && typeof s.status.active_job === 'object' ? [s.status.active_job] : [];
+  const queued = Array.isArray(s.status?.queued_jobs) ? s.status.queued_jobs : [];
+  const job = listed.find((j) => j && j.id === id)
+    || active.find((j) => j && j.id === id)
+    || queued.find((j) => j && j.id === id);
+  if (!job) return;
+  const p = job.params || {};
+  const draft = {
+    prompt: String(p.prompt || ''),
+    negative_prompt: String(p.negative_prompt || ''),
+    model_id: String(p.model_id || ''),
+    width: Number(p.width) || 0,
+    height: Number(p.height) || 0,
+    steps: Number(p.steps) || 0,
+    cfg_scale: p.cfg_scale,
+    seed: p.seed,
+    sampler: String(p.sampler || 'auto').trim() || 'auto',
+    scheduler: String(p.scheduler || 'auto').trim() || 'auto',
+    backend: p.backend ? String(p.backend).trim() : 'auto',
+    quiet: !!p.quiet,
+    fit_desktop: !!p.fit_to_desktop,
+    allow_upscale: !!p.allow_upscale,
+    loras: Array.isArray(p.loras) ? p.loras.filter((l) => l && l.lora_id).map((l) => ({ lora_id: String(l.lora_id), weight: l.weight })) : [],
+  };
+  persistSession('studioDraft', draft);
+  navigate('studio');
 }
 
 async function removeJob(id) {
@@ -1125,7 +1152,7 @@ export default {
         case 'refresh-all': await withBusy(btn, refreshAllManual); break;
         case 'go-studio': navigate('studio'); break;
         case 'cancel-job': await withBusy(btn, () => cancelJob(id)); break;
-        case 'retry-job': await withBusy(btn, () => retryJob(id)); break;
+        case 'load-studio': await withBusy(btn, () => loadScenarioInStudio(id)); break;
         case 'remove-job': await withBusy(btn, () => removeJob(id)); break;
         case 'show-image': {
           const job = (getState().jobs || []).find((j) => j.id === id);

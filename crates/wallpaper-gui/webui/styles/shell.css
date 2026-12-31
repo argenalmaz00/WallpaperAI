@@ -330,6 +330,16 @@
   overflow: hidden;
 }
 .nav-item > .icon { font-size: 18px; flex: none; transition: color var(--dur-1) ease, transform var(--dur-2) var(--ease-spring); }
+.nav-spinner {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.nav-item.is-busy { color: var(--text); }
+.nav-item.is-busy .nav-spinner .spinner { animation: spin 0.9s linear infinite; }
 .nav-item:hover { background: var(--surface-hover); color: var(--text); }
 .nav-item:hover > .icon { transform: translateY(-1px); }
 .nav-item.active {

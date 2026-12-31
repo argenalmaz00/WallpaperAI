@@ -89,8 +89,8 @@ register('studio', {
     'toast.failed': 'Generation failed',
     'toast.cancelled': 'Generation cancelled',
     'toast.interrupted': 'Generation interrupted',
-    'toast.draft': 'Parameters loaded from history',
-    'toast.draftModel': 'Parameters loaded — the model from history is unavailable, using the default one',
+    'toast.draft': 'Scenario parameters loaded into Studio',
+    'toast.draftModel': 'Scenario parameters loaded — the model is unavailable, using the default one',
     'toast.loraLimit': 'At most {count} LoRAs can be enabled',
     'toast.nothingToCopy': 'Nothing to copy',
     'toast.reset': 'Settings defaults restored',
@@ -268,8 +268,8 @@ register('studio', {
     'toast.failed': 'Ошибка генерации',
     'toast.cancelled': 'Генерация отменена',
     'toast.interrupted': 'Генерация прервана',
-    'toast.draft': 'Параметры загружены из истории',
-    'toast.draftModel': 'Параметры загружены — модель из истории недоступна, выбрана модель по умолчанию',
+    'toast.draft': 'Параметры сценария загружены в Студию',
+    'toast.draftModel': 'Параметры сценария загружены — модель недоступна, выбрана модель по умолчанию',
     'toast.loraLimit': 'Можно включить не более {count} LoRA',
     'toast.nothingToCopy': 'Нечего копировать',
     'toast.reset': 'Восстановлены значения из настроек',
@@ -1818,13 +1818,32 @@ function applyDraft(d) {
   if (d.cfg_scale !== null && d.cfg_scale !== undefined && Number.isFinite(Number(d.cfg_scale))) form.cfg = cfgText(Number(d.cfg_scale));
   if (d.seed !== null && d.seed !== undefined && d.seed !== '') form.seed = String(d.seed);
   if (SAMPLERS.includes(d.sampler)) form.sampler = d.sampler;
-  if (BACKENDS.includes(d.backend)) form.backend = d.backend;
+  if (SCHEDULERS.includes(d.scheduler)) form.scheduler = d.scheduler;
+  if (d.backend !== undefined && d.backend !== null) {
+    const be = String(d.backend || 'auto').trim() || 'auto';
+    if (BACKENDS.includes(be)) form.backend = be;
+  }
+  if (typeof d.quiet === 'boolean') form.quiet = d.quiet;
+  if (typeof d.fit_desktop === 'boolean') form.fit_desktop = d.fit_desktop;
+  if (typeof d.allow_upscale === 'boolean') form.allow_upscale = d.allow_upscale;
   if (form.negative_prompt && !sections.negative) {
     sections.negative = true;
     persistSession('studioSections', sections);
   }
   // The model from history may carry different bound LoRAs.
   applyModelInheritance();
+  // A draft with an explicit loras array overrides the inherited selection:
+  // bound LoRAs present in the draft are enabled with their weights, the rest disabled.
+  if (Array.isArray(d.loras)) {
+    const draftLoras = sanitizeLoras(d.loras);
+    const bound = modelLorasFor(effectiveModelId());
+    form.loras = bound.map((b) => {
+      const sel = draftLoras.find((l) => l.lora_id === b.lora_id);
+      return sel
+        ? { lora_id: b.lora_id, weight: fmtWeight(sel.weight), enabled: true, source: 'model' }
+        : { lora_id: b.lora_id, weight: fmtWeight(b.weight), enabled: false, source: 'model' };
+    });
+  }
   return ok ? 'studio.toast.draft' : 'studio.toast.draftModel';
 }
 

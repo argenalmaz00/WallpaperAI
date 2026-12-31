@@ -418,8 +418,11 @@ inference, or cloud API is part of the product.
     CPU/RAM thresholds, quiet mode, apply wallpaper).
   - **Activity** — Overview (service, worker, scheduler and agent status, job
     counters, system and app resource monitors), Queue (running and queued
-    jobs with progress, cancel, retry and remove actions) and Logs (live-tail
-    console with follow mode, copy, refresh and open-folder actions).
+    jobs with progress and cancel; finished jobs can be removed or loaded into
+    Studio as an editable scenario with prompt, parameters and LoRAs) and Logs
+    (live-tail console with follow mode, copy, refresh and open-folder
+    actions). The sidebar Studio item shows a rotating spinner while a
+    generation started from Studio is running or queued.
   - **Settings** — 11 categories (General, Appearance, Models, LoRA,
     Generation, Wallpaper, Performance, Background, Storage, Advanced, About)
     with collapsible advanced groups, dirty tracking and a sticky save bar,
