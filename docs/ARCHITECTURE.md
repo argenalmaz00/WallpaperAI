@@ -32,7 +32,7 @@ client. Closing the GUI never stops a running job.
 | `wallpaper-core` | library | Shared types (`Job`, `GenerationParams`, `Schedule`, `Settings`, `ModelRecord`, `HistoryRecord`, ...), path resolution, settings persistence, SQLite database, system metrics. |
 | `wallpaper-ipc` | library + `examples/wai-cli.rs` | Length-prefixed JSON protocol types, named-pipe server/client transport with pipe ACL, diagnostic CLI. |
 | `wallpaper-inference` | `WallpaperAIInferenceWorker.exe` | `stable-diffusion.dll` FFI (`libloading`), engine abstraction, worker event loop, device/model probes, Windows process priority handling for quiet mode. |
-| `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, interval), seasonal prompts, per-schedule prompt selection (fixed prompt or random prompt list with entry negative prompts). |
+| `wallpaper-scheduler` | library | Next-run computation for all schedule modes (once, daily, weekly, seasonal, interval, idle), seasonal prompts, per-schedule prompt selection (fixed prompt or random prompt list with entry negative prompts). |
 | `wallpaper-service` | `WallpaperAIService.exe` | SCM service + `--console` mode, IPC server dispatch, job runner/queue, worker supervisor, scheduler loop, idle-generation loop, rotating logs, agent action queue. |
 | `wallpaper-agent` | `WallpaperAIUserAgent.exe` | Per-user interactive-session process: wallpaper application (`SystemParametersInfoW`), tray icon/menu, autostart via Run key, forwards tray actions to GUI/service. |
 | `wallpaper-gui` | `WallpaperAI.exe` | Tauri 2 + WebView2 GUI; static ES-module frontend in `crates/wallpaper-gui/webui` embedded into the binary. All data comes from the service over IPC. Single-instance mutex and activation events. |
@@ -409,9 +409,11 @@ inference, or cloud API is part of the product.
     apply, save, copy, reveal, delete and a "Use parameters in Studio"
     hand-off. Deletion goes through `DELETE_HISTORY`.
   - **Schedules** — list of schedules with enable switch, next/last run,
-    pause/resume all, run now, and a right-side drawer editor covering all five
-    modes (`once`, `daily`, `weekly`, `seasonal`, `interval`) with
-    date, time and weekday controls, prompt choice for every mode (fixed
+    pause/resume all, run now, and a right-side drawer editor covering all six
+    modes (`once`, `daily`, `weekly`, `seasonal`, `interval`, `idle`) with
+    date, time and weekday controls (the `idle` "When idle" mode shows the
+    idle-trigger conditions directly in the "When" section instead of a
+    date/time), prompt choice for every mode (fixed
     prompt / negative prompt or a per-schedule random prompt list whose entries
     each have a required prompt and optional negative prompt), parameter
     overrides, model/backend/LoRA overrides and launch conditions (idle, lock,
@@ -481,8 +483,13 @@ inference, or cloud API is part of the product.
   prompt, which uses the built-in seasonal prompt for its season/hemisphere).
 - Modes: `once` (specific date and time), `daily`, `weekly`, `seasonal`
   (auto season from calendar/hemisphere or forced season), `interval` (every
-  N minutes; jobs default to quiet mode). Randomness is a prompt choice, not a
-  timing mode: the separate `random` timing mode was removed and legacy rows
+  N minutes; jobs default to quiet mode), `idle` (idle-trigger schedule:
+  `next_run` is always due; the scheduler loop gates it on `require_idle` with
+  `min_idle_minutes`, CPU/GPU/RAM limits and optional `require_locked`, with a
+  locked desktop also counting as idle; after a run it waits a 30-minute
+  cooldown, and condition failures/memory refusals retry indefinitely instead
+  of skipping; jobs default to quiet mode). Randomness is a prompt choice, not
+  a timing mode: the separate `random` timing mode was removed and legacy rows
   with `mode: "random"` are migrated to `interval` (see below).
 - Prompt choice applies to every timing mode: a fixed prompt / negative
   prompt, or a non-empty `params.prompt_list` of
@@ -510,11 +517,12 @@ inference, or cloud API is part of the product.
   schedule's own adapters/weights). Desktop fit and upscaling follow the global
   `auto_fit_desktop` / `upscale_to_desktop` settings for every job source.
 - Pre-run conditions: `wallpaper_scheduler::evaluate_conditions` is a pure
-  function over `RunConditions` (require idle + minutes, require locked, max
-  CPU %, min free RAM MB, max GPU %) and `ConditionInput` (user signed in,
-  paused, busy, locked, idle seconds, battery, CPU %, free RAM, optional GPU
-  %). All enabled conditions are ANDed; GPU is disabled (threshold treated as
-  off) when the effective backend for the schedule is CPU. A positive GPU
+  function over `RunConditions` (require idle + minutes, require locked,
+  `locked_counts_as_idle` for the idle schedule mode, max CPU %, min free RAM
+  MB, max GPU %) and `ConditionInput` (user signed in, paused, busy, locked,
+  idle seconds, battery, CPU %, free RAM, optional GPU %). All enabled
+  conditions are ANDed; GPU is disabled (threshold treated as off) when the
+  effective backend for the schedule is CPU. A positive GPU
   threshold requires a measurement: unavailable/non-finite GPU utilization or
   load above the limit returns a `GPU load ...` error (fail-closed for
   explicit schedule limits). The scheduler loop calls it
@@ -522,7 +530,10 @@ inference, or cloud API is part of the product.
   every 30 s, logged); after the 15-minute grace window the occurrence is
   skipped, `last_run_at` updated and the next run computed (once-schedules are
   disabled); `require_locked` schedules wait for the lock while a user is
-  signed in. Battery policy postpones by 10 minutes as before.
+  signed in. Idle-mode schedules never skip: they wait indefinitely for their
+  conditions, keep their 30-minute cooldown after each run, and back off 10
+  minutes on a hard enqueue error. Battery policy postpones by 10 minutes as
+  before.
 - Background triggers (idle and lock) live in `loops.rs` and go through the
   same evaluator before `enqueue_job`. The lock trigger fires on a real
   unlocked→locked transition (`presence.has_user && presence.locked`) when

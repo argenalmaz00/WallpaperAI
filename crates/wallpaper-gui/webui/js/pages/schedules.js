@@ -125,6 +125,9 @@ register('schedules', {
     hWeekly: 'Runs on the selected days at this time.',
     hSeasonal: 'Runs on the first day of the season at this time. Auto uses the current season.',
     hInterval: 'Counts from the previous run; the first run happens after one interval.',
+    hIdle: 'Runs while the PC is idle and all conditions below are met. After a run, the next one waits at least 30 minutes.',
+    idleWhenNote: 'Fires while the PC is idle: no keyboard or mouse input, or the screen is locked. All conditions below are checked together.',
+    idleSummary: 'While the PC is idle',
     fInterval: 'Interval',
     unitMin: 'min',
     intervalBad: 'Enter a whole number of minutes, 1 or more',
@@ -353,6 +356,9 @@ register('schedules', {
     hWeekly: 'В выбранные дни в указанное время.',
     hSeasonal: 'Запуск в первый день сезона в указанное время. «Авто» — текущий сезон.',
     hInterval: 'Отсчёт от предыдущего запуска; первый — через один интервал.',
+    hIdle: 'Запуск, пока компьютер простаивает и выполнены все условия ниже. После запуска следующий — не раньше чем через 30 минут.',
+    idleWhenNote: 'Триггер срабатывает, пока компьютер простаивает: нет ввода с клавиатуры и мыши или экран заблокирован. Все условия ниже проверяются одновременно.',
+    idleSummary: 'Пока ПК простаивает',
     fInterval: 'Интервал',
     unitMin: 'мин',
     intervalBad: 'Укажите целое число минут, не меньше 1',
@@ -480,12 +486,12 @@ register('schedules', {
 /* ==========================================================================
    Constants + small pure helpers
    ========================================================================== */
-const MODES = ['once', 'daily', 'weekly', 'seasonal', 'interval'];
+const MODES = ['once', 'daily', 'weekly', 'seasonal', 'interval', 'idle'];
 const MODE_ICONS = {
-  once: 'circle-play', daily: 'sun', weekly: 'calendar', seasonal: 'leaf', interval: 'repeat',
+  once: 'circle-play', daily: 'sun', weekly: 'calendar', seasonal: 'leaf', interval: 'repeat', idle: 'moon',
 };
 const MODE_TONES = {
-  once: 'accent', daily: 'warn', weekly: 'iris', seasonal: 'ok', interval: 'info',
+  once: 'accent', daily: 'warn', weekly: 'iris', seasonal: 'ok', interval: 'info', idle: 'ok',
 };
 const WEEKDAYS = [
   { n: 1, key: 'mon' }, { n: 2, key: 'tue' }, { n: 3, key: 'wed' }, { n: 4, key: 'thu' },
@@ -713,6 +719,8 @@ function summaryFor(s) {
     }
     case 'interval':
       return intervalMinLabel(p.interval_minutes);
+    case 'idle':
+      return t('schedules.idleSummary');
     default:
       return '';
   }
@@ -1472,6 +1480,83 @@ export default {
       </div>`;
     }
 
+    /** Run-condition fields; also rendered inside "When" for the idle trigger. */
+    function conditionsFieldsHtml(form, idleMode) {
+      const gpuCpu = isEffectiveCpuBackend(form.backend, (getState().settings || {}).backend);
+      const idleBlock = idleMode
+        ? `
+          <div class="sched-cond">
+            <div class="sched-cond-row">
+              <div class="sched-opt-text">
+                <label class="sched-opt-title" for="sched-f-min-idle">${esc(t('schedules.fMinIdle'))}</label>
+                <div class="field-hint">${esc(t('schedules.fRequireIdleHint'))}</div>
+              </div>
+              <div class="input-affix has-suffix sched-short-input">
+                <input class="input" id="sched-f-min-idle" data-f="minIdle" type="text" inputmode="numeric" autocomplete="off" value="${esc(form.minIdle)}" placeholder="10" aria-label="${esc(t('schedules.fMinIdle'))}">
+                <span class="suffix">${esc(t('schedules.unitMin'))}</span>
+              </div>
+            </div>
+          </div>`
+        : `
+          <div class="sched-cond">
+            <div class="sched-cond-row">
+              <div class="sched-opt-text">
+                <div class="sched-opt-title">${esc(t('schedules.fRequireIdle'))}</div>
+                <div class="field-hint">${esc(t('schedules.fRequireIdleHint'))}</div>
+              </div>
+              ${switchHtml('require-idle', form.requireIdle, t('schedules.fRequireIdle'))}
+            </div>
+            <div class="sched-cond-extra" data-idle-extra ${form.requireIdle ? '' : 'hidden'}>
+              <label class="field-label" for="sched-f-min-idle">${esc(t('schedules.fMinIdle'))}</label>
+              <div class="input-affix has-suffix sched-short-input">
+                <input class="input" id="sched-f-min-idle" data-f="minIdle" type="text" inputmode="numeric" autocomplete="off" value="${esc(form.minIdle)}" placeholder="5">
+                <span class="suffix">${esc(t('schedules.unitMin'))}</span>
+              </div>
+            </div>
+          </div>`;
+      return `
+        <div class="sched-conds">
+          ${idleBlock}
+          <div class="sched-cond sched-cond-row">
+            <div class="sched-opt-text">
+              <div class="sched-opt-title">${esc(t('schedules.fRequireLocked'))}</div>
+              <div class="field-hint">${esc(t('schedules.fRequireLockedHint'))}</div>
+            </div>
+            ${switchHtml('require-locked', form.requireLocked, t('schedules.fRequireLocked'))}
+          </div>
+          <div class="sched-cond sched-cond-row">
+            <div class="sched-opt-text">
+              <label class="sched-opt-title" for="sched-f-max-cpu">${esc(t('schedules.fMaxCpu'))}</label>
+              <div class="field-hint">${esc(t('schedules.fMaxCpuHint'))}</div>
+            </div>
+            <div class="input-affix has-suffix sched-num-input">
+              <input class="input" id="sched-f-max-cpu" data-f="maxCpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxCpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxCpu'))}">
+              <span class="suffix">%</span>
+            </div>
+          </div>
+          <div class="sched-cond sched-cond-row" data-gpu-cond>
+            <div class="sched-opt-text">
+              <label class="sched-opt-title" for="sched-f-max-gpu">${esc(t('schedules.fMaxGpu'))}</label>
+              <div class="field-hint" data-gpu-hint>${esc(t(gpuCpu ? 'schedules.fMaxGpuCpuHint' : 'schedules.fMaxGpuHint'))}</div>
+            </div>
+            <div class="input-affix has-suffix sched-num-input">
+              <input class="input" id="sched-f-max-gpu" data-f="maxGpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxGpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxGpu'))}" ${gpuCpu ? 'disabled' : ''}>
+              <span class="suffix">%</span>
+            </div>
+          </div>
+          <div class="sched-cond sched-cond-row">
+            <div class="sched-opt-text">
+              <label class="sched-opt-title" for="sched-f-min-ram">${esc(t('schedules.fMinRam'))}</label>
+              <div class="field-hint">${esc(t('schedules.fMinRamHint'))}</div>
+            </div>
+            <div class="input-affix has-suffix sched-num-input">
+              <input class="input" id="sched-f-min-ram" data-f="minRam" type="text" inputmode="numeric" autocomplete="off" value="${esc(form.minRam)}" placeholder="0" aria-label="${esc(t('schedules.fMinRam'))}">
+              <span class="suffix">${esc(t('schedules.unitMb'))}</span>
+            </div>
+          </div>
+        </div>`;
+    }
+
     function whenHtml(form) {
       switch (form.mode) {
         case 'once':
@@ -1516,6 +1601,11 @@ export default {
             <div class="sched-when-grid">${intervalFieldHtml(form)}</div>
             ${intervalHintHtml(form)}
             <div class="field-hint">${esc(t('schedules.hInterval'))}</div>`;
+        case 'idle':
+          return `
+            <div class="sched-prompt-note sched-conds-note">${icon('info', 13)}<span>${esc(t('schedules.idleWhenNote'))}</span></div>
+            ${conditionsFieldsHtml(form, true)}
+            <div class="field-hint">${esc(t('schedules.hIdle'))}</div>`;
         default:
           return '';
       }
@@ -1732,64 +1822,10 @@ export default {
             </div>
           </details>
 
-          <section class="sched-sec">
+          <section class="sched-sec" data-conditions-section ${form.mode === 'idle' ? 'hidden' : ''}>
             <div class="section-label">${esc(t('schedules.secConditions'))}</div>
             <div class="sched-prompt-note sched-conds-note">${icon('info', 13)}<span>${esc(t('schedules.conditionsAndNote'))}</span></div>
-            <div class="sched-conds">
-              <div class="sched-cond">
-                <div class="sched-cond-row">
-                  <div class="sched-opt-text">
-                    <div class="sched-opt-title">${esc(t('schedules.fRequireIdle'))}</div>
-                    <div class="field-hint">${esc(t('schedules.fRequireIdleHint'))}</div>
-                  </div>
-                  ${switchHtml('require-idle', form.requireIdle, t('schedules.fRequireIdle'))}
-                </div>
-                <div class="sched-cond-extra" data-idle-extra ${form.requireIdle ? '' : 'hidden'}>
-                  <label class="field-label" for="sched-f-min-idle">${esc(t('schedules.fMinIdle'))}</label>
-                  <div class="input-affix has-suffix sched-short-input">
-                    <input class="input" id="sched-f-min-idle" data-f="minIdle" type="text" inputmode="numeric" autocomplete="off" value="${esc(form.minIdle)}" placeholder="5">
-                    <span class="suffix">${esc(t('schedules.unitMin'))}</span>
-                  </div>
-                </div>
-              </div>
-              <div class="sched-cond sched-cond-row">
-                <div class="sched-opt-text">
-                  <div class="sched-opt-title">${esc(t('schedules.fRequireLocked'))}</div>
-                  <div class="field-hint">${esc(t('schedules.fRequireLockedHint'))}</div>
-                </div>
-                ${switchHtml('require-locked', form.requireLocked, t('schedules.fRequireLocked'))}
-              </div>
-              <div class="sched-cond sched-cond-row">
-                <div class="sched-opt-text">
-                  <label class="sched-opt-title" for="sched-f-max-cpu">${esc(t('schedules.fMaxCpu'))}</label>
-                  <div class="field-hint">${esc(t('schedules.fMaxCpuHint'))}</div>
-                </div>
-                <div class="input-affix has-suffix sched-num-input">
-                  <input class="input" id="sched-f-max-cpu" data-f="maxCpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxCpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxCpu'))}">
-                  <span class="suffix">%</span>
-                </div>
-              </div>
-              <div class="sched-cond sched-cond-row" data-gpu-cond>
-                <div class="sched-opt-text">
-                  <label class="sched-opt-title" for="sched-f-max-gpu">${esc(t('schedules.fMaxGpu'))}</label>
-                  <div class="field-hint" data-gpu-hint>${esc(t('schedules.fMaxGpuHint'))}</div>
-                </div>
-                <div class="input-affix has-suffix sched-num-input">
-                  <input class="input" id="sched-f-max-gpu" data-f="maxGpu" type="text" inputmode="decimal" autocomplete="off" value="${esc(form.maxGpu)}" placeholder="0" aria-label="${esc(t('schedules.fMaxGpu'))}">
-                  <span class="suffix">%</span>
-                </div>
-              </div>
-              <div class="sched-cond sched-cond-row">
-                <div class="sched-opt-text">
-                  <label class="sched-opt-title" for="sched-f-min-ram">${esc(t('schedules.fMinRam'))}</label>
-                  <div class="field-hint">${esc(t('schedules.fMinRamHint'))}</div>
-                </div>
-                <div class="input-affix has-suffix sched-num-input">
-                  <input class="input" id="sched-f-min-ram" data-f="minRam" type="text" inputmode="numeric" autocomplete="off" value="${esc(form.minRam)}" placeholder="0" aria-label="${esc(t('schedules.fMinRam'))}">
-                  <span class="suffix">${esc(t('schedules.unitMb'))}</span>
-                </div>
-              </div>
-            </div>
+            <div data-conditions-host>${form.mode === 'idle' ? '' : conditionsFieldsHtml(form, false)}</div>
           </section>
 
           <section class="sched-sec">
@@ -2209,6 +2245,14 @@ export default {
         }
       }
 
+      function renderConditionsSection() {
+        const section = qs('[data-conditions-section]', body);
+        const host = qs('[data-conditions-host]', body);
+        const idle = form.mode === 'idle';
+        if (section) section.hidden = idle;
+        if (host) host.innerHTML = idle ? '' : conditionsFieldsHtml(form, false);
+      }
+
       function renderPromptSection() {
         const host = qs('[data-prompt-host]', body);
         if (!host) return;
@@ -2394,6 +2438,8 @@ export default {
         });
         if (nextMode === 'once' && !isValidYmd(form.date)) form.date = isoDate(1);
         renderWhen();
+        renderConditionsSection();
+        syncGpuCondition();
         renderPromptSection();
         clearInvalid(qs('.sched-days', body));
       }
@@ -2652,7 +2698,7 @@ export default {
         }
 
         let minIdle = null;
-        if (form.requireIdle) {
+        if (mode === 'idle' || form.requireIdle) {
           const idleRaw = String(form.minIdle ?? '').trim();
           if (idleRaw === '') {
             minIdle = 5;
@@ -2790,7 +2836,7 @@ export default {
           backend,
           model_id: modelId,
           loras,
-          require_idle: Boolean(form.requireIdle),
+          require_idle: mode === 'idle' ? true : Boolean(form.requireIdle),
           min_idle_minutes: minIdle,
           require_locked: Boolean(form.requireLocked),
           max_cpu_percent: maxCpu,

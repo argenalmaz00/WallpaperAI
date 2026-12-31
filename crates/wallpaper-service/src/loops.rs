@@ -24,6 +24,11 @@ use wallpaper_scheduler as sched;
 const SCHEDULE_LATE_GRACE_SECS: i64 = 15 * 60;
 /// Re-check interval for a deferred schedule.
 const SCHEDULE_RETRY_SECS: u64 = 30;
+/// Minimum time between runs of an idle-trigger schedule (same cadence as the
+/// global idle generation trigger).
+const IDLE_SCHEDULE_COOLDOWN_SECS: u64 = 30 * 60;
+/// Retry delay after an idle schedule failed to enqueue for a non-memory reason.
+const IDLE_SCHEDULE_ERROR_RETRY_SECS: i64 = 10 * 60;
 /// Minimum interval between repeated deferral log lines for the same schedule
 /// and deferral reason category. The schedule is still re-checked every
 /// [`SCHEDULE_RETRY_SECS`]; only the log output is throttled.
@@ -843,6 +848,7 @@ fn tick_schedules(
         }
         // ---- Pre-run condition checks (mandatory, before enqueueing) ----
         let p = &s.params;
+        let idle_mode = s.mode == "idle";
         let require_locked = p.require_locked;
         let busy = {
             let inner = state.inner.lock().unwrap();
@@ -850,9 +856,12 @@ fn tick_schedules(
         };
         let cpu_backend = effective_cpu_backend(p.backend.as_deref(), &settings.backend);
         let req = sched::RunConditions {
-            require_idle: p.require_idle,
+            // Idle-trigger schedules always require the PC to be idle; a locked
+            // desktop also counts as idle for them.
+            require_idle: p.require_idle || idle_mode,
             min_idle_secs: p.min_idle_minutes.unwrap_or(settings.idle_minutes).max(1) as u64 * 60,
             require_locked: p.require_locked,
+            locked_counts_as_idle: idle_mode,
             max_cpu_percent: p.max_cpu_percent,
             min_free_ram_mb: p.min_free_ram_mb,
             max_gpu_percent: if cpu_backend { 0.0 } else { p.max_gpu_percent },
@@ -863,9 +872,15 @@ fn tick_schedules(
             .map(|d| (now_local - d).num_seconds().max(0))
             .unwrap_or(0);
         if let Err(reason) = sched::evaluate_conditions(&req, &input) {
-            // A locked-trigger schedule waits for the lock; other schedules
-            // retry for a grace window and then skip this occurrence.
-            match late_fire_action(require_locked, late) {
+            // Idle-trigger schedules wait for idle/resource conditions
+            // indefinitely. A locked-trigger schedule waits for the lock; other
+            // schedules retry for a grace window and then skip this occurrence.
+            let action = if idle_mode {
+                FireAction::Defer
+            } else {
+                late_fire_action(require_locked, late)
+            };
+            match action {
                 FireAction::Defer => {
                     retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
                     if should_log_defer(defer_log, &s.id, &reason, now) {
@@ -912,7 +927,12 @@ fn tick_schedules(
                 // Memory shortage is transient: defer (and retry) within the
                 // late grace window, then skip this occurrence after the grace
                 // so the schedule never gets stuck or tight-loops.
-                match memory_fire_action(require_locked, late) {
+                let action = if idle_mode {
+                    FireAction::Defer
+                } else {
+                    memory_fire_action(require_locked, late)
+                };
+                match action {
                     FireAction::Defer => {
                         retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
                         if should_log_defer(defer_log, &s.id, &reason, now) {
@@ -947,17 +967,33 @@ fn tick_schedules(
             Err(FireError::Other(e)) => {
                 // Hard enqueue failure (invalid params, missing model/engine,
                 // quiet budget, ...): advance the schedule so it does not
-                // tight-loop, and report the failure.
+                // tight-loop, and report the failure. Idle schedules have no
+                // occurrence to skip, so back off instead of advancing.
                 retry.remove(&s.id);
                 defer_log.remove(&s.id);
-                advance_schedule_state(&mut s, now_local, now_naive);
-                if let Err(e2) = state.db.upsert_schedule(&s) {
-                    tracing::warn!("Failed to update schedule '{}': {e2}", s.name);
+                if idle_mode {
+                    s.next_run_at = Some(
+                        (now_local + chrono::Duration::seconds(IDLE_SCHEDULE_ERROR_RETRY_SECS))
+                            .to_rfc3339(),
+                    );
+                    if let Err(e2) = state.db.upsert_schedule(&s) {
+                        tracing::warn!("Failed to update schedule '{}': {e2}", s.name);
+                    }
+                    tracing::warn!(
+                        "Idle schedule '{}' could not enqueue a job; retrying in {} minutes: {e}",
+                        s.name,
+                        IDLE_SCHEDULE_ERROR_RETRY_SECS / 60
+                    );
+                } else {
+                    advance_schedule_state(&mut s, now_local, now_naive);
+                    if let Err(e2) = state.db.upsert_schedule(&s) {
+                        tracing::warn!("Failed to update schedule '{}': {e2}", s.name);
+                    }
+                    tracing::warn!(
+                        "Schedule '{}' could not enqueue a job for this occurrence: {e}",
+                        s.name
+                    );
                 }
-                tracing::warn!(
-                    "Schedule '{}' could not enqueue a job for this occurrence: {e}",
-                    s.name
-                );
             }
         }
     }
@@ -1053,6 +1089,12 @@ fn advance_schedule_state(s: &mut Schedule, now_local: DateTime<Local>, now_naiv
     if s.mode == "once" {
         s.enabled = false;
         s.next_run_at = None;
+    } else if s.mode == "idle" {
+        // Stay enabled; wait out the cooldown before the next idle-trigger run.
+        s.next_run_at = Some(
+            (now_local + chrono::Duration::seconds(IDLE_SCHEDULE_COOLDOWN_SECS as i64))
+                .to_rfc3339(),
+        );
     } else {
         sched::refresh_next_run(s, now_naive);
     }
@@ -1312,6 +1354,18 @@ mod tests {
         assert!(!once.enabled);
         assert!(once.next_run_at.is_none());
         assert!(once.last_run_at.is_some());
+        // Idle-trigger schedule stays enabled and waits out the cooldown.
+        let mut idle = sample_schedule("idle");
+        advance_schedule_state(&mut idle, now_local, now_naive);
+        assert!(idle.enabled);
+        assert!(idle.last_run_at.is_some());
+        let next = DateTime::parse_from_rfc3339(idle.next_run_at.as_deref().unwrap()).unwrap();
+        let delta = next.signed_duration_since(now_local).num_seconds();
+        assert!(
+            delta >= IDLE_SCHEDULE_COOLDOWN_SECS as i64 - 2
+                && delta <= IDLE_SCHEDULE_COOLDOWN_SECS as i64 + 2,
+            "unexpected idle cooldown: {delta}s"
+        );
     }
 
     #[test]

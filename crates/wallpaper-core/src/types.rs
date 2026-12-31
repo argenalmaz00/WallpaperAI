@@ -572,8 +572,8 @@ impl ScheduleParams {
 pub struct Schedule {
     pub id: String,
     pub name: String,
-    /// `once`, `daily`, `weekly`, `seasonal`, `interval` (legacy `random`
-    /// rows are migrated to `interval` by `normalize_legacy`)
+    /// `once`, `daily`, `weekly`, `seasonal`, `interval`, `idle` (legacy
+    /// `random` rows are migrated to `interval` by `normalize_legacy`)
     pub mode: String,
     pub enabled: bool,
     pub prompt: String,
@@ -638,7 +638,7 @@ impl Schedule {
 
     pub fn validate(&self) -> Result<(), String> {
         let mode = self.mode.as_str();
-        if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "interval") {
+        if !matches!(mode, "once" | "daily" | "weekly" | "seasonal" | "interval" | "idle") {
             return Err(format!("Unknown schedule mode: {}", self.mode));
         }
         if self.name.trim().is_empty() {
@@ -1083,6 +1083,22 @@ mod tests {
         let mut s = sched("interval");
         s.params.interval_minutes = 30;
         assert!(s.validate().is_ok());
+
+        // Idle mode needs no date/time and uses the idle/resource conditions.
+        let mut idle = sched("idle");
+        idle.params.time.clear();
+        idle.params.date.clear();
+        idle.params.require_idle = true;
+        idle.params.min_idle_minutes = Some(10);
+        idle.params.max_cpu_percent = 25.0;
+        idle.params.max_gpu_percent = 30.0;
+        idle.params.min_free_ram_mb = 2048;
+        assert!(idle.validate().is_ok());
+        idle.prompt.clear();
+        assert!(idle.validate().unwrap_err().contains("Prompt must not be empty"));
+        idle.prompt = "idle prompt".into();
+        idle.params.min_idle_minutes = Some(0);
+        assert!(idle.validate().is_err());
 
         // A non-empty list supplies prompts for every mode, even seasonal.
         let mut s = sched("seasonal");

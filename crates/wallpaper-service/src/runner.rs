@@ -3089,7 +3089,7 @@ pub fn schedule_params(
             .map(|b| b.trim().to_ascii_lowercase())
             .filter(|b| !b.is_empty()),
         device: None,
-        quiet: p.quiet || settings.quiet_mode || schedule.mode == "interval",
+        quiet: p.quiet || settings.quiet_mode || matches!(schedule.mode.as_str(), "interval" | "idle"),
         auto_apply: p.apply_wallpaper || settings.apply_after_scheduled,
         wallpaper_target: resolve_wallpaper_target(
             p.wallpaper_target.as_deref(),

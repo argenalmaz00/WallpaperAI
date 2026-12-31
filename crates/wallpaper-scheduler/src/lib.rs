@@ -65,6 +65,12 @@ pub fn next_run(schedule: &Schedule, now: NaiveDateTime) -> Option<NaiveDateTime
             let next = base + Duration::minutes(minutes);
             Some(if next <= now { now + Duration::seconds(30) } else { next })
         }
+        "idle" => {
+            // Idle-trigger schedules are always due; the scheduler loop gates
+            // them on the live idle/resource conditions and applies a cooldown
+            // after each run.
+            Some(now)
+        }
         "seasonal" => {
             let time = parse_time(&params.time).unwrap_or_else(|| NaiveTime::from_hms_opt(6, 0, 0).unwrap());
             let season = match params.season.as_str() {
@@ -222,6 +228,9 @@ pub struct RunConditions {
     pub min_idle_secs: u64,
     /// Require the desktop session to be locked.
     pub require_locked: bool,
+    /// Treat a locked desktop as satisfying the idle requirement (used by
+    /// idle-trigger schedules so a lock screen counts as PC idle).
+    pub locked_counts_as_idle: bool,
     /// Maximum CPU usage percent (0 = no CPU check).
     pub max_cpu_percent: f32,
     /// Maximum GPU usage percent (0 = no GPU check).
@@ -266,7 +275,8 @@ pub fn evaluate_conditions(req: &RunConditions, input: &ConditionInput) -> Resul
     if req.require_locked && !input.locked {
         return Err("desktop is not locked".into());
     }
-    if req.require_idle && input.idle_secs < req.min_idle_secs {
+    let locked_is_idle = req.locked_counts_as_idle && input.locked;
+    if req.require_idle && !locked_is_idle && input.idle_secs < req.min_idle_secs {
         return Err(format!(
             "desktop idle {}s, requires at least {}s",
             input.idle_secs, req.min_idle_secs
@@ -377,6 +387,13 @@ mod tests {
                 .to_rfc3339(),
         );
         assert_eq!(next_run(&s, dt(2026, 3, 10, 8, 10)), Some(dt(2026, 3, 10, 8, 30)));
+    }
+
+    #[test]
+    fn idle_mode_is_always_due() {
+        let s = schedule("idle");
+        let now = dt(2026, 3, 10, 8, 0);
+        assert_eq!(next_run(&s, now), Some(now));
     }
 
     #[test]
@@ -561,6 +578,33 @@ mod tests {
         assert!(evaluate_conditions(&req, &i).unwrap_err().contains("idle 599s"));
         i.idle_secs = 600;
         assert!(evaluate_conditions(&req, &i).is_ok());
+    }
+
+    #[test]
+    fn locked_desktop_can_satisfy_idle_for_idle_trigger() {
+        let req = RunConditions {
+            require_idle: true,
+            min_idle_secs: 600,
+            locked_counts_as_idle: true,
+            ..Default::default()
+        };
+        let mut i = ok_input();
+        i.locked = true;
+        i.idle_secs = 0;
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        i.locked = false;
+        assert!(evaluate_conditions(&req, &i).is_err());
+        i.idle_secs = 600;
+        assert!(evaluate_conditions(&req, &i).is_ok());
+        // The default keeps strict idle semantics (lock alone is not idle).
+        let strict = RunConditions {
+            require_idle: true,
+            min_idle_secs: 600,
+            ..Default::default()
+        };
+        i.locked = true;
+        i.idle_secs = 0;
+        assert!(evaluate_conditions(&strict, &i).is_err());
     }
 
     #[test]

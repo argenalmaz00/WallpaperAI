@@ -305,6 +305,7 @@ register('common', {
     'mode.weekly': 'Weekly',
     'mode.seasonal': 'Seasonal',
     'mode.interval': 'Interval',
+    'mode.idle': 'When idle',
 
     // Days
     'day.mon': 'Mon', 'day.tue': 'Tue', 'day.wed': 'Wed', 'day.thu': 'Thu', 'day.fri': 'Fri', 'day.sat': 'Sat', 'day.sun': 'Sun',
@@ -535,6 +536,7 @@ register('common', {
     'mode.weekly': 'По дням недели',
     'mode.seasonal': 'Сезонно',
     'mode.interval': 'Интервал',
+    'mode.idle': 'Простой ПК',
 
     'day.mon': 'Пн', 'day.tue': 'Вт', 'day.wed': 'Ср', 'day.thu': 'Чт', 'day.fri': 'Пт', 'day.sat': 'Сб', 'day.sun': 'Вс',
     'day.monFull': 'Понедельник', 'day.tueFull': 'Вторник', 'day.wedFull': 'Среда', 'day.thuFull': 'Четверг', 'day.friFull': 'Пятница', 'day.satFull': 'Суббота', 'day.sunFull': 'Воскресенье',
