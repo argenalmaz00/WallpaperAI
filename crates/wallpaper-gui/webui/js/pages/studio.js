@@ -162,7 +162,7 @@ register('studio', {
     'gen.seed': 'Seed',
     'gen.stepsShort': 'steps',
     'gen.seedPlaceholder': 'Random',
-    'gen.seedHint': '−1 picks a new random seed on every run. Any other number repeats the result.',
+    'gen.seedHint': 'Leave this field empty to pick a new random seed on every run. Any other number repeats the result.',
     'gen.random': 'Random seed',
     'sampler.sampler': 'Sampler',
     'sampler.scheduler': 'Scheduler',
@@ -398,7 +398,7 @@ register('studio', {
     'gen.seed': 'Seed',
     'gen.stepsShort': 'steps',
     'gen.seedPlaceholder': 'Случайный',
-    'gen.seedHint': '−1 выбирает случайный seed при каждом запуске. Любое другое число повторяет результат.',
+    'gen.seedHint': 'Оставьте поле пустым — при каждом запуске будет выбираться новый случайный seed. Любое другое число повторяет результат.',
     'gen.random': 'Случайный seed',
     'sampler.sampler': 'Sampler',
     'sampler.scheduler': 'Scheduler',
@@ -514,10 +514,22 @@ const MAX_PROMPT_BYTES = 8000, MAX_STEPS = 150, MAX_CFG = 30, MAX_LORA_WEIGHT = 
 const MAX_VAE_PATH = 4096;
 const SIZE_PRESETS = [
   { id: 'desktop', desktop: true },
+  // Squares / small
+  { id: '512x512', w: 512, h: 512 },
+  { id: '768x768', w: 768, h: 768 },
+  { id: '1:1', w: 1024, h: 1024 },
+  // Landscape
+  { id: '1024x768', w: 1024, h: 768 },
+  { id: '1280x720', w: 1280, h: 720 },
   { id: '16:9', w: 1920, h: 1080 },
   { id: '21:9', w: 2560, h: 1080 },
+  // Portrait
+  { id: '768x1024', w: 768, h: 1024 },
   { id: '9:16', w: 1080, h: 1920 },
-  { id: '1:1', w: 1024, h: 1024 },
+  { id: '1440x2560', w: 1440, h: 2560 },
+  // Large
+  { id: '2560x1440', w: 2560, h: 1440 },
+  { id: '3840x2160', w: 3840, h: 2160 },
 ];
 const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
 const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: false, vae: false, extra: false };
@@ -548,6 +560,15 @@ function byteLen(s) {
 function cfgText(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n.toFixed(1) : '7.0';
+}
+
+// Seed field text: empty means random (-1/unset); concrete seeds (including 0) stay visible.
+function seedFieldText(value) {
+  if (value === null || value === undefined) return '';
+  const s = String(value).trim();
+  if (!s) return '';
+  if (/^-?\d+$/.test(s) && Number(s) === -1) return '';
+  return s;
 }
 
 function samplerLabel(v) {
@@ -634,7 +655,7 @@ function stateDefaults(s, monitors) {
     height: String(desk ? desk.h : (s.height ?? 1024)),
     steps: String(s.steps ?? 20),
     cfg: cfgText(s.cfg_scale),
-    seed: String(s.seed ?? -1),
+    seed: seedFieldText(s.seed),
     sampler: SAMPLERS.includes(s.sampler) ? s.sampler : 'auto',
     scheduler: SCHEDULERS.includes(s.scheduler) ? s.scheduler : 'auto',
     backend: BACKENDS.includes(s.backend) ? s.backend : 'auto',
@@ -657,7 +678,7 @@ function ensureForm() {
     lastDefaultModelId = st.settings.default_model_id ?? null;
   } else {
     form = {
-      prompt: '', negative_prompt: '', width: '1024', height: '1024', steps: '20', cfg: '7.0', seed: '-1',
+      prompt: '', negative_prompt: '', width: '1024', height: '1024', steps: '20', cfg: '7.0', seed: '',
       sampler: 'auto', scheduler: 'auto', backend: 'auto', quiet: false, fit_desktop: false, allow_upscale: false,
       vae_path: '', vae_builtin: false, vae_decode: 'auto', loras: [],
     };
@@ -1974,6 +1995,7 @@ function validateForm() {
 
 async function submitGenerate(P) {
   if (submitting) return;
+  normalizeSeedEntry(P);
   const { errors, params } = validateForm();
   if (errors.length) {
     showValidation(P, errors, errors[0].field);
@@ -2121,11 +2143,24 @@ function applyPreset(id, P) {
 }
 
 function setSeedMinusOne(P) {
-  form.seed = '-1';
+  form.seed = '';
   const input = P.page.querySelector('[data-f="seed"]');
-  if (input) { input.value = '-1'; input.classList.remove('is-invalid'); }
+  if (input) { input.value = ''; input.classList.remove('is-invalid'); }
   updateSummaries(P.page);
   hideValidation(P);
+}
+
+// Typed -1 becomes an empty field (= random) on blur/submit; other text is left for validation.
+function normalizeSeedEntry(P) {
+  if (!form) return;
+  const norm = seedFieldText(form.seed);
+  if (norm !== form.seed) form.seed = norm;
+  const input = P && P.page ? P.page.querySelector('[data-f="seed"]') : null;
+  if (input && input.value !== norm) {
+    input.value = norm;
+    input.classList.remove('is-invalid');
+  }
+  if (P && P.page) updateSummaries(P.page);
 }
 
 function applySettingsChange(P, s) {
@@ -2172,7 +2207,7 @@ function applyDraft(d) {
   if (Number(d.height) > 0) form.height = String(Math.trunc(Number(d.height)));
   if (Number(d.steps) > 0) form.steps = String(Math.trunc(Number(d.steps)));
   if (d.cfg_scale !== null && d.cfg_scale !== undefined && Number.isFinite(Number(d.cfg_scale))) form.cfg = cfgText(Number(d.cfg_scale));
-  if (d.seed !== null && d.seed !== undefined && d.seed !== '') form.seed = String(d.seed);
+  form.seed = seedFieldText(d.seed);
   if (SAMPLERS.includes(d.sampler)) form.sampler = d.sampler;
   if (SCHEDULERS.includes(d.scheduler)) form.scheduler = d.scheduler;
   if (d.backend !== undefined && d.backend !== null) {
@@ -2542,6 +2577,13 @@ function mount(root, params) {
         const n = parseIntStrict(String(el.value).trim());
         const range = page.querySelector('[data-range="steps"]');
         if (range && Number.isFinite(n)) { range.value = String(Math.max(1, Math.min(MAX_STEPS, n))); setRangeFill(range); }
+      }
+      if (key === 'seed') {
+        form.seed = seedFieldText(el.value);
+        if (el.value !== form.seed) el.value = form.seed;
+        updateSummaries(page);
+        hideValidation(P);
+        return;
       }
       if (key === 'vae_path') updateVaeState(P);
       updateSummaries(page);

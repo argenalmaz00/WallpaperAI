@@ -154,6 +154,7 @@ export const appReady = () => invoke('app_ready').catch(() => {});
 export const quitApp = () => invoke('quit_app');
 export const setCloseToTray = (enabled) => invoke('set_close_to_tray', { enabled }).catch(() => {});
 export const windowAction = (action) => invoke('window_action', { action });
+export const showSystemMenu = () => invoke('show_system_menu');
 export const serviceState = () => invoke('service_state');
 export const startService = () => invoke('start_service');
 export const ensureAgent = () => invoke('ensure_agent').catch(() => null);

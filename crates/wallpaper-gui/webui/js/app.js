@@ -1137,6 +1137,16 @@ function setupWindow() {
       setMaximized(Boolean(res?.maximized));
     } catch { /* ignore */ }
   });
+  // Suppress WebView2's built-in browser menu everywhere (text, inputs, blank
+  // areas). Text selection and Ctrl+C/V/X/A editing keep working because only
+  // the context menu default is cancelled. The titlebar shows the native
+  // Windows window menu instead.
+  document.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    if (event.target?.closest?.('#titlebar')) {
+      api.showSystemMenu().catch(() => {});
+    }
+  }, true);
   window.addEventListener('resize', () => {
     // Keep maximize icon in sync when the user snaps or resizes the window.
     let timer = null;

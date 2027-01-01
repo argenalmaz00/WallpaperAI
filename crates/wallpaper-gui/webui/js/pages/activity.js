@@ -42,7 +42,6 @@ register('activity', {
     'fact.scheduler': 'Scheduler',
     'fact.agent': 'Desktop agent',
     'fact.user': 'User session',
-    'fact.power': 'Power mode',
     'fact.device': 'Device',
     'fact.model': 'Model',
     'value.running': 'Running',
@@ -58,8 +57,6 @@ register('activity', {
     'value.session': 'Session #{id}',
     'value.locked': 'Locked',
     'value.unlocked': 'Unlocked',
-    'value.fullPower': 'Full power',
-    'value.standard': 'Standard',
     'stats.eyebrow': 'Jobs',
     'stats.running': 'Running',
     'stats.queued': 'Queued',
@@ -191,7 +188,6 @@ register('activity', {
     'fact.scheduler': 'Планировщик',
     'fact.agent': 'Агент рабочего стола',
     'fact.user': 'Сессия пользователя',
-    'fact.power': 'Режим питания',
     'fact.device': 'Устройство',
     'fact.model': 'Модель',
     'value.running': 'Работает',
@@ -207,8 +203,6 @@ register('activity', {
     'value.session': 'Сессия #{id}',
     'value.locked': 'Заблокирована',
     'value.unlocked': 'Разблокирована',
-    'value.fullPower': 'Полная мощность',
-    'value.standard': 'Обычный',
     'stats.eyebrow': 'Задачи',
     'stats.running': 'Выполняются',
     'stats.queued': 'В очереди',
@@ -627,13 +621,6 @@ function statusFacts(s) {
     tone: user ? '' : 'muted',
     icon: 'lock',
   });
-  facts.push({
-    label: t('activity.fact.power'),
-    value: st.full_power_background ? t('activity.value.fullPower') : t('activity.value.standard'),
-    sub: st.presence_detail || '',
-    tone: st.full_power_background ? 'accent' : '',
-    icon: 'zap',
-  });
   facts.push({ label: t('activity.fact.device'), value: st.device_summary || '—' });
   facts.push({ label: t('activity.fact.model'), value: st.model_summary || '—' });
   return facts;
@@ -658,7 +645,6 @@ function statusCardHtml(s) {
           <span class="dot ${dotCls}"></span>
           <span class="activity-status-title" id="activity-status-title">${esc(title)}</span>
           ${version ? `<span class="badge badge-outline">v${esc(version)}</span>` : ''}
-          ${st?.full_power_background ? `<span class="badge badge-accent">${icon('zap', 11)}${esc(t('activity.value.fullPower'))}</span>` : ''}
         </div>
       </div>
     </div>

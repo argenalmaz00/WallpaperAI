@@ -28,11 +28,19 @@ use tauri::{AppHandle, Manager, State};
 use wallpaper_core::*;
 use wallpaper_ipc::{IpcError, Request};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, POINT, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForMultipleObjects, EVENT_MODIFY_STATE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, EnableMenuItem, GetCursorPos, GetMenuItemCount,
+    GetMenuState, GetSystemMenu, HMENU, MessageBoxW, PostMessageW, SetForegroundWindow,
+    TrackPopupMenuEx, MB_ICONERROR, MB_OK, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_NULL, WM_SYSCOMMAND,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DEFAULT_IPC_TIMEOUT_MS: u64 = 25_000;
@@ -313,6 +321,126 @@ fn window_action(app: AppHandle, action: String) -> Result<serde_json::Value, St
     }
     let maximized = window.is_maximized().unwrap_or(false);
     Ok(json!({ "maximized": maximized }))
+}
+
+/// Fallback popup menu for the rare case where Windows does not expose a system
+/// menu for the frameless window. Item IDs match the standard `SC_*` commands
+/// so the dispatch below is shared with the regular system menu.
+fn create_system_menu_fallback(maximized: bool) -> Result<HMENU, String> {
+    // SAFETY: the menu handle is created here and only used locally.
+    unsafe {
+        let menu = CreatePopupMenu().map_err(|e| e.to_string())?;
+        let item_flags = |enabled: bool| MF_STRING | if enabled { MF_ENABLED } else { MF_GRAYED };
+        let result = (|| -> Result<(), String> {
+            AppendMenuW(menu, item_flags(maximized), SC_RESTORE as usize, w!("&Restore"))
+                .map_err(|e| e.to_string())?;
+            AppendMenuW(menu, item_flags(!maximized), SC_MOVE as usize, w!("&Move"))
+                .map_err(|e| e.to_string())?;
+            AppendMenuW(menu, item_flags(!maximized), SC_SIZE as usize, w!("&Size"))
+                .map_err(|e| e.to_string())?;
+            AppendMenuW(menu, item_flags(true), SC_MINIMIZE as usize, w!("Mi&nimize"))
+                .map_err(|e| e.to_string())?;
+            AppendMenuW(menu, item_flags(!maximized), SC_MAXIMIZE as usize, w!("Ma&ximize"))
+                .map_err(|e| e.to_string())?;
+            AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()).map_err(|e| e.to_string())?;
+            AppendMenuW(menu, item_flags(true), SC_CLOSE as usize, w!("&Close\tAlt+F4"))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = DestroyMenu(menu);
+            return Err(error);
+        }
+        Ok(menu)
+    }
+}
+
+/// Pops up the standard Windows window menu (Restore, Move, Size, Minimize,
+/// Maximize, Close) at the cursor for the custom frameless titlebar. The window
+/// is still created with `WS_SYSMENU`, so `GetSystemMenu` provides the regular
+/// OS-localized menu; the popup fallback is built only if that menu is empty.
+#[tauri::command]
+fn show_system_menu(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is not available".to_string())?;
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let hwnd = HWND(hwnd.0 as *mut c_void);
+    let maximized = window.is_maximized().unwrap_or(false);
+
+    // SAFETY: `hwnd` belongs to the live main window, and this synchronous
+    // command runs on the UI thread that owns it.
+    unsafe {
+        let system_menu = GetSystemMenu(hwnd, false);
+        let has_system_menu = !system_menu.is_invalid()
+            && GetMenuItemCount(Some(system_menu)) > 0
+            && GetMenuState(system_menu, SC_CLOSE, MF_BYCOMMAND) != u32::MAX;
+        let fallback_menu = if has_system_menu {
+            None
+        } else {
+            Some(create_system_menu_fallback(maximized)?)
+        };
+        let menu = if has_system_menu {
+            system_menu
+        } else {
+            fallback_menu.unwrap_or_default()
+        };
+
+        if has_system_menu {
+            for (command, enabled) in [
+                (SC_RESTORE, maximized),
+                (SC_MOVE, !maximized),
+                (SC_SIZE, !maximized),
+                (SC_MINIMIZE, true),
+                (SC_MAXIMIZE, !maximized),
+                (SC_CLOSE, true),
+            ] {
+                let flags = MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED };
+                let _ = EnableMenuItem(menu, command, flags);
+            }
+        }
+
+        let result = (|| -> Result<u32, String> {
+            let mut cursor = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut cursor).map_err(|e| e.to_string())?;
+            let _ = SetForegroundWindow(hwnd);
+            let command = TrackPopupMenuEx(
+                menu,
+                (TPM_RIGHTBUTTON | TPM_RETURNCMD).0,
+                cursor.x,
+                cursor.y,
+                hwnd,
+                None,
+            );
+            // Dismiss the menu reliably when the click lands outside of it.
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            Ok(command.0 as u32)
+        })();
+
+        if fallback_menu.is_some() {
+            let _ = DestroyMenu(menu);
+        }
+        let command = result?;
+
+        match command {
+            SC_CLOSE => {
+                // Same path as the titlebar close button: emit CloseRequested
+                // so close-to-tray and memory release keep working.
+                release_memory_background();
+                let _ = window.close();
+            }
+            SC_RESTORE | SC_MOVE | SC_SIZE | SC_MINIMIZE | SC_MAXIMIZE => {
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_SYSCOMMAND,
+                    WPARAM(command as usize),
+                    LPARAM(0),
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 // ===========================================================================
@@ -763,6 +891,7 @@ fn main() {
             quit_app,
             set_close_to_tray,
             window_action,
+            show_system_menu,
             service_state,
             start_service,
             ensure_agent,
