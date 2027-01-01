@@ -92,47 +92,49 @@ Wallpaper AI was built for people who want AI-generated wallpapers without sendi
 
 ## Screenshots
 
+<details>
+<summary>Screenshots (6 images) — click to expand</summary>
+
 <p align="center">
-  <img src="docs/screenshots/main-window.png" width="900" alt="Wallpaper AI Studio with a generated mountain village wallpaper and parameter inspector">
+  <img src="docs/screenshots/main-window.png" width="700" alt="Wallpaper AI Studio with a generated mountain village wallpaper and parameter inspector">
 </p>
 <p align="center"><sub><b>Studio</b> — the main workspace with a freshly generated 1920×1080 wallpaper, prompt composer and live parameter inspector.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/generation-progress.png" width="900" alt="Wallpaper AI generation in progress showing sampling step 3 of 12">
+  <img src="docs/screenshots/generation-progress.png" width="700" alt="Wallpaper AI generation in progress showing sampling step 3 of 12">
 </p>
 <p align="center"><sub><b>Generation in progress</b> — the real worker stage (sampling step 3 of 12), elapsed time, ETA, prompt and a Cancel button.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/history.png" width="900" alt="Wallpaper AI History full-screen viewer with prompt details and actions">
+  <img src="docs/screenshots/history.png" width="700" alt="Wallpaper AI History full-screen viewer with prompt details and actions">
 </p>
 <p align="center"><sub><b>History</b> — full-screen viewer with the prompt, negative prompt, generation parameters and one-click apply/save/reuse actions.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/schedules.png" width="900" alt="Wallpaper AI schedule editor with daily trigger, prompt and schedule settings">
+  <img src="docs/screenshots/schedules.png" width="700" alt="Wallpaper AI schedule editor with daily trigger, prompt and schedule settings">
 </p>
 <p align="center"><sub><b>Schedules</b> — the editor for an automatic run: recurrence, prompt, generation overrides, run conditions and output options.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/activity.png" width="900" alt="Wallpaper AI Activity page with service status, job counters and resource monitors">
+  <img src="docs/screenshots/activity.png" width="700" alt="Wallpaper AI Activity page with service status, job counters and resource monitors">
 </p>
 <p align="center"><sub><b>Activity</b> — service, worker, scheduler, power mode and session status, job counters and live system/process monitors.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" width="900" alt="Wallpaper AI Settings Appearance page showing nine theme previews">
+  <img src="docs/screenshots/settings.png" width="700" alt="Wallpaper AI Settings Appearance page showing nine theme previews">
 </p>
 <p align="center"><sub><b>Settings → Appearance</b> — all nine built-in themes with instant previews and dark/light variants.</sub></p>
+
+</details>
 
 ## System requirements
 
 | | Requirement |
 | --- | --- |
 | **Operating system** | Windows 10 or Windows 11, 64-bit (x64) |
-| **Runtime** | Microsoft Edge WebView2 Runtime — included in Windows 11 and up-to-date Windows 10; the installer can run the Evergreen bootstrapper if one is staged with the build |
 | **Processor** | x64 CPU. A GPU is optional: a Vulkan-capable GPU/driver (NVIDIA, AMD, Intel) or an NVIDIA GPU with a working CUDA driver is strongly recommended for practical generation times |
 | **Memory** | The chosen model plus activation buffers must fit in RAM (CPU) or VRAM (GPU). As an example, a single-file SD 1.x Q4 GGUF is about 1.5 GB before activations; larger models and resolutions need more |
-| **Disk** | Space for the application, its engines and your own model files (models are not included) |
-| **Session** | A signed-in interactive desktop session for GPU generation — GPU drivers may be unavailable to Windows session 0 |
-| **Privileges** | Administrator rights are required to install or uninstall (Windows service + machine-level autostart entries). Day-to-day use does not require elevation |
+| **Disk** | Space for the application, its engines and your own model files |
 
 ## Installation
 
