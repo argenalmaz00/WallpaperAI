@@ -75,7 +75,7 @@ Closing the GUI does not stop generation: the service keeps working in the backg
 - Single prompt or a **random prompt list**, with per-schedule overrides for model, width/height, steps, seed, CFG, sampler, LoRA adapters and VAE. Empty fields inherit the global defaults.
 - **Run conditions**: only when the PC is idle, only while the desktop is locked, maximum CPU load, maximum GPU load, minimum free RAM — all enabled checks must pass together.
 - **Output options**: apply after generation and quiet mode.
-- **Clear state**: next-run countdown, a progress ring while the scheduled job is running, and concrete wait reasons when conditions are not met. **Run now** starts a manual job at normal priority, bypassing automatic conditions. Editing a schedule preserves its next run time and never interrupts an active generation.
+- **Clear state**: next-run countdown, a spinner while the scheduled job is running, and concrete wait reasons when conditions are not met. **Run now** starts a manual job at normal priority, bypassing automatic conditions. Editing a schedule preserves its next run time and never interrupts an active generation.
 - **Background behaviour**: idle/lock generation, an “away” timer that upgrades background jobs to full power under load checks, battery policy, automatic preemption with progress preserved and resume, and a **Continue** override for paused jobs that bypasses non-resource waits while still enforcing CPU/GPU/RAM limits.
 
 ### Activity & diagnostics
