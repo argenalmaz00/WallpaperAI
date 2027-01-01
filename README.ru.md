@@ -8,12 +8,12 @@
 
 [![Последний релиз](https://img.shields.io/github/v/release/argenalmaz00/WallpaperAI?style=flat-square&label=release&color=ff5c2b)](https://github.com/argenalmaz00/WallpaperAI/releases/latest)
 [![Платформа](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](#системные-требования)
-[![Rust](https://img.shields.io/badge/Rust-1.92%2B-000000?style=flat-square&logo=rust&logoColor=white)](#сборка-из-исходных-кодов)
-[![Tauri](https://img.shields.io/badge/Tauri-2%20%2B%20WebView2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](#технологии)
+[![Rust](https://img.shields.io/badge/Rust-1.92%2B-000000?style=flat-square&logo=rust&logoColor=white)](docs/BUILDING.ru.md)
+[![Tauri](https://img.shields.io/badge/Tauri-2%20%2B%20WebView2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Бэкенды](https://img.shields.io/badge/backends-CPU%20%7C%20Vulkan%20%7C%20CUDA-7557f0?style=flat-square)](#возможности)
 [![Лицензия](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](#лицензия)
 
-[**Скачать для Windows**](https://github.com/argenalmaz00/WallpaperAI/releases/latest) · [**Скриншоты**](#скриншоты) · [**Возможности**](#возможности) · [**Сборка из исходных кодов**](#сборка-из-исходных-кодов)
+[**Скачать для Windows**](https://github.com/argenalmaz00/WallpaperAI/releases/latest) · [**Скриншоты**](#скриншоты) · [**Возможности**](#возможности) · [**Сборка из исходных кодов**](docs/BUILDING.ru.md)
 
 [English](README.md) · **Русский**
 
@@ -38,14 +38,12 @@ Wallpaper AI создан для тех, кто хочет AI-обои без о
 
 | Компонент | Назначение |
 | --- | --- |
-| `WallpaperAI.exe` | Окно Tauri 2 + WebView2. Интерфейс — статическое HTML/CSS/ES-приложение, встроенное в исполняемый файл; все запросы идут в службу через именованный канал. |
-| `WallpaperAIService.exe` | Служба Windows `WallpaperAIService`. Владеет последовательной очередью заданий, планировщиком, фоновыми триггерами, историей, настройками и ресурсными правилами. Работает независимо от того, открыто ли окно. |
-| `WallpaperAIInferenceWorker.exe` | Отдельный процесс инференса: загружает `engines\<backend>\stable-diffusion.dll` и передаёт службе этапы и шаги. Служба запускает его в активной сессии вошедшего пользователя, чтобы драйверы GPU видели устройство. |
-| `WallpaperAIUserAgent.exe` | Пользовательский агент в трее: меню трея, установка обоев рабочего стола и экрана блокировки, нативные уведомления Windows (включая рабочую кнопку **Отменить**) и автозапуск при входе. |
-| `wallpaper.db` + `settings.json` | База SQLite (история, задания, расписания, модели, LoRA) и настройки JSON в `%ProgramData%\WallpaperAI`. |
-| `engines\<backend>\` | Сборки `stable-diffusion.cpp` для **CPU**, **Vulkan** и **CUDA**, включая словарь токенизатора и вспомогательные утилиты. |
-
-Закрытие окна не останавливает генерацию: служба продолжает работать в фоне, а следующее открытие окна просто переподключается к ней.
+| `WallpaperAI.exe` | Интерфейс Tauri 2 + WebView2. |
+| `WallpaperAIService.exe` | Служба Windows: очередь заданий, планировщик, история и настройки. |
+| `WallpaperAIInferenceWorker.exe` | Загружает `engines\<backend>\stable-diffusion.dll` и передаёт прогресс. |
+| `WallpaperAIUserAgent.exe` | Меню трея, установка обоев и экрана блокировки, уведомления Windows. |
+| `wallpaper.db` + `settings.json` | База SQLite и настройки JSON в `%ProgramData%\WallpaperAI`. |
+| `engines\<backend>\` | Сборки `stable-diffusion.cpp` для CPU, Vulkan и CUDA. |
 
 ## Возможности
 
@@ -158,7 +156,7 @@ Wallpaper AI создан для тех, кто хочет AI-обои без о
 
 ### Установка скриптом (из собственной сборки)
 
-После [сборки из исходных кодов](#сборка-из-исходных-кодов) установить подготовленную сборку без Inno Setup можно из PowerShell с правами администратора:
+После [сборки из исходных кодов](docs/BUILDING.ru.md) установить подготовленную сборку без Inno Setup можно из PowerShell с правами администратора:
 
 ```powershell
 .\scripts\install-app.ps1
@@ -166,194 +164,6 @@ Wallpaper AI создан для тех, кто хочет AI-обои без о
 ```
 
 Скрипт копирует `dist\WallpaperAI` в `C:\Program Files\WallpaperAI`, регистрирует службу, ярлыки и автозапуск и никогда не копирует и не скачивает модели.
-
-## Использование
-
-### Первые шаги
-
-Мастер настройки выбирает язык, модель и базовые значения. Всё можно изменить позже в **Настройках**. Если служба недоступна, окно показывает баннер офлайна и автоматически переподключается.
-
-### Генерация обоев в Студии
-
-1. Выберите модель в разделе **Модель** справа.
-2. Опишите сцену в **Prompt**; при необходимости откройте **Negative prompt** и перечислите, чего избегать.
-3. Настройте результат в блоке **Параметры**:
-   - **Размер** — пресеты «Рабочий стол», 16:9, ultrawide, портрет, 1:1, свой размер или **Подогнать под рабочий стол**. Размеры — от 64 до 8192 px кратно 8.
-   - **Генерация** — шаги, CFG и seed (`-1` выбирает новый случайный seed при каждом запуске).
-   - **Сэмплер** — сэмплер и планировщик.
-   - **Движок** — `Авто`, `CPU`, `Vulkan` или `CUDA` и устройство.
-   - **LoRA** — до 16 адаптеров с весами.
-   - **VAE** — встроенный VAE, значение по умолчанию из настроек или свой файл; режим декодирования `Авто`, `Плитками` или `Полный`.
-   - **Рабочий стол и прочее** — тихий режим, вписывание в рабочий стол и опциональное увеличение Lanczos.
-4. Нажмите **Сгенерировать** (`Ctrl+Enter`). Панель этапа показывает реальный конвейер и прогресс: загрузка, сэмплирование (`шаг X из Y`), тайлинг, VAE decode и сохранение.
-5. У готового изображения доступны **Установить как обои**, **На экран блокировки**, **Сохранить копию**, копирование изображения или промпта, открытие папки, детали и перегенерация.
-
-Пример промпта:
-
-> A snowy mountain village at blue hour, warm glowing windows, aurora borealis above the peaks, cinematic lighting, ultra detailed, realistic photography
-
-Негативный промпт: `blurry, low quality, watermark, text`
-
-### Автоматизация с помощью расписаний
-
-Откройте **Расписания → Новое расписание**:
-
-1. Задайте название и выберите **Когда**: «Один раз», «Ежедневно», «По дням недели», «По сезонам», «Через интервал» или «При простое».
-2. Введите промпт (или переключитесь на **Случайные промпты** и составьте список).
-3. При желании переопределите модель, размер, шаги, seed, CFG, сэмплер, LoRA и VAE — только для этого расписания.
-4. Включите **Условия запуска**, если запуск должен ждать простоя или блокировки ПК либо пропускаться при высокой нагрузке CPU/GPU или нехватке RAM.
-5. Выберите параметры результата — например, устанавливать обои и работать в тихом режиме — и нажмите **Создать расписание**.
-
-В списке появится обратный отсчёт до следующего запуска. Пока задание по расписанию выполняется, счётчик заменяется кольцом прогресса. Если запуск ждёт условий, показывается конкретная причина. **Выполнить сейчас** сразу запускает ручное задание с обычным приоритетом в обход автоматических условий. Редактирование и сохранение расписания не сбрасывает таймер и не прерывает текущую генерацию. Общая кнопка **Пауза** приостанавливает автоматические запуски, не удаляя расписания.
-
-### Фоновая генерация и трей
-
-- Закрытие окна оставляет Wallpaper AI в трее; задание выполняет служба, поэтому генерация продолжается без открытого окна.
-- **Меню трея** (правый клик по иконке): **Сгенерировать**, **Тихая генерация** и **Выход**. Первый пункт использует текущие настройки, второй принудительно включает тихий режим.
-- **Уведомления**: фоновые и тихие задания показывают нативный прогресс Windows с кнопкой **Отменить**; клик по уведомлению открывает приложение.
-- **Тихий режим** ограничивает воркер выбранными ядрами CPU, снижает приоритет, декодирует большие изображения плитками, ограничивает VRAM GPU и соблюдает бюджет памяти. Когда вы уходите или блокируете ПК, фоновые задания могут перейти на полную мощность — с сохранением проверок ресурсов.
-- **Приостановление**: фоновые, плановые и тихие задания могут автоматически вставать на паузу, когда ПК занят (активность пользователя, пороги CPU/GPU, мало RAM), и продолжать с сохранённого места. Ручные генерации в Студии никогда не приостанавливаются.
-- **Продолжить**: у приостановленного задания видны причина ожидания и кнопка **Продолжить**. Она обходит нересурсные ожидания (активность пользователя, пауза планировщика, батарея), но лимиты CPU/GPU и RAM остаются в силе — если продолжать небезопасно, приложение объяснит причину.
-
-### История, ротация и повторное использование
-
-**История** показывает все завершённые генерации. Ищите по промпту, фильтруйте по периоду и backend, открывайте изображение в полноэкранном просмотрщике и используйте **Перенести в Студию**, чтобы вернуть в поле промпта и параметры (промпт, модель, размер, шаги, CFG, seed, сэмплер и backend). Включите **Настройки → Обои → Смена обоев**, чтобы по таймеру менять рабочий стол на следующее изображение из истории.
-
-### Активность, журналы и CLI
-
-**Активность** показывает состояние службы, воркера, планировщика, агента и сессии, счётчики заданий, живые мониторы CPU/GPU/RAM/диска, очередь и журнал службы. Установленный CLI общается с той же службой через именованный канал:
-
-```powershell
-& "C:\Program Files\WallpaperAI\tools\wai-cli.exe" status
-& "C:\Program Files\WallpaperAI\tools\wai-cli.exe" jobs
-& "C:\Program Files\WallpaperAI\tools\wai-cli.exe" generate "a misty pine forest at dawn" --steps 20 --backend vulkan
-```
-
-### Где хранятся данные
-
-| Что | Расположение |
-| --- | --- |
-| Программа, движки, CLI | `C:\Program Files\WallpaperAI` |
-| Модели / LoRA-адаптеры | `C:\ProgramData\WallpaperAI\models` / `...\loras` |
-| История, задания, расписания, модели | `C:\ProgramData\WallpaperAI\wallpaper.db` (SQLite) |
-| Настройки | `C:\ProgramData\WallpaperAI\settings.json` |
-| Журнал службы | `C:\ProgramData\WallpaperAI\logs\service.log` и журнал Windows → Приложение → `WallpaperAIService` |
-| Сгенерированные обои | `C:\Users\<вы>\Pictures\Wallpaper AI` |
-| Загруженные обновления | `C:\ProgramData\WallpaperAI\updates` |
-
-Корень данных можно переопределить переменной окружения `WALLPAPER_AI_DATA_DIR`. Данные из старой папки `%LocalAppData%\WallpaperAI` переносятся автоматически при первом запуске.
-
-## Сборка из исходных кодов
-
-### Требования
-
-| Инструмент | Для чего нужен |
-| --- | --- |
-| Windows 10/11 x64, PowerShell 5.1+ | Всё |
-| Rust stable **1.92+** с тулчейном MSVC (через `rustup`) | Workspace, служба, GUI, агент, воркер, CLI |
-| Visual Studio 2022 Build Tools — «Разработка классических приложений на C++» (MSVC, CMake, Ninja) | Сборка C++ движков инференса |
-| Python 3 | Только во время сборки: генерация данных токенизатора для движка |
-| [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`ISCC.exe`) | Необязательно: компиляция `WallpaperAI-Setup.exe` |
-| NVIDIA CUDA Toolkit | Необязательно: сборка движка CUDA |
-| Vulkan SDK | Необязательно: сборка движка Vulkan |
-| Microsoft Edge WebView2 Runtime | Нужен во время работы (уже есть в Windows 11 и обновлённой Windows 10) |
-
-Node.js, npm, Tauri CLI и сборщик фронтенда не требуются — веб-интерфейс состоит из статических файлов, которые Cargo встраивает в исполняемый файл.
-
-### 1. Клонируйте репозиторий и загрузите зафиксированную версию движка
-
-```powershell
-git clone https://github.com/argenalmaz00/WallpaperAI.git
-cd WallpaperAI
-
-git clone https://github.com/leejet/stable-diffusion.cpp inference/stable-diffusion.cpp
-git -C inference/stable-diffusion.cpp checkout 4aaf34b9868d73d60405e241e1f448428e38f941
-```
-
-Папка `inference/` исключена из Git и содержит зафиксированные исходники движка, из которых собираются бинарники.
-
-### 2. Соберите и разместите движки инференса
-
-```powershell
-# CPU обязателен; добавьте cuda и/или vulkan, если установлены соответствующие SDK.
-.\scripts\build_engine.ps1 -Backends cpu,cuda,vulkan -Jobs 2
-```
-
-Только CPU: `.\scripts\build_engine.ps1 -Backends cpu -Jobs 2`. Готовые движки появляются в `engines\cpu`, `engines\vulkan` и `engines\cuda` (`stable-diffusion.dll`, `sd-cli.exe`, `sd-server.exe`, `vocab_data\`). Сборка CUDA требовательна к памяти; о переменных `WAI_CUDA_CUTLASS`, `WAI_CUDA_ARCHITECTURES` и советах для машин с малым объёмом RAM см. [docs/BUILD.md](docs/BUILD.md).
-
-### 3. Соберите проект и установщик
-
-```powershell
-# На машинах с небольшим объёмом памяти: чтобы параллельные rustc/LTO не падали.
-$env:CARGO_BUILD_JOBS = '1'
-
-# Использует уже собранные движки; уберите -SkipTests, чтобы также прогнать юнит-тесты и smoke-тест.
-.\scripts\build.ps1 -Backends cpu,cuda,vulkan -SkipEngine -SkipTests
-```
-
-Скрипт проверяет инструменты, собирает workspace, раскладывает приложение в `dist\WallpaperAI\`, компилирует `installer\WallpaperAI.iss` в `dist\WallpaperAI-Setup.exe` (если доступен Inno Setup) и подписывает бинарники, когда настроен сертификат. Полезные ключи: `-SkipSign`, `-SkipInstaller`, `-SkipTests`, `-SkipSmoke`, `-DebugBuild`.
-
-Запускайте скрипт непосредственно из PowerShell (`& .\scripts\build.ps1 -Backends cpu,cuda,vulkan ...`): список бэкендов через запятую, переданный в `powershell -File`, будет разобран как одна строка.
-
-### 4. Тесты
-
-```powershell
-cargo test --workspace -j 1
-node scripts\check-themes.mjs
-```
-
-- `tests\smoke.ps1 -Profile release` запускает изолированный сквозной smoke-тест релизной сборки; ему нужны собранный движок и совместимый файл модели.
-- Проверка тем валидирует палитры, превью, контраст и названия тем в EN/RU.
-
-### 5. Обычная сборка Cargo (без упаковки)
-
-```powershell
-cargo build --release --workspace
-cargo build --release -p wallpaper-ipc --example wai-cli
-```
-
-Исполняемые файлы появятся в `target\release\`: `WallpaperAI.exe`, `WallpaperAIService.exe`, `WallpaperAIUserAgent.exe`, `WallpaperAIInferenceWorker.exe` и `examples\wai-cli.exe`. Чтобы запустить их без установки, укажите службе корень репозитория (где лежит `engines\`) и, при желании, отдельную папку данных:
-
-```powershell
-$env:WALLPAPER_AI_HOME = (Get-Location).Path
-$env:WALLPAPER_AI_DATA_DIR = Join-Path (Get-Location) "build\dev-data"
-.\target\release\WallpaperAIService.exe --console   # служба в консольном режиме
-.\target\release\WallpaperAI.exe
-```
-
-Импортируйте модель в эту папку данных (Настройки → Модели или `wai-cli import-model <path>`).
-
-### Результаты сборки
-
-| Путь | Содержимое |
-| --- | --- |
-| `dist\WallpaperAI\` | Готовая сборка: четыре исполняемых файла, `tools\wai-cli.exe`, `engines\<backend>\`, `README.md`, опциональный установщик WebView2 |
-| `dist\WallpaperAI-Setup.exe` | Подписанный установщик (при наличии Inno Setup) |
-| `target\release\` | Бинарники Cargo |
-| `engines\<backend>\` | Собранные движки инференса |
-
-### Подпись и проверка
-
-Релизные сборки подписываются Authenticode (SHA-256 с меткой времени RFC 3161), если доступен сертификат; проверить подпись можно командой:
-
-```powershell
-.\scripts\sign.ps1 -VerifyOnly -Dist
-.\scripts\sign.ps1 -VerifyOnly -Installer
-```
-
-Скрипты подписи принимают отпечаток сертификата, PFX-файл или локальный сертификат, созданный `scripts\create-signing-cert.ps1` (только для разработки). См. [docs/SIGNING.md](docs/SIGNING.md). Никогда не коммитьте сертификаты и закрытые ключи.
-
-## Технологии
-
-| Уровень | Технологии |
-| --- | --- |
-| Интерфейс | Tauri 2, Microsoft Edge WebView2, чистые HTML / CSS / ES-модули (без фреймворка, сборщика и Node в рантайме), строгий CSP только для своих скриптов |
-| Ядро и служба | Rust 2021 (workspace из 7 крейтов), Tokio, Serde, `rusqlite` со встроенным SQLite, `windows` / `windows-service`, FFI через `libloading` |
-| Инференс | `stable-diffusion.cpp`, собранный как `stable-diffusion.dll` для CPU (ggml), Vulkan и CUDA; изолированный процесс воркера; бэкенды ggml/ggml-cuda/ggml-vulkan |
-| Обработка изображений | Крейт `image` (PNG/JPEG), вписывание в рабочий стол и тайлинг с Lanczos3 |
-| Автоматизация | Служба Windows, запуск в пользовательской сессии WTS, нативные toast-уведомления, иконка в трее, автозапуск, журнал событий Windows |
-| Упаковка | Inno Setup 6, PowerShell-скрипты сборки и подписи, Authenticode + метка времени RFC 3161 |
-| Инструменты | Node.js только для `scripts/check-themes.mjs`; Python 3 только при сборке для токенизатора; `cargo test` и PowerShell smoke-тест |
 
 ## Известные ограничения
 
@@ -370,8 +180,8 @@ $env:WALLPAPER_AI_DATA_DIR = Join-Path (Get-Location) "build\dev-data"
 
 ## Лицензия
 
-Wallpaper AI распространяется под лицензией **MIT**, как указано в корневом [`Cargo.toml`](Cargo.toml).
+Wallpaper AI — **бесплатное приложение с открытым исходным кодом**, распространяется под лицензией **MIT** (указана в корневом [`Cargo.toml`](Cargo.toml)).
 
 ---
 
-<sub>Документация: [Архитектура](docs/ARCHITECTURE.md) · [Сборка](docs/BUILD.md) · [Служба](docs/SERVICE.md) · [IPC-протокол](docs/IPC_PROTOCOL.md) · [Поддержка моделей](docs/MODEL_SUPPORT.md) · [Тестирование](docs/TESTING.md) · [Подпись](docs/SIGNING.md) · [Ограничения](docs/LIMITATIONS.md)</sub>
+<sub>Документация: [Архитектура](docs/ARCHITECTURE.md) · [Сборка из исходных кодов](docs/BUILDING.ru.md) · [Служба](docs/SERVICE.md) · [IPC-протокол](docs/IPC_PROTOCOL.md) · [Поддержка моделей](docs/MODEL_SUPPORT.md) · [Тестирование](docs/TESTING.md) · [Ограничения](docs/LIMITATIONS.md)</sub>
