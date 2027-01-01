@@ -34,17 +34,6 @@ Wallpaper AI was built for people who want AI-generated wallpapers without sendi
 - **Respectful of your machine** — quiet mode, CPU core selection, a GPU VRAM cap, battery policy, run conditions and automatic preemption with pause/resume keep background generation from getting in the way.
 - **In control when you want it** — LoRA adapters, VAE selection and decode modes, CPU / Vulkan / CUDA engines, seeds, samplers and exact sizes are all exposed in the Studio.
 
-### How it works
-
-| Component | Role |
-| --- | --- |
-| `WallpaperAI.exe` | Tauri 2 + WebView2 interface. |
-| `WallpaperAIService.exe` | Windows service: job queue, scheduler, history and settings. |
-| `WallpaperAIInferenceWorker.exe` | Loads `engines\<backend>\stable-diffusion.dll` and reports progress. |
-| `WallpaperAIUserAgent.exe` | Tray menu, wallpaper and lock-screen apply, Windows notifications. |
-| `wallpaper.db` + `settings.json` | SQLite database and JSON settings in `%ProgramData%\WallpaperAI`. |
-| `engines\<backend>\` | `stable-diffusion.cpp` builds for CPU, Vulkan and CUDA. |
-
 ## Features
 
 ### Studio
@@ -159,15 +148,9 @@ The script copies `dist\WallpaperAI` to `C:\Program Files\WallpaperAI`, register
 ## Known limitations
 
 - **Windows only** — Windows 10/11 x64; there is no Linux or macOS build.
-- **Models are user-supplied** — Wallpaper AI does not bundle or auto-download model weights. Compatibility depends on the pinned `stable-diffusion.cpp` engine; single-file SD 1.x GGUF models are the best-tested path, and some checkpoints may be reported as unsupported.
+- **Models are user-supplied** — model weights are not bundled or downloaded; single-file SD 1.x GGUF models are best supported, some checkpoints may be unsupported.
 - **CPU generation is slow** — CPU works for every installation, but practical generation times require a Vulkan or CUDA GPU. The model and activation buffers must fit in available RAM/VRAM.
-- **GPU backends** — Vulkan needs a Vulkan-capable driver. The CUDA engine is built and shipped, but real CUDA kernel execution could not be exercised on the maintainer's virtualized build machine because the CUDA driver failed to initialize there; only the probe-and-fallback path (Vulkan → CPU) was verified on that machine. On a normal NVIDIA system the engine is selected directly when the probe reports a CUDA device. Explicit `Vulkan`/`CUDA` selection fails when the engine or device is missing instead of falling back; `Auto` probes devices in the signed-in user session and records the backend that actually ran.
-- **Interactive session required for GPU** — with no signed-in desktop user, GPU jobs fail with a clear message rather than silently running on CPU.
-- **Weather is not implemented yet** — the Weather page is a “coming soon” placeholder with no forecast or weather-scene features.
-- **Localization scope** — the app UI is available in English and Russian (`Auto` follows the Windows display language). Tray menus, native toasts, logs, CLI and the installer are English/system.
-- **History handoff** — “Use parameters in Studio” restores prompt, negative prompt, model, size, steps, CFG, seed, sampler and backend, but not per-generation VAE, LoRA or scheduler selections.
-- **Updates** — the in-app updater is user-initiated only and sees published, stable (non-draft, non-prerelease) GitHub Releases with a numeric tag and an attached `WallpaperAI-Setup.exe`.
-- **No cloud or remote access** — there is no account, sync or remote queue; the optional HTTP API is disabled in this build.
+- **GPU backends** — Vulkan requires a capable driver. The CUDA engine is shipped, but real CUDA kernel execution was not tested; `Auto` falls back to Vulkan/CPU. Explicit `Vulkan`/`CUDA` fails if the engine or device is missing. GPU jobs require a signed-in desktop session.
 
 ## License
 
