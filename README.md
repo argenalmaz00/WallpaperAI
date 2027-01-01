@@ -140,21 +140,10 @@ Wallpaper AI was built for people who want AI-generated wallpapers without sendi
 
 ### From GitHub Releases
 
-1. Open the [latest release](https://github.com/argenalmaz00/WallpaperAI/releases/latest) and download **`WallpaperAI-Setup.exe`** — or use the direct link: [`releases/latest/download/WallpaperAI-Setup.exe`](https://github.com/argenalmaz00/WallpaperAI/releases/latest/download/WallpaperAI-Setup.exe).
-2. Run the installer and approve the administrator prompt. It installs to `C:\Program Files\WallpaperAI`, registers and starts the `WallpaperAIService` Windows service, creates the shared data folders, registers the tray agent and background autostart for every user and creates a Start Menu shortcut (desktop icon optional).
-3. Launch **Wallpaper AI** from the Start menu.
-4. On first launch, the setup wizard offers three steps: language, model and default generation settings. Import a `.gguf`, `.safetensors` or `.ckpt` file — it is copied to `C:\ProgramData\WallpaperAI\models` and validated by loading it with the inference engine. The first working model becomes the default.
-5. Open **Studio**, write a prompt and press **Generate** (`Ctrl+Enter`).
+1. Download **[`WallpaperAI-Setup.exe`](https://github.com/argenalmaz00/WallpaperAI/releases/latest/download/WallpaperAI-Setup.exe)** (or open the [latest release](https://github.com/argenalmaz00/WallpaperAI/releases/latest)) and run it. It installs Wallpaper AI to `C:\Program Files\WallpaperAI` and registers the `WallpaperAIService` Windows service.
+2. On first launch, the setup wizard offers three steps: language, model and default generation settings. Import a `.gguf`, `.safetensors` or `.ckpt` file — it is copied to `C:\ProgramData\WallpaperAI\models` and validated by loading it with the inference engine. The first working model becomes the default.
 
 > **Models are not bundled or downloaded automatically.** Wallpaper AI ships without model weights; you provide your own compatible Stable Diffusion checkpoint or GGUF file. If you have no model yet, download one separately and import it through the wizard or **Settings → Models**.
-
-### Updating
-
-Open **Settings → About → Updates**. The app checks the repository's published GitHub Releases, shows the release notes when a newer stable version exists, and downloads `WallpaperAI-Setup.exe` only when you ask. The installer is verified (size, PE header, and SHA-256 against GitHub's digest when available) before installation. Setup is blocked while a job is running, paused or queued, or while an enabled schedule is due within 10 minutes.
-
-### Uninstalling
-
-Open **Settings → Apps → Installed apps → Wallpaper AI → Uninstall**. The uninstaller removes the program, the service, the Windows Event Log source and autostart entries. Your data in `%ProgramData%\WallpaperAI` and generated wallpapers in `Pictures\Wallpaper AI` are kept.
 
 ### Scripted install (from a source build)
 
