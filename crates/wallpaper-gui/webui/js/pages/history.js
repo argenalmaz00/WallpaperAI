@@ -43,7 +43,6 @@ register('history', {
 
     'filters.label': 'Filters',
     'filters.period': 'Period',
-    'filters.backend': 'Backend',
     'filters.all': 'All',
     'filters.active.one': '{n} filter',
     'filters.active.few': '{n} filters',
@@ -134,7 +133,6 @@ register('history', {
 
     'filters.label': 'Фильтры',
     'filters.period': 'Период',
-    'filters.backend': 'Backend',
     'filters.all': 'Все',
     'filters.active.one': '{n} фильтр',
     'filters.active.few': '{n} фильтра',
@@ -220,7 +218,6 @@ let mountSeq = 0;
 let debouncedSearch = null;
 let cardMenu = null;
 let lastPeriodHtml = '';
-let lastBackendHtml = '';
 let lastActiveHtml = '';
 let lastGallerySig = '';
 let seenIds = new Set();
@@ -274,10 +271,6 @@ function matchesPeriod(rec, period) {
   return ts >= Date.now() - days * 86_400_000;
 }
 
-function matchesBackend(rec, backend) {
-  return !backend || backend === 'all' || String(rec.backend || '').trim() === backend;
-}
-
 function historyRecords() {
   const list = getState().history;
   return Array.isArray(list) ? list : [];
@@ -285,30 +278,17 @@ function historyRecords() {
 
 function filteredRecords() {
   if (!view) return [];
-  return historyRecords().filter((rec) => matchesPeriod(rec, view.period) && matchesBackend(rec, view.backend));
-}
-
-function backendValues() {
-  const counts = new Map();
-  for (const rec of historyRecords()) {
-    const value = String(rec.backend || '').trim();
-    if (!value) continue;
-    counts.set(value, (counts.get(value) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([value]) => value);
+  return historyRecords().filter((rec) => matchesPeriod(rec, view.period));
 }
 
 function hasActiveFilters() {
-  return Boolean(view.query.trim()) || view.period !== 'all' || view.backend !== 'all';
+  return Boolean(view.query.trim()) || view.period !== 'all';
 }
 
 function activeFilterCount() {
   let n = 0;
   if (view.query.trim()) n += 1;
   if (view.period !== 'all') n += 1;
-  if (view.backend !== 'all') n += 1;
   return n;
 }
 
@@ -366,7 +346,6 @@ function mount(root, params = {}) {
   view = {
     query: String(getState().historyText || ''),
     period: 'all',
-    backend: 'all',
     thumb: clamp(Number(prefs.historyThumb) || 250, THUMB_MIN, THUMB_MAX),
   };
   debouncedSearch = debounce((value) => runSearch(value), 250);
@@ -426,10 +405,6 @@ function buildShell() {
               <span class="history-filter-label">${icon('calendar', 13)} ${esc(t('history.filters.period'))}</span>
               <div class="history-chips" data-el="periodChips"></div>
             </div>
-            <div class="history-filter-group">
-              <span class="history-filter-label">${icon('cpu', 13)} ${esc(t('history.filters.backend'))}</span>
-              <div class="history-chips" data-el="backendChips"></div>
-            </div>
           </div>
         </section>
 
@@ -451,14 +426,12 @@ function buildShell() {
     searchSpinner: page.querySelector('[data-el="searchSpinner"]'),
     active: page.querySelector('[data-el="active"]'),
     periodChips: page.querySelector('[data-el="periodChips"]'),
-    backendChips: page.querySelector('[data-el="backendChips"]'),
     range: page.querySelector('[data-el="thumb"]'),
     rangeValue: page.querySelector('[data-el="rangeValue"]'),
     empty: page.querySelector('[data-el="empty"]'),
     gallery: page.querySelector('[data-el="gallery"]'),
   };
   lastPeriodHtml = '';
-  lastBackendHtml = '';
   lastActiveHtml = '';
   lastGallerySig = '';
   els.searchInput.value = view.query;
@@ -573,15 +546,8 @@ function updateFolderButton() {
   els.folderBtn.setAttribute('aria-disabled', has ? 'false' : 'true');
 }
 
-function syncBackendFilter() {
-  if (view.backend !== 'all' && !backendValues().includes(view.backend)) {
-    view.backend = 'all';
-  }
-}
-
 function renderChrome() {
   if (!els || destroyed) return;
-  syncBackendFilter();
   renderHeader();
   renderFilters();
   renderActive();
@@ -605,10 +571,8 @@ function chipHtml(kind, value, label, count, active) {
 }
 
 function renderFilters() {
-  if (!els?.periodChips || !els?.backendChips) return;
+  if (!els?.periodChips) return;
   const records = historyRecords();
-  const backendScoped = records.filter((rec) => matchesBackend(rec, view.backend));
-  const periodScoped = records.filter((rec) => matchesPeriod(rec, view.period));
 
   const periodLabels = {
     all: t('history.filters.all'),
@@ -618,26 +582,14 @@ function renderFilters() {
   };
   const periodHtml = PERIODS.map((period) => {
     const count = period === 'all'
-      ? backendScoped.length
-      : backendScoped.filter((rec) => matchesPeriod(rec, period)).length;
+      ? records.length
+      : records.filter((rec) => matchesPeriod(rec, period)).length;
     return chipHtml('period', period, periodLabels[period], count, view.period === period);
   }).join('');
-
-  const backendHtml = [
-    chipHtml('backend', 'all', t('history.filters.all'), periodScoped.length, view.backend === 'all'),
-    ...backendValues().map((value) => {
-      const count = periodScoped.filter((rec) => String(rec.backend || '').trim() === value).length;
-      return chipHtml('backend', value, backendLabel(value), count, view.backend === value);
-    }),
-  ].join('');
 
   if (periodHtml !== lastPeriodHtml) {
     els.periodChips.innerHTML = periodHtml;
     lastPeriodHtml = periodHtml;
-  }
-  if (backendHtml !== lastBackendHtml) {
-    els.backendChips.innerHTML = backendHtml;
-    lastBackendHtml = backendHtml;
   }
 }
 
@@ -664,7 +616,6 @@ function renderActive() {
 
 function clearFilters() {
   view.period = 'all';
-  view.backend = 'all';
   view.query = '';
   if (els.searchInput) els.searchInput.value = '';
   debouncedSearch.cancel();
@@ -856,7 +807,6 @@ function onRootClick(event) {
     const kind = chip.dataset.filterKind;
     const value = chip.dataset.filterValue;
     if (kind === 'period') view.period = value;
-    else if (kind === 'backend') view.backend = value;
     renderChrome();
     renderBody();
     const next = Array.from(rootEl.querySelectorAll(`[data-filter-kind="${kind}"]`))

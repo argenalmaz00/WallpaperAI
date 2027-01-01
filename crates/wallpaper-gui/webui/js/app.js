@@ -1110,6 +1110,23 @@ function setMaximized(maximized) {
   }
 }
 
+// Editable text fields keep WebView2's native Cut/Copy/Paste/Select all menu.
+const TEXT_INPUT_TYPES = new Set([
+  'text', 'search', 'email', 'url', 'tel', 'password', 'number',
+  'date', 'month', 'week', 'time', 'datetime-local',
+]);
+function isEditableTextTarget(target) {
+  const el = target instanceof Element ? target : target?.parentElement;
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el.getAttribute('type') || 'text').trim().toLowerCase();
+    return TEXT_INPUT_TYPES.has(type);
+  }
+  return false;
+}
+
 function setupWindow() {
   document.getElementById('win-min')?.addEventListener('click', () => {
     api.windowAction('minimize').catch(() => {});
@@ -1137,11 +1154,12 @@ function setupWindow() {
       setMaximized(Boolean(res?.maximized));
     } catch { /* ignore */ }
   });
-  // Suppress WebView2's built-in browser menu everywhere (text, inputs, blank
-  // areas). Text selection and Ctrl+C/V/X/A editing keep working because only
-  // the context menu default is cancelled. The titlebar shows the native
-  // Windows window menu instead.
+  // Suppress WebView2's built-in browser menu on non-editable content (labels,
+  // blank areas, checkboxes/ranges). Editable text fields keep the native
+  // editing menu; selection and Ctrl+C/V/X/A still work elsewhere. The
+  // titlebar shows the native Windows window menu instead.
   document.addEventListener('contextmenu', (event) => {
+    if (isEditableTextTarget(event.target)) return;
     event.preventDefault();
     if (event.target?.closest?.('#titlebar')) {
       api.showSystemMenu().catch(() => {});

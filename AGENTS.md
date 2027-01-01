@@ -40,7 +40,7 @@ $env:CARGO_BUILD_JOBS='1'
 - Invoke `build.ps1` directly in PowerShell as above; passing a comma list through `powershell -File ... -Backends cpu,cuda,vulkan` is parsed as one string and fails validation.
 - Full engine rebuild is separate and slow (MSVC/CMake/Ninja required): `.\scripts\build_engine.ps1 -Backends cpu,cuda,vulkan -Jobs 2`.
 - Verify signatures: `.\scripts\sign.ps1 -VerifyOnly -Dist` and `.\scripts\sign.ps1 -VerifyOnly -Installer`. Local self-signed cert `CN=Wallpaper AI` is used here; never commit certificates/private keys. The scripts also honor `WALLPAPERAI_SIGN_THUMBPRINT` / `WALLPAPERAI_SIGN_PFX`.
-- There is no JS unit-test runner and no npm/package.json. Verify WebUI changes with `node --check`, `scripts/check-themes.mjs`, and a throwaway Playwright mock harness kept outside the repo (never commit mock servers, logs, or test artifacts).
+- There is no JS unit-test runner and no npm/package.json. Verify WebUI changes with `node --check`, `scripts/check-themes.mjs`, `scripts/check-min-window.mjs`, and a throwaway Playwright mock harness kept outside the repo (never commit mock servers, logs, or test artifacts).
 
 ## Conventions and gotchas
 
@@ -57,7 +57,7 @@ $env:CARGO_BUILD_JOBS='1'
 
 ## Releases and versioning
 
-- On code changes bump all three: workspace `version` in `Cargo.toml`, the 7 `wallpaper-*` entries in `Cargo.lock`, and `installer/WallpaperAI.iss` (`MyAppVersion "<x.y.z>"`, `VersionInfoVersion=<x.y.z>.0`). Current line is 2.11.0; next minor is 2.12.0.
+- On code changes bump all three: workspace `version` in `Cargo.toml`, the 7 `wallpaper-*` entries in `Cargo.lock`, and `installer/WallpaperAI.iss` (`MyAppVersion "<x.y.z>"`, `VersionInfoVersion=<x.y.z>.0`). Current line is 2.12.0; next minor is 2.13.0.
 - Release workflow: run tests/UI checks, signed build, verify signatures/versions, commit, push `main`, tag `v<version>`, publish GitHub Release on `argenalmaz00/WallpaperAI` with asset named exactly `WallpaperAI-Setup.exe` (the in-app updater ranks that filename first and only reads stable, non-draft releases with numeric tags). Do not publish releases unless the user asks.
 
 ## Known limitations
