@@ -3,7 +3,7 @@
 ; Expects staged files in ..\dist\WallpaperAI (created by scripts\build.ps1).
 
 #define MyAppName "Wallpaper AI"
-#define MyAppVersion "2.11.0"
+#define MyAppVersion "2.12.0"
 #define MyAppPublisher "Wallpaper AI"
 #define MyAppExeName "WallpaperAI.exe"
 #define MyServiceName "WallpaperAIService"
@@ -19,6 +19,8 @@ DefaultDirName={autopf}\WallpaperAI
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=no
+DisableWelcomePage=no
+DisableStartupPrompt=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
@@ -31,7 +33,7 @@ SetupIconFile=..\assets\wallpaperai.ico
 SetupLogging=yes
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=2.11.0.0
+VersionInfoVersion=2.12.0.0
 VersionInfoDescription=Wallpaper AI Setup
 VersionInfoProductName=Wallpaper AI
 CloseApplications=yes
@@ -105,6 +107,9 @@ Root: HKLM; Subkey: "Software\Classes\wallpaperai\shell\open\command"; ValueType
 ; make sure the Start Menu shortcut carries the AppUserModelID.
 Filename: "{app}\WallpaperAIUserAgent.exe"; Parameters: "--register-toast ""{group}\{#MyAppName}.lnk"""; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Wallpaper AI"; Flags: nowait postinstall skipifsilent
+; In-app updates run Setup with /SILENT and /WAIUPDATE=1: the wizard is skipped
+; (the progress window stays visible) and the app is started again afterwards.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser skipifnotsilent; Check: IsUpdateInstall
 
 [Code]
 const
@@ -244,6 +249,11 @@ begin
   else
     Log('WebView2 bootstrapper could not be started (error code ' + IntToStr(ResultCode) + ').');
   Result := IsWebView2Installed;
+end;
+
+function IsUpdateInstall: Boolean;
+begin
+  Result := ExpandConstant('{param:WAIUPDATE|0}') = '1';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

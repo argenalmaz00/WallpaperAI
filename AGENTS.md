@@ -57,7 +57,7 @@ $env:CARGO_BUILD_JOBS='1'
 
 ## Releases and versioning
 
-- On code changes bump all three: workspace `version` in `Cargo.toml`, the 7 `wallpaper-*` entries in `Cargo.lock`, and `installer/WallpaperAI.iss` (`MyAppVersion "<x.y.z>"`, `VersionInfoVersion=<x.y.z>.0`). Current line is 2.10.0; next minor is 2.11.0.
+- On code changes bump all three: workspace `version` in `Cargo.toml`, the 7 `wallpaper-*` entries in `Cargo.lock`, and `installer/WallpaperAI.iss` (`MyAppVersion "<x.y.z>"`, `VersionInfoVersion=<x.y.z>.0`). Current line is 2.11.0; next minor is 2.12.0.
 - Release workflow: run tests/UI checks, signed build, verify signatures/versions, commit, push `main`, tag `v<version>`, publish GitHub Release on `argenalmaz00/WallpaperAI` with asset named exactly `WallpaperAI-Setup.exe` (the in-app updater ranks that filename first and only reads stable, non-draft releases with numeric tags). Do not publish releases unless the user asks.
 
 ## Known limitations

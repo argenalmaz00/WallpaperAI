@@ -30,7 +30,12 @@ use tauri::{AppHandle, Manager, State};
 use wallpaper_core::{user_data_dir, VERSION};
 use wallpaper_ipc::{Request, Response};
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Networking::WinHttp::*;
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS,
+    RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -55,8 +60,24 @@ const MAX_ASSET_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const MAX_NOTES_CHARS: usize = 20_000;
 const USER_AGENT: &str = concat!("WallpaperAI/", env!("CARGO_PKG_VERSION"));
-/// Silent Inno Setup flags used when launching the downloaded installer.
-const INSTALLER_ARGS: &str = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
+/// Inno Setup flags for updating an existing installation: `/SILENT` skips
+/// the wizard pages while keeping the installation progress window visible,
+/// `/SP-` skips the startup prompt, `/NOCANCEL` prevents the progress window
+/// from being dismissed before completion, `/NORESTART` avoids a reboot and
+/// `/WAIUPDATE=1` tells Setup to relaunch Wallpaper AI after a successful
+/// update.
+const UPDATE_INSTALLER_ARGS: &str = "/SILENT /SP- /NOCANCEL /NORESTART /WAIUPDATE=1";
+/// No flags are passed when no existing installation is found, so Inno Setup
+/// opens its normal welcome wizard.
+const INTERACTIVE_INSTALLER_ARGS: &str = "";
+
+fn installer_args_for(existing_install: bool) -> &'static str {
+    if existing_install {
+        UPDATE_INSTALLER_ARGS
+    } else {
+        INTERACTIVE_INSTALLER_ARGS
+    }
+}
 const API_TIMEOUTS: (i32, i32, i32, i32) = (10_000, 15_000, 20_000, 25_000);
 const DOWNLOAD_TIMEOUTS: (i32, i32, i32, i32) = (10_000, 15_000, 20_000, 30_000);
 const GUARD_IPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -685,6 +706,84 @@ struct HttpStream {
 
 fn wide_null(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn registry_install_dir(root: HKEY, view: REG_ROUTINE_FLAGS, value_name: &str) -> Option<PathBuf> {
+    let subkey =
+        w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{8E9C3B2A-5D1F-4B8E-9A42-7C0E5F1D6B77}_is1");
+    let value = wide_null(value_name);
+    let flags = RRF_RT_REG_SZ | view;
+    let mut size = 0u32;
+    // SAFETY: the key/value names are NUL-terminated and the size pointer is valid.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            subkey,
+            PCWSTR(value.as_ptr()),
+            flags,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS || size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; (size as usize + 1) / 2];
+    // SAFETY: the buffer is sized from the first call and the size pointer is valid.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            subkey,
+            PCWSTR(value.as_ptr()),
+            flags,
+            None,
+            Some(buffer.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let len = buffer.iter().position(|&ch| ch == 0).unwrap_or(buffer.len());
+    let dir = String::from_utf16(&buffer[..len]).ok()?;
+    let dir = dir.trim();
+    if dir.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(dir))
+    }
+}
+
+/// Locate an existing Wallpaper AI installation created by the Inno Setup
+/// installer. Returns `None` when only a portable/dev copy is present, in which
+/// case the in-app update opens the normal welcome wizard.
+fn existing_install_exe() -> Option<PathBuf> {
+    const ROOTS: [(HKEY, REG_ROUTINE_FLAGS); 4] = [
+        (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6464KEY),
+        (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY),
+        (HKEY_CURRENT_USER, RRF_SUBKEY_WOW6464KEY),
+        (HKEY_CURRENT_USER, RRF_SUBKEY_WOW6432KEY),
+    ];
+    for (root, view) in ROOTS {
+        for value_name in ["InstallLocation", "Inno Setup: App Path"] {
+            if let Some(dir) = registry_install_dir(root, view, value_name) {
+                let exe = dir.join("WallpaperAI.exe");
+                if exe.is_file() {
+                    return Some(exe);
+                }
+            }
+        }
+    }
+    for var in ["ProgramFiles", "ProgramW6432"] {
+        if let Some(dir) = std::env::var_os(var) {
+            let exe = PathBuf::from(dir).join("WallpaperAI").join("WallpaperAI.exe");
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
 }
 
 fn open_https(
@@ -1599,14 +1698,15 @@ fn install_failure(code: &str) -> Value {
     json!({ "installed": false, "error": code })
 }
 
-/// Launch the downloaded installer elevated (UAC) with silent flags. Uses
-/// `ShellExecuteW "runas"` because the Inno Setup installer requires
-/// administrator rights; `Command::spawn` would fail with
-/// `ERROR_ELEVATION_REQUIRED` when the GUI runs unelevated.
-fn launch_installer_elevated(path: &Path, dir: &Path) -> Result<(), &'static str> {
+/// Launch the downloaded installer elevated (UAC). Uses `ShellExecuteW
+/// "runas"` because the Inno Setup installer requires administrator rights;
+/// `Command::spawn` would fail with `ERROR_ELEVATION_REQUIRED` when the GUI
+/// runs unelevated. `args` selects between the visible-progress update mode
+/// and the normal welcome wizard.
+fn launch_installer_elevated(path: &Path, dir: &Path, args: &str) -> Result<(), &'static str> {
     let verb = wide_null("runas");
     let file = wide_null(&path.to_string_lossy());
-    let params = wide_null(INSTALLER_ARGS);
+    let params = wide_null(args);
     let cwd = wide_null(&dir.to_string_lossy());
     // SAFETY: all strings are NUL-terminated and live across the call.
     let result = unsafe {
@@ -1731,9 +1831,25 @@ pub async fn update_install(app: AppHandle, manager: State<'_, UpdateManager>) -
         }));
     }
 
-    match launch_installer_elevated(&path, &mgr.dir) {
+    let installer_mode = if let Some(exe) = existing_install_exe() {
+        tracing::info!(
+            "Existing Wallpaper AI installation found at {}; showing installer progress",
+            exe.display()
+        );
+        "update"
+    } else {
+        tracing::info!(
+            "No existing Wallpaper AI installation found; opening the installer welcome wizard"
+        );
+        "welcome"
+    };
+    let installer_args = installer_args_for(installer_mode == "update");
+    match launch_installer_elevated(&path, &mgr.dir, installer_args) {
         Ok(()) => {
-            tracing::info!("Update installer launched: {}", path.display());
+            tracing::info!(
+                "Update installer launched (mode={installer_mode}, args={installer_args:?}): {}",
+                path.display()
+            );
             let app_for_exit = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Some(state) = app_for_exit.try_state::<crate::AppState>() {
@@ -1748,7 +1864,7 @@ pub async fn update_install(app: AppHandle, manager: State<'_, UpdateManager>) -
                 crate::release_memory(crate::RELEASE_MEMORY_TIMEOUT).await;
                 app_for_exit.exit(0);
             });
-            Ok(json!({ "installed": true }))
+            Ok(json!({ "installed": true, "mode": installer_mode }))
         }
         Err(code) => {
             tracing::warn!("Failed to launch update installer: {code}");
@@ -2389,5 +2505,18 @@ mod tests {
         };
         let result = download_installer(&temp.0, &release, &asset, &cancel, &|_, _| {});
         assert!(matches!(result, Err(FetchError::InvalidUrl(_))));
+    }
+
+    #[test]
+    fn installer_args_show_progress_for_updates_and_welcome_wizard_otherwise() {
+        let update = installer_args_for(true);
+        assert!(update.contains("/SILENT"));
+        assert!(!update.contains("/VERYSILENT"));
+        assert!(update.contains("/SP-"));
+        assert!(update.contains("/NOCANCEL"));
+        assert!(update.contains("/NORESTART"));
+        assert!(update.contains("/WAIUPDATE=1"));
+        assert!(!update.contains("/SUPPRESSMSGBOXES"));
+        assert_eq!(installer_args_for(false), "");
     }
 }

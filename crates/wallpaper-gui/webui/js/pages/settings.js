@@ -777,12 +777,13 @@ register('settings', {
     updatesDownloaded: 'Update {version} is downloaded and verified.',
     updatesInstall: 'Install update',
     updatesInstalling: 'Launching installer…',
-    updatesInstallStarted: 'The installer has started. Wallpaper AI will close and installation will continue automatically.',
+    updatesInstallStarted: 'The installer window is open with installation progress. Wallpaper AI will close during the update and start again when installation finishes.',
+    updatesInstallWizardStarted: 'No existing Wallpaper AI installation was found, so the installer welcome wizard is open. Follow its steps to install the app.',
     updatesDelete: 'Delete update',
     updatesDeleteTitle: 'Delete the downloaded update?',
     updatesDeleteMessage: 'The installer file will be removed. You can download it again later.',
     updatesInstallTitle: 'Install update {version}?',
-    updatesInstallMessage: 'Wallpaper AI will close and launch the installer. Installation is not allowed while an image is being generated or within 10 minutes of a scheduled run.',
+    updatesInstallMessage: 'Wallpaper AI will close and launch the installer. An existing installation is updated automatically in a visible progress window; if no installation is found, the installer opens its welcome wizard. Installation is not allowed while an image is being generated or within 10 minutes of a scheduled run.',
     updatesDownloadErrorNetwork: 'Could not download the update: network error.',
     updatesDownloadErrorChecksum: 'The downloaded file failed the checksum check. Download it again.',
     updatesDownloadErrorSize: 'The downloaded file size does not match the expected size.',
@@ -986,12 +987,13 @@ register('settings', {
     updatesDownloaded: 'Обновление {version} загружено и проверено.',
     updatesInstall: 'Установить обновление',
     updatesInstalling: 'Запуск установщика…',
-    updatesInstallStarted: 'Установщик запущен. Wallpaper AI закроется, установка продолжится автоматически.',
+    updatesInstallStarted: 'Открыто окно установщика с ходом установки. Wallpaper AI закроется на время обновления и снова запустится после его завершения.',
+    updatesInstallWizardStarted: 'Установленная копия Wallpaper AI не найдена, поэтому открыт мастер приветствия установщика. Следуйте его шагам, чтобы установить приложение.',
     updatesDelete: 'Удалить обновление',
     updatesDeleteTitle: 'Удалить скачанное обновление?',
     updatesDeleteMessage: 'Установочный файл будет удалён. Его можно будет скачать снова.',
     updatesInstallTitle: 'Установить обновление {version}?',
-    updatesInstallMessage: 'Wallpaper AI закроется и запустит установщик. Установка недоступна во время генерации изображения и менее чем за 10 минут до запуска расписания.',
+    updatesInstallMessage: 'Wallpaper AI закроется и запустит установщик. Существующая установка обновляется автоматически в видимом окне с прогрессом; если установка не найдена, откроется мастер приветствия установщика. Установка недоступна во время генерации изображения и менее чем за 10 минут до запуска расписания.',
     updatesDownloadErrorNetwork: 'Не удалось скачать обновление: ошибка сети.',
     updatesDownloadErrorChecksum: 'Скачанный файл не прошёл проверку контрольной суммы. Скачайте обновление заново.',
     updatesDownloadErrorSize: 'Размер скачанного файла не совпадает с ожидаемым.',
@@ -1639,6 +1641,7 @@ export default {
     let updateAction = '';
     let updateInstallResult = null;
     let updateInstallStarted = false;
+    let updateInstallMode = '';
     let updateActionError = '';
 
     /* --------------------------- Small HTML helpers ------------------------- */
@@ -2888,7 +2891,8 @@ export default {
       }
 
       if (updateInstallStarted) {
-        parts.push(`<div class="set-update-line is-ok">${icon('circle-check', 15)}<span>${esc(t('settings.updatesInstallStarted'))}</span></div>`);
+        const startedText = t(updateInstallMode === 'welcome' ? 'settings.updatesInstallWizardStarted' : 'settings.updatesInstallStarted');
+        parts.push(`<div class="set-update-line is-ok">${icon('circle-check', 15)}<span>${esc(startedText)}</span></div>`);
       } else if (updateInstallResult) {
         const blocked = updateInstallResult.error === 'blocked';
         const text = blocked ? updateBlockedText(updateInstallResult) : updateInstallErrorText(updateInstallResult);
@@ -3049,6 +3053,7 @@ export default {
         updateAction = '';
         if (result && result.installed) {
           updateInstallStarted = true;
+          updateInstallMode = (result.mode === 'welcome') ? 'welcome' : 'update';
         } else {
           updateInstallResult = (result && typeof result === 'object') ? result : { installed: false, error: 'launch_failed' };
         }

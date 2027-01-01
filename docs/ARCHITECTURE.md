@@ -515,9 +515,15 @@ inference, or cloud API is part of the product.
   the file, asks the service `UPDATE_INSTALL_GUARD { lock: true }` (refused
   during generation/queue or when an enabled schedule is due or runs within 10
   minutes; the concrete reason is shown and the file is kept for retry), then
-  launches the installer via `ShellExecuteW("runas")` with
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, releases model memory and exits.
-  On launch failure the GUI calls `CANCEL_UPDATE_INSTALL` and stays open.
+  launches the installer via `ShellExecuteW("runas")`. If an existing
+  Wallpaper AI installation is found (Inno Setup uninstall key or
+  `%ProgramFiles%\WallpaperAI\WallpaperAI.exe`), it passes
+  `/SILENT /SP- /NOCANCEL /NORESTART /WAIUPDATE=1`: the wizard pages are
+  skipped, but the installation progress window stays visible, errors are not
+  suppressed and the installer relaunches the app after a successful update.
+  When no existing installation is found, no flags are passed and the normal
+  installer welcome wizard opens. The GUI releases model memory and exits;
+  on launch failure it calls `CANCEL_UPDATE_INSTALL` and stays open.
 - **History retention**: `Settings.history_limit` (default 100, `0` =
   unlimited, sanitized to `0..=100000`) caps retained history.
   `Db::prune_history(keep)` removes rows beyond the newest `keep` ordered by
