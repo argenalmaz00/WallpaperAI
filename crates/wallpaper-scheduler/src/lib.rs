@@ -185,6 +185,19 @@ pub fn pick_schedule_prompt(
     hemisphere: &str,
     rng: &mut impl Rng,
 ) -> PromptPick {
+    pick_schedule_prompt_with_override(schedule, hemisphere, "auto", rng)
+}
+
+/// Like [`pick_schedule_prompt`], but also honours the global season override
+/// (`auto` / `spring` / `summer` / `autumn` / `winter`) when a seasonal
+/// schedule uses the automatic season. An explicit per-schedule season always
+/// wins over the global override.
+pub fn pick_schedule_prompt_with_override(
+    schedule: &Schedule,
+    hemisphere: &str,
+    season_override: &str,
+    rng: &mut impl Rng,
+) -> PromptPick {
     let params = &schedule.params;
     let candidates: Vec<_> = params
         .prompt_list
@@ -198,10 +211,15 @@ pub fn pick_schedule_prompt(
         };
     }
     if schedule.mode == "seasonal" && schedule.prompt.trim().is_empty() {
-        let season = match params.season.as_str() {
-            "spring" | "summer" | "autumn" | "winter" => params.season.clone(),
-            _ => current_season(Local::now().date_naive()).0.to_string(),
+        let fixed = |value: &str| match value.trim().to_ascii_lowercase().as_str() {
+            "spring" | "summer" | "autumn" | "winter" => {
+                Some(value.trim().to_ascii_lowercase())
+            }
+            _ => None,
         };
+        let season = fixed(&params.season)
+            .or_else(|| fixed(season_override))
+            .unwrap_or_else(|| current_season(Local::now().date_naive()).0.to_string());
         return PromptPick {
             prompt: seasonal_prompt(&season, hemisphere).to_string(),
             negative_prompt: String::new(),
@@ -522,6 +540,23 @@ mod tests {
             seasonal_prompt("winter", "north"),
             seasonal_prompt("winter", "south")
         );
+    }
+
+    #[test]
+    fn seasonal_auto_uses_global_override_but_explicit_schedule_season_wins() {
+        let mut rng = rand::thread_rng();
+        let mut s = schedule("seasonal");
+        s.prompt.clear();
+        s.params.season = "auto".into();
+        let pick = pick_schedule_prompt_with_override(&s, "north", "winter", &mut rng);
+        assert_eq!(pick.prompt, seasonal_prompt("winter", "north"));
+        let pick_south = pick_schedule_prompt_with_override(&s, "south", "autumn", &mut rng);
+        assert_eq!(pick_south.prompt, seasonal_prompt("autumn", "south"));
+
+        // Explicit schedule season beats the global override.
+        s.params.season = "summer".into();
+        let pick = pick_schedule_prompt_with_override(&s, "north", "winter", &mut rng);
+        assert_eq!(pick.prompt, seasonal_prompt("summer", "north"));
     }
 
     fn ok_input() -> ConditionInput {

@@ -116,7 +116,13 @@ const serverMessages = {
 export function translateServerMessage(message) {
   const text = String(message ?? '');
   const lang = document.documentElement.lang === 'ru' ? 'ru' : 'en';
-  if (lang === 'ru' && serverMessages.ru[text]) return serverMessages.ru[text];
+  if (lang !== 'ru') return text;
+  if (serverMessages.ru[text]) return serverMessages.ru[text];
+  // Dynamic "Continue anyway" resource refusals from the service.
+  let m = text.match(/^Cannot continue the paused job: critical free RAM: (\d+) MB available, below the (\d+) MB critical threshold\. Close memory-heavy applications and try again\.$/);
+  if (m) return `Нельзя продолжить задачу: свободной RAM ${m[1]} МБ — меньше критических ${m[2]} МБ. Закройте требовательные к памяти программы и попробуйте снова.`;
+  m = text.match(/^Cannot continue the paused job: free RAM (\d+) MB is below the (\d+) MB limit\. Close memory-heavy applications and try again\.$/);
+  if (m) return `Нельзя продолжить задачу: свободной RAM ${m[1]} МБ — меньше лимита ${m[2]} МБ. Закройте требовательные к памяти программы и попробуйте снова.`;
   return text;
 }
 
@@ -157,6 +163,14 @@ export const saveImage = (source, suggested, title = null) => invoke('save_image
 export const copyText = (text) => invoke('copy_text', { text });
 export const copyImage = (path) => invoke('copy_image', { path });
 export const openPath = (path, reveal = false) => invoke('open_path', { path, reveal });
+
+/* --------------------------- Application updates -------------------------- */
+export const updateStatus = () => invoke('update_status');
+export const updateCheck = () => invoke('update_check');
+export const updateDownload = () => invoke('update_download');
+export const updateCancelDownload = () => invoke('update_cancel_download');
+export const updateDiscard = () => invoke('update_discard');
+export const updateInstall = () => invoke('update_install');
 
 export function systemLanguage() {
   const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'en';

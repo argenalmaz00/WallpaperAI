@@ -38,6 +38,10 @@ pub enum Request {
         priority: Option<i32>,
     },
     CancelGeneration { job_id: String },
+    /// Continue a paused background job anyway, bypassing all non-resource
+    /// waiting conditions (user activity, battery, scheduler pause, external
+    /// CPU/GPU load, soft RAM limit) while keeping hard memory safety guards.
+    ContinueJob { job_id: String },
     RetryJob { job_id: String },
     RemoveJob { job_id: String },
     GetJobs {
@@ -106,6 +110,19 @@ pub enum Request {
         #[serde(default)]
         loras: Vec<LoraRef>,
     },
+    /// Check whether a downloaded application update may be installed right
+    /// now (no active/queued generation, no enabled schedule due within 10
+    /// minutes). With `lock: true` and an allowed result the service also
+    /// blocks new jobs and schedule runs until `CANCEL_UPDATE_INSTALL` or the
+    /// lock expires, closing the race between the check and the installer
+    /// launch. Responds with `Response::UpdateInstallGuard`.
+    UpdateInstallGuard {
+        #[serde(default)]
+        lock: bool,
+    },
+    /// Release a lock taken by `UPDATE_INSTALL_GUARD { lock: true }` (used when
+    /// the installer process could not be started).
+    CancelUpdateInstall,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -139,6 +156,7 @@ pub enum Response {
     Monitors { monitors: Vec<MonitorInfo> },
     ProbeResult { ok: bool, model_name: String, message: String },
     Loras { loras: Vec<LoraRecord>, loras_dir: String },
+    UpdateInstallGuard { guard: UpdateInstallGuard },
     Error { code: String, message: String },
 }
 
@@ -233,6 +251,18 @@ mod tests {
     }
 
     #[test]
+    fn continue_job_request_roundtrips() {
+        let req: Request = serde_json::from_str(
+            r#"{"cmd":"CONTINUE_JOB","job_id":"job-1"}"#,
+        )
+        .unwrap();
+        assert!(matches!(req, Request::ContinueJob { job_id } if job_id == "job-1"));
+        let json = serde_json::to_string(&Request::ContinueJob { job_id: "job-1".into() })
+            .unwrap();
+        assert_eq!(json, r#"{"cmd":"CONTINUE_JOB","job_id":"job-1"}"#);
+    }
+
+    #[test]
     fn agent_actions_defaults_notification_language_for_older_payloads() {
         let resp: Response = serde_json::from_str(
             r#"{"kind":"AGENT_ACTIONS","actions":[],"scheduler_paused":false}"#,
@@ -265,5 +295,41 @@ mod tests {
             }
             other => panic!("unexpected response: {other:?}"),
         }
+    }
+
+    #[test]
+    fn update_install_guard_request_and_response_roundtrip() {
+        let check: Request = serde_json::from_str(r#"{"cmd":"UPDATE_INSTALL_GUARD"}"#).unwrap();
+        assert!(matches!(check, Request::UpdateInstallGuard { lock: false }));
+        let prepared: Request =
+            serde_json::from_str(r#"{"cmd":"UPDATE_INSTALL_GUARD","lock":true}"#).unwrap();
+        assert!(matches!(prepared, Request::UpdateInstallGuard { lock: true }));
+        let cancel: Request = serde_json::from_str(r#"{"cmd":"CANCEL_UPDATE_INSTALL"}"#).unwrap();
+        assert!(matches!(cancel, Request::CancelUpdateInstall));
+
+        let resp = Response::UpdateInstallGuard {
+            guard: UpdateInstallGuard {
+                allowed: false,
+                reason: "schedule".into(),
+                minutes_until_run: Some(7),
+                detail: "Morning".into(),
+            },
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        let back: Response = serde_json::from_str(&json).unwrap();
+        match back {
+            Response::UpdateInstallGuard { guard } => {
+                assert!(!guard.allowed);
+                assert_eq!(guard.reason, "schedule");
+                assert_eq!(guard.minutes_until_run, Some(7));
+                assert_eq!(guard.detail, "Morning");
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        // Defaults keep older/minimal payloads parseable.
+        let minimal: Response =
+            serde_json::from_str(r#"{"kind":"UPDATE_INSTALL_GUARD","guard":{"allowed":true,"reason":""}}"#)
+                .unwrap();
+        assert!(matches!(minimal, Response::UpdateInstallGuard { guard } if guard.allowed && guard.minutes_until_run.is_none()));
     }
 }

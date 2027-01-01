@@ -7,7 +7,7 @@ import * as api from '../api.js';
 import * as actions from '../actions.js';
 import * as ui from '../ui.js';
 import { createSelect, switchHtml, toggleSwitch } from '../components.js';
-import { esc, fmtBytes, fmtDateTime, parseNum, parseIntStrict, basename } from '../format.js';
+import { esc, fmtBytes, fmtDateTime, parseNum, parseIntStrict, basename, effectiveSeason } from '../format.js';
 import { icon, brandTile } from '../icons.js';
 import { navigate } from '../router.js';
 
@@ -72,6 +72,18 @@ register('settings', {
     lightDesc: 'Warm paper and soft ink',
     dark: 'Dark',
     darkDesc: 'Deep ink, easy on the eyes',
+    sepia: 'Sepia',
+    sepiaDesc: 'Warm parchment and espresso ink',
+    rose: 'Rose',
+    roseDesc: 'Blush paper and berry accents',
+    slate: 'Slate',
+    slateDesc: 'Crisp cool neutrals and clean blue',
+    forest: 'Forest',
+    forestDesc: 'Deep pine with mint light',
+    ocean: 'Ocean',
+    oceanDesc: 'Midnight blue and clear cyan',
+    aurora: 'Aurora',
+    auroraDesc: 'Polar night with violet-green glow',
     previewNote: 'Theme changes preview instantly. Leave the page without saving and the saved theme is restored.',
 
     // Models
@@ -223,6 +235,18 @@ register('settings', {
     lightDesc: 'Тёплая бумага и мягкие тени',
     dark: 'Тёмная',
     darkDesc: 'Глубокий графит, бережёт глаза',
+    sepia: 'Сепия',
+    sepiaDesc: 'Тёплый пергамент и кофейные чернила',
+    rose: 'Розовый закат',
+    roseDesc: 'Румяная бумага и ягодные акценты',
+    slate: 'Контраст',
+    slateDesc: 'Чёткий нейтральный стиль и чистый синий',
+    forest: 'Лес',
+    forestDesc: 'Глубокий хвойный сумрак и мятный свет',
+    ocean: 'Океан',
+    oceanDesc: 'Полночная синева и ясный циан',
+    aurora: 'Сияние',
+    auroraDesc: 'Полярная ночь и сиренево-мятное сияние',
     previewNote: 'Тема применяется сразу для предпросмотра. Если уйти со страницы без сохранения, вернётся сохранённая тема.',
 
     // Models
@@ -707,6 +731,7 @@ register('settings', {
     seasonOverride: 'Season override',
     seasonTip: 'Force a season for seasonal schedules regardless of today’s date.',
     seasonHint: 'Auto follows the calendar and hemisphere.',
+    seasonHintNow: 'Currently: {season}.',
     seasonForcedHint: 'Seasonal schedules always use this season.',
     httpTitle: 'Local HTTP API',
     httpSub: 'Optional automation interface.',
@@ -725,6 +750,66 @@ register('settings', {
     copyright: '© {year} Wallpaper AI. All rights reserved.',
     tagline: 'Made for Windows',
     serviceName: 'Service: {name}',
+
+    // Updates (About)
+    updatesTitle: 'Application updates',
+    updatesSub: 'Downloads and installs new versions from GitHub releases.',
+    updatesNever: 'Click “Check for updates” to look for a new version on GitHub.',
+    updatesCheck: 'Check for updates',
+    updatesChecking: 'Checking for updates…',
+    updatesUpToDate: 'You have the latest version.',
+    updatesAvailable: 'Update {version} is available',
+    updatesNoRelease: 'No published updates yet.',
+    updatesErrorNetwork: 'Could not check for updates: no connection to GitHub.',
+    updatesErrorRateLimited: 'GitHub temporarily limited requests. Please try again later.',
+    updatesErrorNotFound: 'Releases were not found (the repository is unavailable or private).',
+    updatesErrorHttp: 'GitHub returned an error. Please try again later.',
+    updatesErrorBadResponse: 'Could not read the GitHub response.',
+    updatesErrorGeneric: 'Could not check for updates.',
+    updatesPublished: 'Published: {date}',
+    updatesSize: 'Installer size: {size}',
+    updatesNotes: 'What’s new',
+    updatesNoAsset: 'This release has no Windows installer (.exe) file.',
+    updatesDownload: 'Download update',
+    updatesDownloading: 'Downloading… {percent}% ({done} of {total})',
+    updatesCancelDownload: 'Cancel download',
+    updatesCancelling: 'Cancelling…',
+    updatesDownloaded: 'Update {version} is downloaded and verified.',
+    updatesInstall: 'Install update',
+    updatesInstalling: 'Launching installer…',
+    updatesInstallStarted: 'The installer has started. Wallpaper AI will close and installation will continue automatically.',
+    updatesDelete: 'Delete update',
+    updatesDeleteTitle: 'Delete the downloaded update?',
+    updatesDeleteMessage: 'The installer file will be removed. You can download it again later.',
+    updatesInstallTitle: 'Install update {version}?',
+    updatesInstallMessage: 'Wallpaper AI will close and launch the installer. Installation is not allowed while an image is being generated or within 10 minutes of a scheduled run.',
+    updatesDownloadErrorNetwork: 'Could not download the update: network error.',
+    updatesDownloadErrorChecksum: 'The downloaded file failed the checksum check. Download it again.',
+    updatesDownloadErrorSize: 'The downloaded file size does not match the expected size.',
+    updatesDownloadErrorNotInstaller: 'The downloaded file is not a Windows installer.',
+    updatesDownloadErrorTooLarge: 'The update file is too large.',
+    updatesDownloadErrorNoAsset: 'This release has no Windows installer (.exe) file.',
+    updatesDownloadErrorNoUpdate: 'No newer version is available to download.',
+    updatesDownloadErrorBusy: 'The update cannot be deleted while downloading or installing.',
+    updatesDownloadErrorGeneric: 'Could not download the update.',
+    updatesBlockedGeneration: 'Installation is unavailable: an image is being generated. Wait for it to finish or stop the job.',
+    updatesBlockedQueue: 'Installation is unavailable: generation jobs are queued ({count}). Wait for them to finish.',
+    updatesBlockedSchedule: 'Installation is unavailable: the next scheduled run “{name}” starts in {minutes} min (less than 10 minutes).',
+    updatesBlockedScheduleDue: 'Installation is unavailable: the scheduled run “{name}” is due now. Wait for it to finish.',
+    updatesBlockedScheduleIdle: 'Installation is unavailable: the idle schedule “{name}” is enabled.',
+    updatesBlockedGeneric: 'Installation is not available right now.',
+    updatesErrNotDownloaded: 'The update has not been downloaded yet.',
+    updatesErrServiceUnavailable: 'The Wallpaper AI service is unavailable, so installation cannot be checked. Please try again later.',
+    updatesErrFileMissing: 'The downloaded installer file is missing. Download the update again.',
+    updatesErrCorrupt: 'The downloaded file is damaged. Delete it and download the update again.',
+    updatesErrChecksum: 'The downloaded file checksum does not match. Download the update again.',
+    updatesErrNotInstaller: 'The downloaded file is not a Windows installer.',
+    updatesErrSizeMismatch: 'The downloaded file size does not match.',
+    updatesErrElevationCancelled: 'The installer launch was cancelled (administrator confirmation is required).',
+    updatesErrLaunchFailed: 'Could not launch the installer.',
+    updatesErrBusy: 'An update operation is already in progress.',
+    updatesErrDownloading: 'Wait for the download to finish.',
+    updatesErrGeneric: 'Could not install the update.',
 
     // Validation
     errTitle: 'Check the highlighted fields',
@@ -855,6 +940,7 @@ register('settings', {
     seasonOverride: 'Переопределение сезона',
     seasonTip: 'Принудительно выбрать сезон для сезонных расписаний независимо от текущей даты.',
     seasonHint: '«Авто» следует календарю и полушарию.',
+    seasonHintNow: 'Сейчас: {season}.',
     seasonForcedHint: 'Сезонные расписания всегда используют этот сезон.',
     httpTitle: 'Локальный HTTP API',
     httpSub: 'Необязательный интерфейс автоматизации.',
@@ -873,6 +959,66 @@ register('settings', {
     copyright: '© {year} Wallpaper AI. Все права защищены.',
     tagline: 'Сделано для Windows',
     serviceName: 'Служба: {name}',
+
+    // Updates (About)
+    updatesTitle: 'Обновления приложения',
+    updatesSub: 'Загрузка и установка новых версий из релизов GitHub.',
+    updatesNever: 'Нажмите «Проверить обновления», чтобы узнать о новой версии на GitHub.',
+    updatesCheck: 'Проверить обновления',
+    updatesChecking: 'Проверка обновлений…',
+    updatesUpToDate: 'У вас установлена последняя версия.',
+    updatesAvailable: 'Доступно обновление {version}',
+    updatesNoRelease: 'Опубликованных обновлений пока нет.',
+    updatesErrorNetwork: 'Не удалось проверить обновления: нет соединения с GitHub.',
+    updatesErrorRateLimited: 'GitHub временно ограничил запросы. Попробуйте позже.',
+    updatesErrorNotFound: 'Релизы не найдены (репозиторий недоступен или закрыт).',
+    updatesErrorHttp: 'GitHub вернул ошибку. Попробуйте позже.',
+    updatesErrorBadResponse: 'Не удалось разобрать ответ GitHub.',
+    updatesErrorGeneric: 'Не удалось проверить обновления.',
+    updatesPublished: 'Опубликовано: {date}',
+    updatesSize: 'Размер установщика: {size}',
+    updatesNotes: 'Что нового',
+    updatesNoAsset: 'В этом релизе нет установочного файла Windows (.exe).',
+    updatesDownload: 'Скачать обновление',
+    updatesDownloading: 'Загрузка… {percent}% ({done} из {total})',
+    updatesCancelDownload: 'Отменить загрузку',
+    updatesCancelling: 'Отмена…',
+    updatesDownloaded: 'Обновление {version} загружено и проверено.',
+    updatesInstall: 'Установить обновление',
+    updatesInstalling: 'Запуск установщика…',
+    updatesInstallStarted: 'Установщик запущен. Wallpaper AI закроется, установка продолжится автоматически.',
+    updatesDelete: 'Удалить обновление',
+    updatesDeleteTitle: 'Удалить скачанное обновление?',
+    updatesDeleteMessage: 'Установочный файл будет удалён. Его можно будет скачать снова.',
+    updatesInstallTitle: 'Установить обновление {version}?',
+    updatesInstallMessage: 'Wallpaper AI закроется и запустит установщик. Установка недоступна во время генерации изображения и менее чем за 10 минут до запуска расписания.',
+    updatesDownloadErrorNetwork: 'Не удалось скачать обновление: ошибка сети.',
+    updatesDownloadErrorChecksum: 'Скачанный файл не прошёл проверку контрольной суммы. Скачайте обновление заново.',
+    updatesDownloadErrorSize: 'Размер скачанного файла не совпадает с ожидаемым.',
+    updatesDownloadErrorNotInstaller: 'Скачанный файл не является установщиком Windows.',
+    updatesDownloadErrorTooLarge: 'Файл обновления слишком большой.',
+    updatesDownloadErrorNoAsset: 'В этом релизе нет установочного файла Windows (.exe).',
+    updatesDownloadErrorNoUpdate: 'Нет новой версии для загрузки.',
+    updatesDownloadErrorBusy: 'Обновление нельзя удалить во время загрузки или установки.',
+    updatesDownloadErrorGeneric: 'Не удалось скачать обновление.',
+    updatesBlockedGeneration: 'Установка недоступна: идёт генерация изображения. Дождитесь завершения или остановите задачу.',
+    updatesBlockedQueue: 'Установка недоступна: в очереди есть задания ({count}). Дождитесь их завершения.',
+    updatesBlockedSchedule: 'Установка недоступна: следующее расписание «{name}» запустится через {minutes} мин (менее 10 минут).',
+    updatesBlockedScheduleDue: 'Установка недоступна: расписание «{name}» должно запуститься сейчас. Дождитесь его выполнения.',
+    updatesBlockedScheduleIdle: 'Установка недоступна: включено расписание ожидания простоя «{name}».',
+    updatesBlockedGeneric: 'Установка сейчас недоступна.',
+    updatesErrNotDownloaded: 'Обновление ещё не скачано.',
+    updatesErrServiceUnavailable: 'Служба Wallpaper AI недоступна, поэтому не удалось проверить возможность установки. Попробуйте позже.',
+    updatesErrFileMissing: 'Скачанный установочный файл не найден. Скачайте обновление заново.',
+    updatesErrCorrupt: 'Скачанный файл повреждён. Удалите его и скачайте обновление заново.',
+    updatesErrChecksum: 'Контрольная сумма скачанного файла не совпала. Скачайте обновление заново.',
+    updatesErrNotInstaller: 'Скачанный файл не является установщиком Windows.',
+    updatesErrSizeMismatch: 'Размер скачанного файла не совпадает.',
+    updatesErrElevationCancelled: 'Запуск установщика отменён (требуется подтверждение администратора).',
+    updatesErrLaunchFailed: 'Не удалось запустить установщик.',
+    updatesErrBusy: 'Операция с обновлением уже выполняется.',
+    updatesErrDownloading: 'Дождитесь окончания загрузки.',
+    updatesErrGeneric: 'Не удалось установить обновление.',
 
     // Validation
     errTitle: 'Проверьте выделенные поля',
@@ -911,7 +1057,8 @@ const SAMPLERS = ['euler', 'euler_a', 'heun', 'dpm2', 'dpm++2s_a', 'dpm++2m', 'd
 const SCHEDULERS = ['discrete', 'karras', 'exponential', 'ays', 'gits', 'sgm_uniform', 'simple', 'normal', 'ddim_uniform', 'beta', 'kl_optimal'];
 const FITS = ['fill', 'fit', 'stretch', 'center', 'tile', 'span'];
 const BACKENDS = ['auto', 'cpu', 'cuda', 'vulkan'];
-const THEMES = ['system', 'light', 'dark'];
+const THEMES = ['system', 'light', 'dark', 'sepia', 'rose', 'slate', 'forest', 'ocean', 'aurora'];
+const DARK_MOCKS = new Set(['dark', 'forest', 'ocean', 'aurora']);
 const LANGUAGES = ['auto', 'en', 'ru'];
 const SEASONS = ['auto', 'spring', 'summer', 'autumn', 'winter'];
 const HEMISPHERES = ['north', 'south'];
@@ -1377,11 +1524,27 @@ function hemisphereOptions() {
   ];
 }
 
-function seasonOptions() {
+/** Localized lowercase season name for parenthetical labels like «Авто (зима)». */
+function seasonNameLower(season) {
+  return String(t(`common.season.${season}`)).toLowerCase();
+}
+
+/** Label for the Auto option with the currently effective season, e.g. "Auto (winter)". */
+function seasonAutoLabel(hemisphere = 'north', now = new Date()) {
+  return t('common.season.autoWith', { season: seasonNameLower(effectiveSeason(hemisphere, now)) });
+}
+
+/** Hint naming the currently effective season for the selected hemisphere. */
+function seasonHintText(hemisphere = 'north', now = new Date()) {
+  const season = seasonNameLower(effectiveSeason(hemisphere, now));
+  return `${t('settings.seasonHint')} ${t('settings.seasonHintNow', { season })}`;
+}
+
+function seasonOptions(hemisphere = 'north', now = new Date()) {
   return SEASONS.map((s) => ({
     value: s,
-    label: t(`common.season.${s}`),
-    hint: s === 'auto' ? t('settings.seasonHint') : t('settings.seasonForcedHint'),
+    label: s === 'auto' ? seasonAutoLabel(hemisphere, now) : t(`common.season.${s}`),
+    hint: s === 'auto' ? seasonHintText(hemisphere, now) : t('settings.seasonForcedHint'),
   }));
 }
 
@@ -1469,6 +1632,14 @@ export default {
     let lastDirty = false;
     let lastSaveUiKey = '';
     const lastSigs = { models: '', loras: '', devices: '', monitors: '', aboutVersion: '' };
+    // Application update state lives in the GUI backend; this page only polls
+    // it while a check or a download is running.
+    let updateState = null;
+    let updatePoll = null;
+    let updateAction = '';
+    let updateInstallResult = null;
+    let updateInstallStarted = false;
+    let updateActionError = '';
 
     /* --------------------------- Small HTML helpers ------------------------- */
     function normalizeTab(id) {
@@ -1520,7 +1691,7 @@ export default {
         <div class="field">
           <div class="field-label"><span>${esc(label)}</span>${tip ? ui.infoTip(tip) : ''}</div>
           <div class="set-select-host" data-select-host="${esc(name)}"></div>
-          ${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}
+          ${hint ? `<div class="field-hint" data-field-hint="${esc(name)}">${esc(hint)}</div>` : ''}
         </div>`;
     }
 
@@ -1575,7 +1746,9 @@ export default {
       if (value === 'system') {
         return `<span class="set-mock is-split"><span class="set-mock-half light">${mockInner()}</span><span class="set-mock-half dark">${mockInner()}</span><span class="set-mock-split-line"></span></span>`;
       }
-      return `<span class="set-mock${value === 'dark' ? ' is-dark' : ''}">${mockInner()}</span>`;
+      const dark = DARK_MOCKS.has(value) ? ' is-dark' : '';
+      const mockTheme = value === 'light' ? '' : ` data-mock-theme="${esc(value)}"`;
+      return `<span class="set-mock${dark}"${mockTheme}>${mockInner()}</span>`;
     }
 
     function themeCard(value) {
@@ -1769,6 +1942,7 @@ export default {
       if (paneEl) paneEl.setAttribute('aria-labelledby', `set-tab-${activeTab}`);
       renderCatHead();
       renderPane();
+      syncUpdatePoll();
       if (opts.scroll !== false) pageRoot.scrollTop = 0;
       ensureActiveNavVisible(true);
       refreshTabData(activeTab);
@@ -1847,7 +2021,7 @@ export default {
         lastSigs.monitors = monitorsSig();
       } else if (activeTab === 'advanced') {
         mountSelect('hemisphere', { options: hemisphereOptions(), ariaLabel: t('settings.hemisphere') });
-        mountSelect('season_override', { options: seasonOptions(), ariaLabel: t('settings.seasonOverride') });
+        mountSelect('season_override', { options: seasonOptions(form.hemisphere), ariaLabel: t('settings.seasonOverride') });
       }
     }
 
@@ -1877,6 +2051,8 @@ export default {
         syncAdvancedMeta();
       } else if (activeTab === 'about') {
         lastSigs.aboutVersion = aboutVersion();
+        refreshUpdateState();
+        syncUpdatePoll();
       }
     }
 
@@ -2006,6 +2182,10 @@ export default {
     function destroy() {
       if (destroyed) return;
       destroyed = true;
+      if (updatePoll) {
+        clearInterval(updatePoll);
+        updatePoll = null;
+      }
       try { unsub?.(); } catch { /* ignore */ }
       if (modelLorasHandle && modelLorasHandle.isOpen) {
         try { modelLorasHandle.close(); } catch { /* ignore */ }
@@ -2495,7 +2675,13 @@ export default {
     function advancedSeasonMeta() {
       const hemi = form.hemisphere === 'south' ? t('settings.hemiShortSouth') : t('settings.hemiShortNorth');
       const season = SEASONS.includes(form.season_override) ? form.season_override : 'auto';
+      if (season === 'auto') return `${hemi} · ${seasonAutoLabel(form.hemisphere)}`;
       return `${hemi} · ${t(`common.season.${season}`)}`;
+    }
+
+    function seasonFieldHint() {
+      const season = SEASONS.includes(form.season_override) ? form.season_override : 'auto';
+      return season === 'auto' ? seasonHintText(form.hemisphere) : t('settings.seasonForcedHint');
     }
 
     function renderAdvancedPane() {
@@ -2515,7 +2701,7 @@ export default {
       const seasonBody = `
         <div class="set-fields">
           ${selectField('hemisphere', { label: t('settings.hemisphere'), hint: t('settings.hemisphereHint'), tip: t('settings.hemisphereTip') })}
-          ${selectField('season_override', { label: t('settings.seasonOverride'), hint: t('settings.seasonHint'), tip: t('settings.seasonTip') })}
+          ${selectField('season_override', { label: t('settings.seasonOverride'), hint: seasonFieldHint(), tip: t('settings.seasonTip') })}
         </div>`;
       const httpBody = `
         <div class="set-rows">
@@ -2532,6 +2718,347 @@ export default {
         ${collapseHtml({ tab: 'advanced', key: 'vae', title: t('settings.vaeTitle'), sub: t('settings.vaeSub'), meta: vaeMeta, body: vaeBody })}
         ${collapseHtml({ tab: 'advanced', key: 'season', title: t('settings.seasonTitle'), sub: t('settings.seasonSub'), meta: advancedSeasonMeta(), body: seasonBody })}
         ${collapseHtml({ tab: 'advanced', key: 'http', title: t('settings.httpTitle'), sub: t('settings.httpSub'), meta: t('common.off'), body: httpBody })}`;
+    }
+
+    /* --------------------------- Application updates ------------------------ */
+    function updateCheckErrorText(code) {
+      switch (String(code || '')) {
+        case 'network': return t('settings.updatesErrorNetwork');
+        case 'rate_limited': return t('settings.updatesErrorRateLimited');
+        case 'not_found': return t('settings.updatesErrorNotFound');
+        case 'http': return t('settings.updatesErrorHttp');
+        case 'bad_response': return t('settings.updatesErrorBadResponse');
+        default: return t('settings.updatesErrorGeneric');
+      }
+    }
+
+    function updateDownloadErrorText(code) {
+      switch (String(code || '')) {
+        case 'network': return t('settings.updatesDownloadErrorNetwork');
+        case 'checksum': return t('settings.updatesDownloadErrorChecksum');
+        case 'size_mismatch': return t('settings.updatesDownloadErrorSize');
+        case 'not_installer': return t('settings.updatesDownloadErrorNotInstaller');
+        case 'too_large': return t('settings.updatesDownloadErrorTooLarge');
+        case 'no_asset': return t('settings.updatesDownloadErrorNoAsset');
+        case 'no_update': return t('settings.updatesDownloadErrorNoUpdate');
+        case 'busy': return t('settings.updatesDownloadErrorBusy');
+        default: return t('settings.updatesDownloadErrorGeneric');
+      }
+    }
+
+    function updateInstallErrorText(result) {
+      switch (String((result && result.error) || '')) {
+        case 'not_downloaded': return t('settings.updatesErrNotDownloaded');
+        case 'service_unavailable': return t('settings.updatesErrServiceUnavailable');
+        case 'file_missing': return t('settings.updatesErrFileMissing');
+        case 'corrupt': return t('settings.updatesErrCorrupt');
+        case 'checksum': return t('settings.updatesErrChecksum');
+        case 'not_installer': return t('settings.updatesErrNotInstaller');
+        case 'size_mismatch': return t('settings.updatesErrSizeMismatch');
+        case 'elevation_cancelled': return t('settings.updatesErrElevationCancelled');
+        case 'launch_failed': return t('settings.updatesErrLaunchFailed');
+        case 'busy': return t('settings.updatesErrBusy');
+        case 'downloading': return t('settings.updatesErrDownloading');
+        default: return t('settings.updatesErrGeneric');
+      }
+    }
+
+    function updateBlockedText(result) {
+      const reason = String((result && result.reason) || '');
+      const detail = String((result && result.detail) || '').trim() || '—';
+      if (reason === 'generation') return t('settings.updatesBlockedGeneration');
+      if (reason === 'queue') return t('settings.updatesBlockedQueue', { count: detail === '—' ? '1' : detail });
+      if (reason === 'schedule_idle') return t('settings.updatesBlockedScheduleIdle', { name: detail });
+      if (reason === 'schedule') {
+        const minutes = Number(result && result.minutesUntilRun);
+        if (Number.isFinite(minutes) && minutes > 0) {
+          return t('settings.updatesBlockedSchedule', { name: detail, minutes: String(Math.ceil(minutes)) });
+        }
+        return t('settings.updatesBlockedScheduleDue', { name: detail });
+      }
+      return t('settings.updatesBlockedGeneric');
+    }
+
+    function updatePanelHtml() {
+      const u = updateState;
+      const checking = Boolean(u && u.phase === 'checking') || updateAction === 'check';
+      const downloading = Boolean(u && u.phase === 'downloading');
+      const installing = updateInstallStarted || updateAction === 'install' || Boolean(u && u.phase === 'installing');
+      const release = (u && u.release) || null;
+      const downloaded = Boolean(u && u.downloaded);
+      const busyAction = Boolean(updateAction);
+      const parts = [];
+
+      const checkDisabled = checking || downloading || installing || busyAction;
+      parts.push(`
+        <div class="set-update-head">
+          <div class="set-update-info">
+            <div class="set-update-title">${icon('refresh-cw', 16)}<span>${esc(t('settings.updatesTitle'))}</span></div>
+            <div class="set-update-sub">${esc(t('settings.updatesSub'))}</div>
+          </div>
+          <button type="button" class="btn btn-secondary" data-act="update-check"${checkDisabled ? ' disabled' : ''}>
+            ${checking ? ui.spinner(14) : icon('refresh-cw', 15)}<span>${esc(checking ? t('settings.updatesChecking') : t('settings.updatesCheck'))}</span>
+          </button>
+        </div>`);
+
+      if (updateActionError) {
+        const errText = updateActionError === 'check' ? t('settings.updatesErrorGeneric') : t('settings.updatesDownloadErrorGeneric');
+        parts.push(`<div class="set-update-line is-error">${icon('circle-alert', 15)}<span>${esc(errText)}</span></div>`);
+      }
+
+      if (u && u.checkStatus === 'error' && u.checkError) {
+        parts.push(`<div class="set-update-line is-error">${icon('circle-alert', 15)}<span>${esc(updateCheckErrorText(u.checkError))}</span></div>`);
+      } else if (u && u.checkStatus === 'no_release') {
+        parts.push(`<div class="set-update-line is-muted">${icon('info', 15)}<span>${esc(t('settings.updatesNoRelease'))}</span></div>`);
+      } else if (u && u.checkStatus === 'up_to_date' && !downloaded) {
+        parts.push(`<div class="set-update-line is-ok">${icon('circle-check', 15)}<span>${esc(t('settings.updatesUpToDate'))}</span></div>`);
+      } else if (!u || u.checkStatus === 'never') {
+        parts.push(`<div class="set-update-line is-muted">${icon('info', 15)}<span>${esc(t('settings.updatesNever'))}</span></div>`);
+      }
+
+      if (release && u && u.updateAvailable) {
+        const meta = [];
+        if (release.publishedAt) {
+          meta.push(`<span>${esc(t('settings.updatesPublished', { date: fmtDateTime(release.publishedAt, langRu() ? 'ru' : 'en') }))}</span>`);
+        }
+        if (release.hasAsset && release.assetSize) {
+          meta.push(`<span>${esc(t('settings.updatesSize', { size: fmtBytes(release.assetSize) }))}</span>`);
+        }
+        const notes = String(release.notes || '').trim();
+        parts.push(`
+          <div class="set-update-release">
+            <div class="set-update-release-head">
+              <span class="badge badge-accent">${esc(t('settings.updatesAvailable', { version: release.version || release.tag || '' }))}</span>
+              ${release.title && release.title !== release.version ? `<span class="set-update-release-title">${esc(release.title)}</span>` : ''}
+            </div>
+            ${meta.length ? `<div class="set-update-meta">${meta.join('')}</div>` : ''}
+            ${notes ? `<div class="set-update-notes"><div class="set-update-notes-title">${esc(t('settings.updatesNotes'))}</div><div class="set-update-notes-body">${esc(notes)}</div></div>` : ''}
+            ${release.hasAsset === false ? `<div class="set-update-line is-error">${icon('triangle-alert', 15)}<span>${esc(t('settings.updatesNoAsset'))}</span></div>` : ''}
+          </div>`);
+      }
+
+      if (downloading && u) {
+        const total = Number(u.totalBytes) || 0;
+        const done = Number(u.downloadedBytes) || 0;
+        const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
+        const cancelling = Boolean(u.cancelling) || updateAction === 'cancel';
+        parts.push(`
+          <div class="set-update-progress">
+            <div class="set-update-line">${icon('download', 15)}<span>${esc(t('settings.updatesDownloading', { percent: String(percent), done: fmtBytes(done), total: total > 0 ? fmtBytes(total) : '…' }))}</span></div>
+            <div class="set-update-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="set-update-bar-fill" style="width:${percent}%"></div></div>
+            <div class="set-update-actions">
+              <button type="button" class="btn btn-ghost" data-act="update-cancel"${cancelling || updateAction === 'install' ? ' disabled' : ''}>
+                ${cancelling ? ui.spinner(14) : icon('x', 15)}<span>${esc(cancelling ? t('settings.updatesCancelling') : t('settings.updatesCancelDownload'))}</span>
+              </button>
+            </div>
+          </div>`);
+      }
+
+      if (u && !downloading && u.downloadError) {
+        parts.push(`<div class="set-update-line is-error">${icon('circle-alert', 15)}<span>${esc(updateDownloadErrorText(u.downloadError))}</span></div>`);
+      }
+
+      if (release && u && u.updateAvailable && release.hasAsset && !downloaded && !downloading && !installing) {
+        parts.push(`
+          <div class="set-update-actions">
+            <button type="button" class="btn btn-primary" data-act="update-download"${busyAction ? ' disabled' : ''}>
+              ${updateAction === 'download' ? ui.spinner(14) : icon('download', 15)}<span>${esc(t('settings.updatesDownload'))}</span>
+            </button>
+          </div>`);
+      }
+
+      if (downloaded && u && !downloading) {
+        const version = u.downloadedVersion || (release && release.version) || '';
+        const meta = [];
+        if (u.downloadedFile) meta.push(`<span>${esc(u.downloadedFile)}</span>`);
+        if (u.totalBytes) meta.push(`<span>${esc(fmtBytes(u.totalBytes))}</span>`);
+        parts.push(`
+          <div class="set-update-ready">
+            <div class="set-update-line is-ok">${icon('circle-check', 15)}<span>${esc(t('settings.updatesDownloaded', { version }))}</span></div>
+            ${meta.length ? `<div class="set-update-meta">${meta.join('')}</div>` : ''}
+            <div class="set-update-actions">
+              <button type="button" class="btn btn-primary" data-act="update-install"${installing || busyAction ? ' disabled' : ''}>
+                ${installing ? ui.spinner(14) : icon('hard-drive-download', 15)}<span>${esc(installing ? t('settings.updatesInstalling') : t('settings.updatesInstall'))}</span>
+              </button>
+              <button type="button" class="btn btn-ghost" data-act="update-discard"${installing || busyAction ? ' disabled' : ''}>
+                ${icon('trash-2', 15)}<span>${esc(t('settings.updatesDelete'))}</span>
+              </button>
+            </div>
+          </div>`);
+      }
+
+      if (updateInstallStarted) {
+        parts.push(`<div class="set-update-line is-ok">${icon('circle-check', 15)}<span>${esc(t('settings.updatesInstallStarted'))}</span></div>`);
+      } else if (updateInstallResult) {
+        const blocked = updateInstallResult.error === 'blocked';
+        const text = blocked ? updateBlockedText(updateInstallResult) : updateInstallErrorText(updateInstallResult);
+        parts.push(`<div class="set-update-line ${blocked ? 'is-warn' : 'is-error'}">${icon(blocked ? 'circle-alert' : 'circle-x', 15)}<span>${esc(text)}</span></div>`);
+      }
+
+      return parts.join('');
+    }
+
+    function renderUpdatePanel() {
+      if (!paneEl || activeTab !== 'about') return;
+      const host = paneEl.querySelector('#set-update-panel');
+      if (!host) return;
+      const html = updatePanelHtml();
+      // Avoid replacing the DOM on every poll tick when nothing changed
+      // (keeps hover/focus stable on the action buttons).
+      if (host.__updateHtml === html) return;
+      host.__updateHtml = html;
+      host.innerHTML = html;
+    }
+
+    function syncUpdatePoll() {
+      const need = !destroyed && activeTab === 'about' && Boolean(updateState && (updateState.phase === 'checking' || updateState.phase === 'downloading'));
+      if (need && !updatePoll) {
+        updatePoll = setInterval(() => { refreshUpdateState(); }, 400);
+      } else if (!need && updatePoll) {
+        clearInterval(updatePoll);
+        updatePoll = null;
+      }
+    }
+
+    async function refreshUpdateState() {
+      if (destroyed) return;
+      try {
+        if (typeof api.updateStatus !== 'function') return;
+        const view = await api.updateStatus();
+        if (destroyed) return;
+        applyUpdateView(view);
+      } catch {
+        // Polling is best-effort; explicit actions surface errors.
+      }
+    }
+
+    function applyUpdateView(view) {
+      if (destroyed || !view || typeof view !== 'object') return;
+      const prev = updateState;
+      updateState = view;
+      if (view.phase === 'downloaded' && prev && prev.phase === 'downloading') {
+        updateInstallResult = null;
+        ui.toast.success(t('settings.updatesDownloaded', { version: view.downloadedVersion || '' }));
+      }
+      renderUpdatePanel();
+      syncUpdatePoll();
+    }
+
+    async function onUpdateCheck() {
+      if (updateAction || updateInstallStarted) return;
+      updateAction = 'check';
+      updateInstallResult = null;
+      updateActionError = '';
+      renderUpdatePanel();
+      try {
+        const view = await api.updateCheck();
+        if (destroyed) return;
+        updateAction = '';
+        applyUpdateView(view);
+      } catch {
+        if (destroyed) return;
+        updateAction = '';
+        updateActionError = 'check';
+        renderUpdatePanel();
+      }
+    }
+
+    async function onUpdateDownload() {
+      if (updateAction || updateInstallStarted) return;
+      updateAction = 'download';
+      updateInstallResult = null;
+      updateActionError = '';
+      renderUpdatePanel();
+      try {
+        const view = await api.updateDownload();
+        if (destroyed) return;
+        updateAction = '';
+        applyUpdateView(view);
+      } catch {
+        if (destroyed) return;
+        updateAction = '';
+        updateActionError = 'download';
+        renderUpdatePanel();
+      }
+    }
+
+    async function onUpdateCancelDownload() {
+      if (updateAction || updateInstallStarted) return;
+      updateAction = 'cancel';
+      renderUpdatePanel();
+      try {
+        const view = await api.updateCancelDownload();
+        if (destroyed) return;
+        updateAction = '';
+        applyUpdateView(view);
+      } catch {
+        if (destroyed) return;
+        updateAction = '';
+        renderUpdatePanel();
+      }
+    }
+
+    async function onUpdateDiscard() {
+      if (updateAction || updateInstallStarted) return;
+      const ok = await ui.confirmDialog({
+        title: t('settings.updatesDeleteTitle'),
+        message: t('settings.updatesDeleteMessage'),
+        confirmLabel: t('common.action.delete'),
+        cancelLabel: t('common.action.cancel'),
+        danger: true,
+        icon: 'trash-2',
+      });
+      if (!ok || destroyed) return;
+      updateAction = 'discard';
+      updateInstallResult = null;
+      updateActionError = '';
+      renderUpdatePanel();
+      try {
+        const view = await api.updateDiscard();
+        if (destroyed) return;
+        updateAction = '';
+        applyUpdateView(view);
+      } catch {
+        if (destroyed) return;
+        updateAction = '';
+        updateActionError = 'discard';
+        renderUpdatePanel();
+      }
+    }
+
+    async function onUpdateInstall() {
+      if (updateAction || updateInstallStarted) return;
+      const u = updateState;
+      if (!u || !u.downloaded) return;
+      const version = u.downloadedVersion || '';
+      const ok = await ui.confirmDialog({
+        title: t('settings.updatesInstallTitle', { version }),
+        message: t('settings.updatesInstallMessage'),
+        confirmLabel: t('settings.updatesInstall'),
+        cancelLabel: t('common.action.cancel'),
+        icon: 'hard-drive-download',
+      });
+      if (!ok || destroyed) return;
+      updateAction = 'install';
+      updateInstallResult = null;
+      updateActionError = '';
+      renderUpdatePanel();
+      try {
+        const result = await api.updateInstall();
+        if (destroyed) return;
+        updateAction = '';
+        if (result && result.installed) {
+          updateInstallStarted = true;
+        } else {
+          updateInstallResult = (result && typeof result === 'object') ? result : { installed: false, error: 'launch_failed' };
+        }
+        renderUpdatePanel();
+      } catch {
+        if (destroyed) return;
+        updateAction = '';
+        updateInstallResult = { installed: false, error: 'launch_failed' };
+        renderUpdatePanel();
+      }
     }
 
     function renderAboutPane() {
@@ -2560,7 +3087,8 @@ export default {
             <span>${esc(t('settings.copyright', { year: String(new Date().getFullYear()) }))}</span>
             ${serviceName ? `<span>${esc(t('settings.serviceName', { name: serviceName }))}</span>` : ''}
           </div>
-        </section>`;
+        </section>
+        <section class="set-group set-update" id="set-update-panel" aria-label="${esc(t('settings.updatesTitle'))}">${updatePanelHtml()}</section>`;
     }
 
     /* --------------------------- Model library ------------------------------ */
@@ -3624,6 +4152,10 @@ export default {
       if (!paneEl || activeTab !== 'advanced') return;
       const el = paneEl.querySelector('[data-collapse="advanced:season"] .set-collapse-meta');
       if (el) el.textContent = advancedSeasonMeta();
+      const hint = paneEl.querySelector('[data-field-hint="season_override"]');
+      if (hint) hint.textContent = seasonFieldHint();
+      const seasonSel = selectRefs.season_override;
+      if (seasonSel) seasonSel.setOptions(seasonOptions(form.hemisphere), form.season_override);
     }
 
     async function browseVae() {
@@ -3817,6 +4349,16 @@ export default {
         onOpenPath('logsDir');
       } else if (act === 'open-data') {
         onOpenPath('dataDir');
+      } else if (act === 'update-check') {
+        onUpdateCheck();
+      } else if (act === 'update-download') {
+        onUpdateDownload();
+      } else if (act === 'update-cancel') {
+        onUpdateCancelDownload();
+      } else if (act === 'update-discard') {
+        onUpdateDiscard();
+      } else if (act === 'update-install') {
+        onUpdateInstall();
       }
     }
 

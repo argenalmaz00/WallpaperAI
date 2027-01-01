@@ -6,7 +6,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use wallpaper_core::GenerationParams;
+use wallpaper_core::{GenerationParams, VaeDecodeMode};
 
 static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -375,13 +375,15 @@ impl Engine {
             opt.str("sample.scheduler", &params.scheduler)?;
         }
         opt.int("batch_count", 1)?;
-        if should_tile_vae(self.quiet, params.width, params.height) {
+        if should_tile_vae(self.quiet, params.width, params.height, params.vae_decode) {
             // Tiled VAE decode keeps peak memory lower: always in quiet mode,
-            // and up front for large outputs on every backend (CPU included).
-            // At 1920x1080 the full-frame decode allocates a large single
-            // buffer (~4.8 GB on GPU), fails, and the engine retries with
-            // spatial tiling; asking for tiling directly avoids the failed
-            // attempt and its slower retry, and bounds CPU decode memory too.
+            // and up front for large outputs in Auto mode on every backend
+            // (CPU included). At 1920x1080 the full-frame decode allocates a
+            // large single buffer (~4.8 GB on GPU), fails, and the engine
+            // retries with spatial tiling; asking for tiling directly avoids
+            // the failed attempt and its slower retry, and bounds CPU decode
+            // memory too. `Tiled` always requests it; `Full` only skips it for
+            // non-quiet jobs (quiet mode keeps the safety tiling).
             opt.boolean("vae_tiling.enabled", true)?;
         }
 
@@ -590,17 +592,20 @@ fn max_vram_option(backend: &str, vram_limit_mb: Option<u32>) -> Option<String> 
 
 /// Whether to ask the engine for spatial VAE tiling up front.
 ///
-/// Quiet jobs always tile to keep peak memory low. Outputs above 1 megapixel
-/// (for example 1920x1080) tile on every backend: a full-frame VAE decode on
-/// an 8 GB GPU card cannot allocate its ~4.8 GB working buffer and the engine
-/// has to fall back to tiling anyway, and on CPU tiling bounds the decode's
-/// host-memory spike. Smaller full-mode jobs keep the plain decode path.
-fn should_tile_vae(quiet: bool, width: u32, height: u32) -> bool {
-    if quiet {
-        return true;
+/// Quiet jobs always tile to keep peak memory low, regardless of the decode
+/// mode. In `Auto` mode outputs above 1 megapixel (for example 1920x1080)
+/// tile on every backend: a full-frame VAE decode on an 8 GB GPU card cannot
+/// allocate its ~4.8 GB working buffer and the engine has to fall back to
+/// tiling anyway, and on CPU tiling bounds the decode's host-memory spike.
+/// Smaller full-mode jobs keep the plain decode path. `Tiled` always tiles;
+/// `Full` uses the plain decode path for non-quiet jobs (quiet still tiles).
+fn should_tile_vae(quiet: bool, width: u32, height: u32, mode: VaeDecodeMode) -> bool {
+    let large = width as u64 * height as u64 > 1024 * 1024;
+    match mode {
+        VaeDecodeMode::Tiled => true,
+        VaeDecodeMode::Full => quiet,
+        VaeDecodeMode::Auto => quiet || large,
     }
-    let pixels = width as u64 * height as u64;
-    pixels > 1024 * 1024
 }
 
 fn random_seed() -> i64 {
@@ -622,18 +627,30 @@ mod tests {
 
     #[test]
     fn vae_tiling_enabled_for_quiet_and_large_outputs_on_every_backend() {
-        // Quiet jobs always tile.
-        assert!(should_tile_vae(true, 512, 512));
-        assert!(should_tile_vae(true, 1024, 1024));
+        // Auto (default): quiet jobs always tile.
+        assert!(should_tile_vae(true, 512, 512, VaeDecodeMode::Auto));
+        assert!(should_tile_vae(true, 1024, 1024, VaeDecodeMode::Auto));
         // Large outputs tile up front on GPU and CPU (1080p full-frame decode
         // fails to allocate on an 8 GB card and would retry with tiling
         // anyway; CPU decode would spike host memory similarly).
-        assert!(should_tile_vae(false, 1920, 1080));
-        assert!(should_tile_vae(false, 1024, 1025));
-        assert!(should_tile_vae(false, 1080, 1920));
+        assert!(should_tile_vae(false, 1920, 1080, VaeDecodeMode::Auto));
+        assert!(should_tile_vae(false, 1024, 1025, VaeDecodeMode::Auto));
+        assert!(should_tile_vae(false, 1080, 1920, VaeDecodeMode::Auto));
         // Small full-mode jobs use the plain decode path.
-        assert!(!should_tile_vae(false, 1024, 1024));
-        assert!(!should_tile_vae(false, 512, 512));
+        assert!(!should_tile_vae(false, 1024, 1024, VaeDecodeMode::Auto));
+        assert!(!should_tile_vae(false, 512, 512, VaeDecodeMode::Auto));
+
+        // Tiled mode always tiles, even for small full-mode jobs.
+        assert!(should_tile_vae(false, 512, 512, VaeDecodeMode::Tiled));
+        assert!(should_tile_vae(false, 1024, 1024, VaeDecodeMode::Tiled));
+        assert!(should_tile_vae(true, 512, 512, VaeDecodeMode::Tiled));
+
+        // Full mode uses the plain decode path for non-quiet jobs, but quiet
+        // mode keeps the memory-safety tiling.
+        assert!(!should_tile_vae(false, 1920, 1080, VaeDecodeMode::Full));
+        assert!(!should_tile_vae(false, 512, 512, VaeDecodeMode::Full));
+        assert!(should_tile_vae(true, 512, 512, VaeDecodeMode::Full));
+        assert!(should_tile_vae(true, 1920, 1080, VaeDecodeMode::Full));
     }
 
     #[test]

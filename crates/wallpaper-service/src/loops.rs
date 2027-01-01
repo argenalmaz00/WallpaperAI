@@ -193,6 +193,26 @@ fn soft_pressure_reasons(s: &PressureSignals) -> Vec<&'static str> {
     reasons
 }
 
+/// Soft pressure reasons that may pause a background job.
+///
+/// When the user chose "Continue anyway" for this job, only non-resource
+/// waiting conditions are bypassed (`user-active`, `scheduler-paused`,
+/// `battery`). PC resource limits (external CPU/GPU load and the soft free-RAM
+/// threshold) still pause the job with their concrete reasons; hard resource
+/// safety (critical free RAM -> PreemptCancel) is decided separately and also
+/// still applies.
+fn preemption_soft_reasons(s: &PressureSignals, resume_override: bool) -> Vec<&'static str> {
+    let reasons = soft_pressure_reasons(s);
+    if resume_override {
+        reasons
+            .into_iter()
+            .filter(|r| matches!(*r, "external-cpu" | "external-gpu" | "low-ram"))
+            .collect()
+    } else {
+        reasons
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PreemptAction {
     Pause { job_id: String },
@@ -718,18 +738,46 @@ pub async fn run_background_loops(state: Arc<AppState>) {
                         avail_ram_mb: metrics.avail_ram_mb,
                         min_free_ram_mb: settings.preempt_min_free_ram_mb,
                     };
-                    pressure_reasons = soft_pressure_reasons(&signals);
+                    pressure_reasons = preemption_soft_reasons(&signals, job.resume_override);
                 }
 
                 let pressure = !pressure_reasons.is_empty();
                 match preempt.observe(&job_id, &stage, pressure, critical_reason.as_deref()) {
                     Some(PreemptAction::Pause { job_id }) => {
-                        tracing::info!(
-                            "Preemption: pausing background job {} (pressure: {})",
-                            job_id,
-                            pressure_reasons.join(", ")
-                        );
-                        let _ = state.job_tx.send(JobCommand::Pause { job_id });
+                        // The snapshot was taken at the start of this tick: the
+                        // user may have chosen "Continue anyway" meanwhile.
+                        // The override bypasses only non-resource wait reasons;
+                        // CPU/GPU/RAM pressure still pauses the job.
+                        let override_now = {
+                            let inner = state.inner.lock().unwrap();
+                            inner
+                                .active
+                                .as_ref()
+                                .map(|a| a.id == job_id && a.resume_override)
+                                .unwrap_or(false)
+                        };
+                        let resource_blocked = pressure_reasons
+                            .iter()
+                            .any(|r| matches!(*r, "external-cpu" | "external-gpu" | "low-ram"));
+                        if override_now && !resource_blocked {
+                            tracing::info!(
+                                "Preemption: not pausing job {} because the user chose to continue anyway",
+                                job_id
+                            );
+                        } else {
+                            tracing::info!(
+                                "Preemption: pausing background job {} (pressure: {})",
+                                job_id,
+                                pressure_reasons.join(", ")
+                            );
+                            let reasons: Vec<String> = pressure_reasons
+                                .iter()
+                                .map(|r| (*r).to_string())
+                                .collect();
+                            let _ = state
+                                .job_tx
+                                .send(JobCommand::Pause { job_id, reasons });
+                        }
                     }
                     Some(PreemptAction::Resume { job_id }) => {
                         paused_resume.mark_sent();
@@ -780,6 +828,23 @@ fn condition_input(
     }
 }
 
+/// Parse a schedule's `next_run_at` into local time.
+fn schedule_due_at(s: &Schedule) -> Option<DateTime<Local>> {
+    s.next_run_at
+        .as_deref()
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|d| d.with_timezone(&Local))
+}
+
+/// Build the UI-facing wait entry for a due schedule blocked by a condition.
+fn schedule_wait(schedule_id: &str, key: &str, detail: &str) -> ScheduleWaitReason {
+    ScheduleWaitReason {
+        schedule_id: schedule_id.to_string(),
+        key: key.to_string(),
+        detail: detail.to_string(),
+    }
+}
+
 fn tick_schedules(
     state: &Arc<AppState>,
     settings: &Settings,
@@ -790,9 +855,24 @@ fn tick_schedules(
     retry: &mut HashMap<String, Instant>,
     defer_log: &mut HashMap<String, (Instant, String)>,
 ) {
+    // An application update installer is being launched: do not start new
+    // scheduled runs while the binaries are about to be replaced.
+    if state.inner.lock().unwrap().update_install_locked() {
+        retry.clear();
+        defer_log.clear();
+        return;
+    }
     let now_local = Local::now();
     let now_naive = now_local.naive_local();
     let schedules = state.db.list_schedules();
+    // Keep the previous wait reasons so a schedule in its 30s retry backoff
+    // keeps reporting why it is waiting between retry ticks.
+    let prev_waits = {
+        let mut inner = state.inner.lock().unwrap();
+        std::mem::take(&mut inner.schedule_waits)
+    };
+    let mut next_waits: std::collections::BTreeMap<String, ScheduleWaitReason> =
+        std::collections::BTreeMap::new();
     if schedules.is_empty() {
         retry.clear();
         defer_log.clear();
@@ -803,6 +883,19 @@ fn tick_schedules(
         // not generate wallpapers for a user who is not there.
         retry.clear();
         defer_log.clear();
+        for s in &schedules {
+            if s.enabled
+                && schedule_due_at(s)
+                    .map(|d| d <= now_local)
+                    .unwrap_or(false)
+            {
+                next_waits.insert(
+                    s.id.clone(),
+                    schedule_wait(&s.id, "no-user", "no interactive user is signed in"),
+                );
+            }
+        }
+        state.inner.lock().unwrap().schedule_waits = next_waits;
         return;
     }
     let mut rng = rand::thread_rng();
@@ -818,11 +911,7 @@ fn tick_schedules(
             defer_log.remove(&s.id);
             continue;
         }
-        let due_at = s
-            .next_run_at
-            .as_deref()
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|d| d.with_timezone(&Local));
+        let due_at = schedule_due_at(&s);
         let due = due_at.map(|d| d <= now_local).unwrap_or(false);
         if !due {
             retry.remove(&s.id);
@@ -834,6 +923,9 @@ fn tick_schedules(
         }
         let now = Instant::now();
         if retry.get(&s.id).map(|t| now < *t).unwrap_or(false) {
+            if let Some(prev) = prev_waits.get(&s.id) {
+                next_waits.insert(s.id.clone(), prev.clone());
+            }
             continue;
         }
         if settings.pause_on_battery && sysinfo::is_on_battery() {
@@ -843,6 +935,14 @@ fn tick_schedules(
             let _ = state.db.upsert_schedule(&later);
             retry.insert(s.id.clone(), now + Duration::from_secs(60));
             defer_log.remove(&s.id);
+            next_waits.insert(
+                s.id.clone(),
+                schedule_wait(
+                    &s.id,
+                    "battery",
+                    "running on battery power (schedule postponed)",
+                ),
+            );
             tracing::info!("Schedule '{}' postponed: running on battery", s.name);
             continue;
         }
@@ -883,6 +983,10 @@ fn tick_schedules(
             match action {
                 FireAction::Defer => {
                     retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
+                    next_waits.insert(
+                        s.id.clone(),
+                        schedule_wait(&s.id, defer_reason_key(&reason), &reason),
+                    );
                     if should_log_defer(defer_log, &s.id, &reason, now) {
                         tracing::info!(
                             "Schedule '{}' deferred (pre-run condition not met, late {}s): {reason}",
@@ -935,6 +1039,10 @@ fn tick_schedules(
                 match action {
                     FireAction::Defer => {
                         retry.insert(s.id.clone(), now + Duration::from_secs(SCHEDULE_RETRY_SECS));
+                        next_waits.insert(
+                            s.id.clone(),
+                            schedule_wait(&s.id, "memory", &reason),
+                        );
                         if should_log_defer(defer_log, &s.id, &reason, now) {
                             tracing::info!(
                                 "Schedule '{}' deferred (waiting for free memory, late {}s): {reason}",
@@ -997,6 +1105,7 @@ fn tick_schedules(
             }
         }
     }
+    state.inner.lock().unwrap().schedule_waits = next_waits;
 }
 
 /// What to do with a due schedule occurrence that cannot run right now.
@@ -1175,9 +1284,14 @@ fn fire_trigger_job(
         wallpaper_target: settings.wallpaper_target.clone(),
         source: source.to_string(),
         schedule_id: None,
+        manual: false,
         loras: settings.default_loras.clone(),
         // Background jobs inherit the LoRAs bound to the model in use.
         use_model_loras: true,
+        // Background jobs follow the global VAE path (or the model's built-in
+        // VAE) and the default auto VAE decode mode.
+        vae_path: None,
+        vae_decode: VaeDecodeMode::Auto,
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,
@@ -1716,5 +1830,57 @@ mod tests {
         assert_eq!(g2.observe(Some("job-3"), true, false), None);
         g2.mark_sent();
         assert_eq!(g2.observe(Some("job-3"), true, true), None);
+    }
+
+    #[test]
+    fn user_override_bypasses_only_wait_conditions_but_keeps_resource_limits() {
+        let mut pressured = PressureSignals {
+            user_active: true,
+            scheduler_paused: true,
+            on_battery_pause: true,
+            external_cpu_percent: Some(95.0),
+            max_cpu_percent: 50.0,
+            external_gpu_percent: Some(95.0),
+            max_gpu_percent: 50.0,
+            gpu_applicable: true,
+            avail_ram_mb: 600,
+            min_free_ram_mb: 1024,
+        };
+        let all = soft_pressure_reasons(&pressured);
+        assert_eq!(
+            all,
+            vec![
+                "user-active",
+                "scheduler-paused",
+                "battery",
+                "external-cpu",
+                "external-gpu",
+                "low-ram"
+            ]
+        );
+        // Without an override all soft conditions pause the job.
+        assert_eq!(preemption_soft_reasons(&pressured, false), all);
+        // "Continue anyway" bypasses wait conditions, but PC resources remain.
+        assert_eq!(
+            preemption_soft_reasons(&pressured, true),
+            vec!["external-cpu", "external-gpu", "low-ram"]
+        );
+        // With resources healthy, the override leaves no pressure at all.
+        pressured.external_cpu_percent = Some(5.0);
+        pressured.external_gpu_percent = Some(5.0);
+        pressured.avail_ram_mb = 4096;
+        assert!(preemption_soft_reasons(&pressured, false).contains(&"user-active"));
+        assert!(preemption_soft_reasons(&pressured, true).is_empty());
+
+        // Hard resource safety: critical free RAM still cancels an override job.
+        let mut c = PreemptController::default();
+        let critical = "critical free RAM: 200 MB available, below the 512 MB critical threshold";
+        assert_eq!(
+            c.observe("job-1", "sampling", false, Some(critical)),
+            Some(PreemptAction::Cancel {
+                job_id: "job-1".into(),
+                reason: critical.into(),
+            })
+        );
     }
 }

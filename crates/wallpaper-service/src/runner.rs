@@ -139,6 +139,27 @@ fn classify_progress_stage(stage: &str) -> StageClass {
     }
 }
 
+/// Stage id shown to the UI for a `Progress` event. The watchdog keeps its
+/// coarse phase classification (`sampling` for all post-sampling work), but
+/// the overlay/activity queue show the actual pipeline stage (`tiling`,
+/// `vae_decode`, `preparing`, ...). Load-time/unknown events never regress an
+/// active sampling phase back to a loading label.
+fn display_progress_stage(reported: &str, watchdog_stage: &str) -> String {
+    let raw = reported.trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return watchdog_stage.to_string();
+    }
+    match raw.as_str() {
+        // Concrete pipeline stages reported by the engine/worker are shown
+        // verbatim even when the watchdog keeps its coarse "sampling" phase.
+        "sampling" | "tiling" | "vae_encode" | "decode" | "vae_decode" | "audio_decode"
+        | "video_upscale" | "compiling" | "saving" | "preparing" | "executing" => raw,
+        // A late "loading" tick must not regress an active sampling phase back
+        // to a load label; unknown stages fall back to the watchdog's stage.
+        _ => watchdog_stage.to_string(),
+    }
+}
+
 /// Watchdog state for one job attempt. All transitions take `now` explicitly
 /// so phase changes, deadline renewal and cancel grace are unit-testable.
 struct Watchdog {
@@ -282,8 +303,9 @@ pub enum JobCommand {
     Run,
     Cancel { job_id: String },
     /// Temporarily suspend the worker process of a running background job via
-    /// the OS so in-memory generation progress is preserved.
-    Pause { job_id: String },
+    /// the OS so in-memory generation progress is preserved. `reasons` are the
+    /// concrete non-resource waiting conditions that triggered the pause.
+    Pause { job_id: String, reasons: Vec<String> },
     /// Resume a previously paused background job's worker process.
     Resume { job_id: String },
     /// Cancel a running background job automatically (for example on critical
@@ -1041,7 +1063,7 @@ pub async fn run_runner(state: Arc<AppState>, mut rx: mpsc::UnboundedReceiver<Jo
                     let _ = w.send(&json!({"type":"Cancel","job_id":job_id})).await;
                 }
             }
-            JobCommand::Pause { job_id } => {
+            JobCommand::Pause { job_id, .. } => {
                 // No active job is running in the runner loop: stale Pause.
                 tracing::debug!("Ignoring Pause for job '{job_id}': no active generation");
             }
@@ -1393,7 +1415,13 @@ async fn run_job(
     let low_priority = (quiet && settings.quiet_low_priority) || settings.low_priority;
 
     // Battery policy for background jobs (checked once before any attempt).
-    if job.params.is_background() && settings.pause_on_battery && sysinfo::is_on_battery() {
+    // A job the user explicitly continued anyway is not failed by the soft
+    // battery condition; hard memory safety checks below still apply.
+    if job.params.is_background()
+        && settings.pause_on_battery
+        && sysinfo::is_on_battery()
+        && !job.resume_override
+    {
         fail_job(
             state,
             job,
@@ -1619,6 +1647,11 @@ async fn run_job(
         }
     }
 
+    // Per-job VAE override wins; an empty Studio selection falls back to the
+    // global Settings VAE path, and an empty result means the model's built-in
+    // VAE. `None` is sent so the worker never passes an empty `vae_path` option
+    // to the engine.
+    let effective_vae_path = job.params.effective_vae_path(&settings.vae_path);
     let req = json!({
         "type": "Generate",
         "job_id": job.id,
@@ -1631,7 +1664,7 @@ async fn run_job(
         "affinity_mask": affinity_mask,
         "vram_limit_mb": vram_limit_mb,
         "device": if device.is_empty() { None } else { Some(device.clone()) },
-        "vae_path": if settings.vae_path.trim().is_empty() { None } else { Some(settings.vae_path.trim().to_string()) },
+        "vae_path": effective_vae_path,
         "output_path": output_path.to_string_lossy(),
     });
     if let Err(e) = worker.send(&req).await {
@@ -1725,8 +1758,9 @@ async fn run_job(
                         if job_id == job.id && !watchdog.cancel_pending() {
                             let now = Instant::now();
                             let st = watchdog.on_progress(&stage, now);
-                            update_progress(state, &job.id, st, step.max(0) as u32, total.max(0) as u32, started);
-                            set_worker_status(state, |s| s.stage = st.to_string());
+                            let display = display_progress_stage(&stage, st);
+                            update_progress(state, &job.id, &display, step.max(0) as u32, total.max(0) as u32, started);
+                            set_worker_status(state, |s| s.stage = display);
                         }
                     }
                     Some(WorkerEvent::Done { job_id, output_path: out, width, height, seed, model_name, backend, duration_ms }) => {
@@ -2187,7 +2221,7 @@ async fn run_job(
                         });
                         return JobOutcome::Continue;
                     }
-                    Some(JobCommand::Pause { job_id }) => {
+                    Some(JobCommand::Pause { job_id, reasons }) => {
                         if job_id != job.id {
                             tracing::debug!(
                                 "Job {}: Pause for job '{job_id}' ignored (not the active job)",
@@ -2227,7 +2261,7 @@ async fn run_job(
                                     Ok(()) => {
                                         suspended = true;
                                         paused_at = Some(Instant::now());
-                                        let remembered = if !active_stage.is_empty()
+                                        let mut remembered = if !active_stage.is_empty()
                                             && active_stage != "paused"
                                         {
                                             active_stage
@@ -2239,28 +2273,27 @@ async fn run_job(
                                         } else {
                                             String::new()
                                         };
-                                        if !remembered.is_empty() {
-                                            stage_before_pause = remembered;
+                                        if remembered.is_empty() {
+                                            remembered = "sampling".to_string();
                                         }
+                                        stage_before_pause = remembered.clone();
                                         let active_job_id = job.id.clone();
-                                        set_active_job_stage(
+                                        set_active_job_paused(
                                             state,
                                             &active_job_id,
-                                            "paused",
+                                            &remembered,
+                                            &reasons,
                                             &mut job,
                                         );
                                         set_worker_status(state, |s| {
                                             s.stage = "paused".into();
                                         });
                                         tracing::info!(
-                                            "Job {}: paused; inference worker pid {} suspended (stage before pause '{}', phase {:?}), progress preserved",
+                                            "Job {}: paused; inference worker pid {} suspended (stage before pause '{}', reasons: [{}], phase {:?}), progress preserved",
                                             job.id,
                                             worker.pid,
-                                            if stage_before_pause.is_empty() {
-                                                "sampling"
-                                            } else {
-                                                stage_before_pause.as_str()
-                                            },
+                                            stage_before_pause,
+                                            reasons.join(", "),
                                             watchdog.phase
                                         );
                                     }
@@ -2507,6 +2540,10 @@ fn update_progress(state: &Arc<AppState>, job_id: &str, stage: &str, step: u32, 
     if let Some(a) = inner.active.as_mut() {
         if a.id == job_id {
             a.stage = stage.to_string();
+            if stage != "paused" {
+                a.stage_before_pause.clear();
+                a.wait_reasons.clear();
+            }
             a.progress_step = step;
             a.progress_total = total;
             a.elapsed_ms = elapsed;
@@ -2519,6 +2556,8 @@ fn mark_interrupted(state: &Arc<AppState>, job: &mut Job, message: String) {
     job.error = Some(message);
     job.finished_at = Some(now_rfc3339());
     job.stage = "interrupted".into();
+    job.stage_before_pause.clear();
+    job.wait_reasons.clear();
     let _ = state.db.upsert_job(job);
     let mut inner = state.inner.lock().unwrap();
     inner.active = None;
@@ -2531,6 +2570,8 @@ fn finish_with_error(state: &Arc<AppState>, mut job: Job, message: String, cance
     job.error = Some(if cancelled { "Cancelled".into() } else { message });
     job.finished_at = Some(now_rfc3339());
     job.stage = if cancelled { "cancelled" } else { "failed" }.into();
+    job.stage_before_pause.clear();
+    job.wait_reasons.clear();
     job.elapsed_ms = started.elapsed().as_millis() as u64;
     let _ = state.db.upsert_job(&job);
     let mut inner = state.inner.lock().unwrap();
@@ -2547,6 +2588,36 @@ fn set_active_job_stage(state: &Arc<AppState>, job_id: &str, stage: &str, job: &
         match inner.active.as_mut() {
             Some(a) if a.id == job_id => {
                 a.stage = stage.to_string();
+                Some(a.clone())
+            }
+            _ => None,
+        }
+    };
+    if let Some(snapshot) = snapshot {
+        let _ = state.db.upsert_job(&snapshot);
+    }
+}
+
+/// Mark the active job as paused, remembering the real pipeline stage it was
+/// paused at and the concrete waiting conditions that caused the pause, then
+/// persist the snapshot and mirror the fields on the runner's local job.
+fn set_active_job_paused(
+    state: &Arc<AppState>,
+    job_id: &str,
+    stage_before_pause: &str,
+    reasons: &[String],
+    job: &mut Job,
+) {
+    job.stage = "paused".into();
+    job.stage_before_pause = stage_before_pause.to_string();
+    job.wait_reasons = reasons.to_vec();
+    let snapshot = {
+        let mut inner = state.inner.lock().unwrap();
+        match inner.active.as_mut() {
+            Some(a) if a.id == job_id => {
+                a.stage = "paused".into();
+                a.stage_before_pause = stage_before_pause.to_string();
+                a.wait_reasons = reasons.to_vec();
                 Some(a.clone())
             }
             _ => None,
@@ -2609,6 +2680,8 @@ fn finish_cancelled(
     job.error = Some(cancelled_error_message(preempt_reason.as_deref()));
     job.finished_at = Some(now_rfc3339());
     job.stage = "cancelled".into();
+    job.stage_before_pause.clear();
+    job.wait_reasons.clear();
     job.elapsed_ms = started.elapsed().as_millis() as u64;
     let _ = state.db.upsert_job(&job);
     let mut inner = state.inner.lock().unwrap();
@@ -2645,9 +2718,26 @@ fn resume_suspended_worker(
             } else {
                 std::mem::take(stage_before_pause)
             };
+            job.stage_before_pause.clear();
+            job.wait_reasons.clear();
             if restore_stage {
                 let job_id = job.id.clone();
-                set_active_job_stage(state, &job_id, &remembered, job);
+                job.stage = remembered.clone();
+                let snapshot = {
+                    let mut inner = state.inner.lock().unwrap();
+                    match inner.active.as_mut() {
+                        Some(a) if a.id == job_id => {
+                            a.stage = remembered.clone();
+                            a.stage_before_pause.clear();
+                            a.wait_reasons.clear();
+                            Some(a.clone())
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(snapshot) = snapshot {
+                    let _ = state.db.upsert_job(&snapshot);
+                }
                 set_worker_status(state, |s| s.stage = remembered.clone());
             }
             tracing::info!(
@@ -2803,6 +2893,8 @@ fn complete_job(
     job.history_id = Some(history.id.clone());
     job.finished_at = Some(now_rfc3339());
     job.stage = "completed".into();
+    job.stage_before_pause.clear();
+    job.wait_reasons.clear();
     job.progress_step = job.params.steps;
     job.progress_total = job.params.steps;
     job.elapsed_ms = duration_ms;
@@ -3099,8 +3191,13 @@ pub fn schedule_params(
         .to_string(),
         source: format!("schedule:{}", schedule.id),
         schedule_id: Some(schedule.id.clone()),
+        // Automatic schedule fires stay background work; manual "Run now"
+        // clears this in schedule_run_params(true).
+        manual: false,
         loras,
         use_model_loras,
+        vae_path: p.vae_path.clone(),
+        vae_decode: p.vae_decode,
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,
@@ -3129,27 +3226,75 @@ impl FireError {
     }
 }
 
-/// Called by the scheduler loop when a schedule is due (and by
-/// `RunScheduleNow`). Returns `Err(FireError::Memory(_))` when memory is
-/// insufficient right now so the caller can defer or skip the occurrence
-/// without losing the schedule; `Err(FireError::Other(_))` for hard enqueue
-/// failures.
+/// Build the generation params for a schedule run. `manual` marks an explicit
+/// "Run now" request: it keeps the schedule prompt/options and metadata but is
+/// not background work, so automatic pre-run conditions, preemption, battery
+/// pausing and user-switch cancellation do not apply to it.
+pub fn schedule_run_params(
+    schedule: &Schedule,
+    settings: &Settings,
+    rng: &mut impl rand::Rng,
+    manual: bool,
+) -> GenerationParams {
+    let pick = sched::pick_schedule_prompt_with_override(
+        schedule,
+        &settings.hemisphere,
+        &settings.season_override,
+        rng,
+    );
+    let mut params = schedule_params(schedule, &settings, pick.prompt, Some(pick.negative_prompt));
+    params.manual = manual;
+    params
+}
+
+/// Automatic schedule fire from the scheduler loop. Returns
+/// `Err(FireError::Memory(_))` when memory is insufficient right now so the
+/// caller can defer or skip the occurrence without losing the schedule;
+/// `Err(FireError::Other(_))` for hard enqueue failures.
 pub fn fire_schedule(
     state: &Arc<AppState>,
     schedule: &Schedule,
     rng: &mut impl rand::Rng,
 ) -> Result<(), FireError> {
+    fire_schedule_with(state, schedule, rng, false)
+}
+
+/// Manual "Run now" fire. Automatic pre-run conditions (idle/locked/CPU/GPU/
+/// RAM/battery/scheduler pause) are bypassed; only real feasibility failures
+/// (missing model/engine, not enough memory, validation) are reported.
+pub fn fire_schedule_manual(
+    state: &Arc<AppState>,
+    schedule: &Schedule,
+    rng: &mut impl rand::Rng,
+) -> Result<(), FireError> {
+    fire_schedule_with(state, schedule, rng, true)
+}
+
+fn fire_schedule_with(
+    state: &Arc<AppState>,
+    schedule: &Schedule,
+    rng: &mut impl rand::Rng,
+    manual: bool,
+) -> Result<(), FireError> {
     let settings = state.settings_snapshot();
-    let pick = sched::pick_schedule_prompt(schedule, &settings.hemisphere, rng);
-    let params = schedule_params(schedule, &settings, pick.prompt, Some(pick.negative_prompt));
+    let params = schedule_run_params(schedule, &settings, rng, manual);
     let check_params = params.clone();
     if let Some(reason) = state.memory_refusal(&check_params) {
-        tracing::info!("Schedule '{}' deferred: {reason}", schedule.name);
+        if manual {
+            tracing::info!("Manual run of schedule '{}' blocked: {reason}", schedule.name);
+        } else {
+            tracing::info!("Schedule '{}' deferred: {reason}", schedule.name);
+        }
         return Err(FireError::Memory(reason));
     }
-    match state.enqueue_job(params, 1) {
+    let priority = if manual { 0 } else { 1 };
+    match state.enqueue_job(params, priority) {
         Ok(job) => {
-            tracing::info!("Schedule '{}' queued job {}", schedule.name, job.id);
+            if manual {
+                tracing::info!("Manual run of schedule '{}' queued job {}", schedule.name, job.id);
+            } else {
+                tracing::info!("Schedule '{}' queued job {}", schedule.name, job.id);
+            }
             Ok(())
         }
         Err(e) => {
@@ -3158,7 +3303,11 @@ pub fn fire_schedule(
             // refusal as transient so the occurrence is deferred/skipped
             // instead of being lost on a hard error.
             if let Some(reason) = state.memory_refusal(&check_params) {
-                tracing::info!("Schedule '{}' deferred: {reason}", schedule.name);
+                if manual {
+                    tracing::info!("Manual run of schedule '{}' blocked: {reason}", schedule.name);
+                } else {
+                    tracing::info!("Schedule '{}' deferred: {reason}", schedule.name);
+                }
                 return Err(FireError::Memory(reason));
             }
             tracing::warn!("Schedule '{}' could not enqueue a job: {e}", schedule.name);
@@ -3432,6 +3581,34 @@ mod tests {
     }
 
     #[test]
+    fn display_progress_stage_keeps_real_pipeline_stage_for_ui() {
+        // Post-sampling work maps to watchdog "sampling" but the UI must show
+        // the actual pipeline stage.
+        for stage in ["tiling", "vae_encode", "vae_decode", "audio_decode", "video_upscale"] {
+            assert_eq!(display_progress_stage(stage, "sampling"), stage);
+        }
+        assert_eq!(display_progress_stage("sampling", "sampling"), "sampling");
+        // Load-time stages are shown as reported while loading.
+        for stage in ["loading", "executing", "preparing", "compiling", "saving"] {
+            let raw = stage.to_ascii_lowercase();
+            assert_eq!(display_progress_stage(stage, "loading"), raw);
+        }
+        // Concrete post-sampling stages are still shown while the watchdog
+        // stays in its coarse "sampling" phase.
+        for stage in ["saving", "compiling", "executing", "preparing"] {
+            assert_eq!(display_progress_stage(stage, "sampling"), stage);
+        }
+        // A late loading tick never regresses an active sampling phase; unknown
+        // stages fall back to the watchdog's current stage.
+        assert_eq!(display_progress_stage("loading", "sampling"), "sampling");
+        assert_eq!(display_progress_stage("mystery", "sampling"), "sampling");
+        assert_eq!(display_progress_stage("mystery", "loading"), "loading");
+        // Empty/mixed-case input is normalized.
+        assert_eq!(display_progress_stage("  VAE_Decode ", "sampling"), "vae_decode");
+        assert_eq!(display_progress_stage("", "loading"), "loading");
+    }
+
+    #[test]
     fn watchdog_cancel_grace_is_idempotent_and_suspends_phase_timeouts() {
         let t0 = Instant::now();
         let mut w = Watchdog::new("cpu", t0);
@@ -3609,6 +3786,40 @@ mod tests {
         assert!(p.fit_to_desktop);
         assert!(!p.allow_upscale);
         assert!(!p.quiet);
+        assert!(!p.manual);
+        assert!(p.is_background());
+    }
+
+    #[test]
+    fn manual_schedule_run_is_not_background_and_keeps_schedule_metadata() {
+        let mut settings = sample_settings();
+        settings.quiet_mode = true;
+        let interval = Schedule {
+            mode: "interval".into(),
+            params: ScheduleParams {
+                interval_minutes: 30,
+                quiet: true,
+                require_idle: true,
+                require_locked: true,
+                max_cpu_percent: 10.0,
+                max_gpu_percent: 10.0,
+                min_free_ram_mb: 4096,
+                ..Default::default()
+            },
+            ..sample_schedule(ScheduleParams::default())
+        };
+        let mut rng = rand::thread_rng();
+        let auto = schedule_run_params(&interval, &settings, &mut rng, false);
+        assert!(!auto.manual);
+        assert!(auto.is_background(), "automatic schedule runs stay background work");
+        let manual = schedule_run_params(&interval, &settings, &mut rng, true);
+        assert!(manual.manual);
+        assert!(!manual.is_background(), "manual Run now must never be background work");
+        // Schedule metadata/options are still preserved for the manual run.
+        assert_eq!(manual.source, "schedule:sched-1");
+        assert_eq!(manual.schedule_id.as_deref(), Some("sched-1"));
+        assert!(manual.quiet);
+        assert_eq!(manual.prompt, "schedule prompt");
     }
 
     #[test]
@@ -3657,6 +3868,44 @@ mod tests {
         empty_backend.backend = Some("  ".into());
         let p3 = schedule_params(&sample_schedule(empty_backend), &settings, "x".into(), None);
         assert!(p3.backend.is_none());
+    }
+
+    #[test]
+    fn schedule_params_propagate_vae_override_and_runner_falls_back_to_global() {
+        let mut settings = sample_settings();
+        settings.vae_path = "C:\\vae\\global.safetensors".into();
+
+        // Default schedule: follow the global Settings VAE path, auto decode.
+        let p = schedule_params(&sample_schedule(ScheduleParams::default()), &settings, "x".into(), None);
+        assert!(p.vae_path.is_none());
+        assert_eq!(p.vae_decode, VaeDecodeMode::Auto);
+        assert_eq!(
+            p.effective_vae_path(&settings.vae_path).as_deref(),
+            Some("C:\\vae\\global.safetensors")
+        );
+
+        // Per-schedule override wins for both path and decode mode.
+        let mut own = ScheduleParams::default();
+        own.vae_path = Some("  C:\\vae\\own.ckpt  ".into());
+        own.vae_decode = VaeDecodeMode::Full;
+        let p2 = schedule_params(&sample_schedule(own), &settings, "x".into(), None);
+        assert_eq!(p2.vae_path.as_deref(), Some("  C:\\vae\\own.ckpt  "));
+        assert_eq!(p2.vae_decode, VaeDecodeMode::Full);
+        assert_eq!(
+            p2.effective_vae_path(&settings.vae_path).as_deref(),
+            Some("C:\\vae\\own.ckpt")
+        );
+
+        // Explicit empty override selects the model's built-in VAE and never
+        // sends the global path or an empty string to the engine.
+        let mut builtin = ScheduleParams::default();
+        builtin.vae_path = Some("  ".into());
+        let p3 = schedule_params(&sample_schedule(builtin), &settings, "x".into(), None);
+        assert_eq!(p3.effective_vae_path(&settings.vae_path), None);
+
+        // Empty global + no override resolves to the built-in VAE.
+        settings.vae_path.clear();
+        assert_eq!(p.effective_vae_path(&settings.vae_path), None);
     }
 
     #[test]
@@ -3737,6 +3986,9 @@ mod tests {
             progress_total: 0,
             elapsed_ms: 0,
             worker_pid: None,
+            wait_reasons: Vec::new(),
+            stage_before_pause: String::new(),
+            resume_override: false,
         }
     }
 

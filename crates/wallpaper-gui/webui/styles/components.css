@@ -34,15 +34,15 @@
 .btn-primary {
   color: var(--on-accent);
   background: linear-gradient(180deg, var(--accent-hover), var(--accent));
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .28) inset, 0 8px 20px -10px rgba(255, 92, 43, .7);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .28) inset, 0 8px 20px -10px rgba(var(--accent-rgb), .7);
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ff7d55, var(--accent-hover));
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .3) inset, 0 10px 26px -10px rgba(255, 92, 43, .8);
+  background: linear-gradient(180deg, var(--accent-hot), var(--accent-hover));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .3) inset, 0 10px 26px -10px rgba(var(--accent-rgb), .8);
 }
 .btn-primary:active:not(:disabled) {
   background: var(--accent-press);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .15) inset, 0 4px 12px -8px rgba(255, 92, 43, .7);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .15) inset, 0 4px 12px -8px rgba(var(--accent-rgb), .7);
 }
 
 .btn-secondary {
@@ -77,9 +77,8 @@
 
 .btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
 }
-[data-theme="dark"] .btn-danger { color: #22090a; }
 .btn-danger:hover:not(:disabled) { filter: brightness(1.07); }
 
 .btn-danger-soft {
@@ -565,7 +564,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright));
   transition: width var(--dur-3) var(--ease-out);
 }
 .bar-indeterminate > i {

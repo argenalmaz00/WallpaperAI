@@ -69,6 +69,20 @@ Two local-only protocols exist. Neither binds a network socket.
 | `IMPORT_LORA` | `path` (local file ≥ 4 KB, `.safetensors`/`.ckpt`/`.pt`/`.pth`/`.gguf`/`.bin`) | `LORAS` (copied into the library) or `ERROR` |
 | `REMOVE_LORA` | `lora_id` | `LORAS` or `ERROR` (`busy` when a running/queued job uses it) |
 | `SET_MODEL_LORAS` | `model_id`, `loras: [{ lora_id, weight }]` (empty list clears) | `MODELS { models, models_dir }` or `ERROR` |
+| `UPDATE_INSTALL_GUARD` | optional `lock` (default `false`) | `UPDATE_INSTALL_GUARD { guard: UpdateInstallGuard }` |
+| `CANCEL_UPDATE_INSTALL` | — | `OK` (releases an install lock) |
+
+`UpdateInstallGuard` is `{ allowed, reason, minutes_until_run?, detail }`.
+Installation of an application update is refused while a job is active or
+paused (`reason: "generation"`), while jobs are queued (`"queue"`), or when an
+enabled schedule is due/overdue or runs within the next 10 minutes
+(`"schedule"`, with `minutes_until_run` and the schedule name in `detail`).
+An enabled `idle` schedule without a computed next run is refused
+conservatively as `"schedule_idle"`. With `lock: true` and an allowed result
+the service atomically takes a 5-minute install lock: `GENERATE_IMAGE` is
+rejected and the scheduler skips ticks (and cannot enqueue due schedules) until
+`CANCEL_UPDATE_INSTALL` or the lock expires (the installer restarts the
+service, which clears it).
 
 Errors use `{ "kind": "ERROR", "code": "...", "message": "..." }`, for example
 `invalid_request`, `not_found`, `busy`, `model_error`.
@@ -283,11 +297,15 @@ For a `Generate` request the worker:
 - applies `SetProcessAffinityMask` for `affinity_mask` (when non-zero) for the
   duration of the job and restores the previous mask afterwards;
 - switches to `BELOW_NORMAL_PRIORITY_CLASS` when `low_priority` is true;
-- with `quiet: true` enables `vae_tiling.enabled` and `auto_fit` engine options,
+- with `quiet: true` enables `auto_fit` and `vae_tiling.enabled` engine options,
   and on non-CPU backends passes `vram_limit_mb` (when set) as the `max_vram`
-  engine option (GiB string, e.g. `"3.000"`); `vae_tiling.enabled` is also set
-  for GPU jobs above 1 megapixel (e.g. 1920×1080) even when not quiet; changing
-  any of these options reloads the cached engine;
+  engine option (GiB string, e.g. `"3.000"`). `params.vae_decode` selects VAE
+  tiling: `auto` (default) tiles quiet jobs and outputs above 1 megapixel
+  (e.g. 1920×1080), `tiled` always tiles, and `full` skips up-front tiling for
+  non-quiet jobs (quiet jobs still tile for memory safety). The resolved
+  top-level `vae_path` (from `params.vae_path` or the global `settings.vae_path`)
+  is omitted/`null` for the model's built-in VAE and is part of the engine
+  cache key, so a per-job VAE override reloads the cached engine;
 - keeps the loaded engine cached when `(engine_dir, model_path, threads, quiet,
   device, vae_path, vram_limit_mb)` are unchanged. `Done.backend` is the engine
   actually used (`vulkan` when a `cuda` request fell back because the CUDA

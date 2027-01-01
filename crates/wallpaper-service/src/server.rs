@@ -178,6 +178,153 @@ mod tests {
         assert!(!is_pipe_conflict(&io::Error::from_raw_os_error(2)));
     }
 
+    fn save_test_schedule(enabled: bool) -> Schedule {
+        Schedule {
+            id: "sched-1".into(),
+            name: "Morning".into(),
+            mode: "daily".into(),
+            enabled,
+            prompt: "sunrise".into(),
+            negative_prompt: String::new(),
+            params: ScheduleParams {
+                time: "09:30".into(),
+                ..Default::default()
+            },
+            next_run_at: None,
+            last_run_at: None,
+            created_at: String::new(),
+        }
+    }
+
+    fn local_naive(rfc3339: &str) -> chrono::NaiveDateTime {
+        chrono::DateTime::parse_from_rfc3339(rfc3339)
+            .unwrap()
+            .naive_local()
+    }
+
+    #[test]
+    fn create_enabled_schedule_computes_next_run() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        let mut incoming = save_test_schedule(true);
+        incoming.id.clear();
+        let created = resolve_schedule_for_save(incoming, None, now, "2026-03-10T08:00:00+00:00");
+        assert!(!created.id.is_empty());
+        assert_eq!(created.created_at, "2026-03-10T08:00:00+00:00");
+        assert!(created.last_run_at.is_none());
+        let next = created.next_run_at.unwrap();
+        assert_eq!(
+            local_naive(&next),
+            chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+                .unwrap()
+                .and_hms_opt(9, 30, 0)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn create_disabled_schedule_has_no_next_run() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        let created = resolve_schedule_for_save(save_test_schedule(false), None, now, "now");
+        assert!(created.next_run_at.is_none());
+    }
+
+    #[test]
+    fn editing_enabled_schedule_preserves_existing_next_run_and_audit_fields() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        let existing = Schedule {
+            enabled: true,
+            next_run_at: Some("2026-03-12T09:30:00+00:00".into()),
+            last_run_at: Some("2026-03-09T09:30:00+00:00".into()),
+            created_at: "2026-03-01T00:00:00+00:00".into(),
+            ..save_test_schedule(true)
+        };
+        // Payload has a changed time and a stale/missing next run (e.g. old UI).
+        let mut incoming = save_test_schedule(true);
+        incoming.params.time = "21:00".into();
+        incoming.next_run_at = None;
+        incoming.last_run_at = None;
+        incoming.created_at = "1999-01-01T00:00:00+00:00".into();
+        let saved = resolve_schedule_for_save(incoming, Some(&existing), now, "2026-03-10T08:00:00+00:00");
+        assert_eq!(saved.next_run_at.as_deref(), Some("2026-03-12T09:30:00+00:00"));
+        assert_eq!(saved.last_run_at.as_deref(), Some("2026-03-09T09:30:00+00:00"));
+        assert_eq!(saved.created_at, "2026-03-01T00:00:00+00:00");
+        assert_eq!(saved.params.time, "21:00");
+    }
+
+    #[test]
+    fn enabling_schedule_computes_fresh_next_run() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        let existing = Schedule {
+            enabled: false,
+            next_run_at: None,
+            ..save_test_schedule(false)
+        };
+        let saved = resolve_schedule_for_save(save_test_schedule(true), Some(&existing), now, "now");
+        let next = saved.next_run_at.expect("newly enabled schedule gets a next run");
+        assert_eq!(
+            local_naive(&next),
+            chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+                .unwrap()
+                .and_hms_opt(9, 30, 0)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn enabled_schedule_with_missing_or_invalid_next_run_is_recomputed() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        for bad in [None, Some("not-a-date".to_string()), Some("".to_string())] {
+            let existing = Schedule {
+                enabled: true,
+                next_run_at: bad,
+                ..save_test_schedule(true)
+            };
+            let mut incoming = save_test_schedule(true);
+            incoming.next_run_at = Some("2001-01-01T00:00:00+00:00".into());
+            let saved = resolve_schedule_for_save(incoming, Some(&existing), now, "now");
+            let next = saved.next_run_at.expect("missing/invalid next run is recomputed");
+            assert_eq!(
+                local_naive(&next),
+                chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+                    .unwrap()
+                    .and_hms_opt(9, 30, 0)
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn disabling_schedule_clears_next_run() {
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 3, 10)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        let existing = Schedule {
+            enabled: true,
+            next_run_at: Some("2026-03-12T09:30:00+00:00".into()),
+            ..save_test_schedule(true)
+        };
+        let mut incoming = save_test_schedule(false);
+        incoming.next_run_at = Some("2026-03-12T09:30:00+00:00".into());
+        let saved = resolve_schedule_for_save(incoming, Some(&existing), now, "now");
+        assert!(saved.next_run_at.is_none());
+    }
+
     #[test]
     fn retry_backs_off_caps_and_throttles_logs() {
         let mut retry = RetryState::new();
@@ -338,6 +485,10 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
                 Response::error("not_found", "No queued or running job matches this id")
             }
         }
+        Request::ContinueJob { job_id } => match state.continue_job(&job_id) {
+            Ok(()) => Response::Ok,
+            Err((code, message)) => Response::error(code, message),
+        },
         Request::RetryJob { job_id } => match state.db.get_job(&job_id) {
             None => Response::error("not_found", "Job not found"),
             Some(job) => {
@@ -408,7 +559,7 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
         Request::RunScheduleNow { id } => match state.db.get_schedule(&id) {
             Some(s) => {
                 let mut rng = rand::thread_rng();
-                match crate::runner::fire_schedule(state, &s, &mut rng) {
+                match crate::runner::fire_schedule_manual(state, &s, &mut rng) {
                     Ok(()) => Response::Ok,
                     Err(e) => Response::error("schedule_failed", e.message()),
                 }
@@ -457,6 +608,13 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
             Err(e) => Response::error("lora", e),
         },
         Request::SetModelLoras { model_id, loras } => set_model_loras(state, &model_id, &loras),
+        Request::UpdateInstallGuard { lock } => Response::UpdateInstallGuard {
+            guard: state.update_install_guard(lock),
+        },
+        Request::CancelUpdateInstall => {
+            state.cancel_update_install();
+            Response::Ok
+        }
         Request::GetLogs { lines } => {
             // Reading/tailing the log file is synchronous disk I/O; do it on
             // the blocking pool so the pipe accept loop stays responsive.
@@ -498,27 +656,84 @@ async fn dispatch(state: &Arc<AppState>, req: Request) -> Response {
     }
 }
 
+/// Resolve the persisted fields of a schedule being created or updated.
+///
+/// Editing an existing enabled schedule must not move its pending occurrence
+/// (or disturb a job already running for it), so a valid stored
+/// `next_run_at` is preserved as-is. A fresh next run is only computed when
+/// it is genuinely required:
+/// - the schedule is created enabled,
+/// - it transitions from disabled to enabled,
+/// - it is enabled but the stored `next_run_at` is missing or unparsable.
+///
+/// Disabling clears `next_run_at`. Stored identity/audit fields
+/// (`id`, `created_at`, `last_run_at`) are authoritative on update so a stale
+/// client payload cannot rewind them.
+fn resolve_schedule_for_save(
+    mut schedule: Schedule,
+    existing: Option<&Schedule>,
+    now: chrono::NaiveDateTime,
+    now_iso: &str,
+) -> Schedule {
+    match existing {
+        None => {
+            if schedule.id.is_empty() {
+                schedule.id = new_id();
+            }
+            schedule.created_at = now_iso.to_string();
+            schedule.last_run_at = None;
+            if schedule.enabled {
+                wallpaper_scheduler::refresh_next_run(&mut schedule, now);
+            } else {
+                schedule.next_run_at = None;
+            }
+        }
+        Some(prev) => {
+            schedule.id = prev.id.clone();
+            schedule.created_at = prev.created_at.clone();
+            schedule.last_run_at = prev.last_run_at.clone();
+            if schedule.enabled {
+                let had_valid_next = prev
+                    .next_run_at
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                    .is_some();
+                if !prev.enabled || !had_valid_next {
+                    wallpaper_scheduler::refresh_next_run(&mut schedule, now);
+                } else {
+                    schedule.next_run_at = prev.next_run_at.clone();
+                }
+            } else {
+                schedule.next_run_at = None;
+            }
+        }
+    }
+    schedule
+}
+
 fn save_schedule(state: &Arc<AppState>, mut schedule: Schedule, create: bool) -> Response {
     schedule.normalize_legacy();
     schedule.params.sanitize();
     if let Err(e) = schedule.validate() {
         return Response::error("invalid_schedule", e);
     }
-    if create {
-        if schedule.id.is_empty() {
-            schedule.id = new_id();
-        }
-        schedule.created_at = now_rfc3339();
-    } else if state.db.get_schedule(&schedule.id).is_none() {
-        return Response::error("not_found", "Schedule not found");
-    }
-    if schedule.enabled {
-        let mut s = schedule.clone();
-        wallpaper_scheduler::refresh_next_run(&mut s, chrono::Local::now().naive_local());
-        schedule = s;
+    let existing = if create {
+        None
     } else {
-        schedule.next_run_at = None;
-    }
+        match state.db.get_schedule(&schedule.id) {
+            Some(prev) => Some(prev),
+            None => return Response::error("not_found", "Schedule not found"),
+        }
+    };
+    let now = chrono::Local::now();
+    let schedule = resolve_schedule_for_save(
+        schedule,
+        existing.as_ref(),
+        now.naive_local(),
+        &now.to_rfc3339(),
+    );
     match state.db.upsert_schedule(&schedule) {
         Ok(()) => Response::Schedules {
             schedules: state.db.list_schedules(),

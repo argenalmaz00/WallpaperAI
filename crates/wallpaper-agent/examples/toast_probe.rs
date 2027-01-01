@@ -78,6 +78,9 @@ fn synthetic_job(mode: &str) -> Job {
         progress_total: if queued { 0 } else { 20 },
         elapsed_ms: if queued { 0 } else { 5300 },
         worker_pid: None,
+        wait_reasons: Vec::new(),
+        stage_before_pause: String::new(),
+        resume_override: false,
     }
 }
 

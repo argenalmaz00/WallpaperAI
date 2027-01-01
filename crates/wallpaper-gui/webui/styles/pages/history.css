@@ -691,7 +691,7 @@
   aspect-ratio: 1;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, var(--accent-hover), var(--accent) 70%);
-  box-shadow: 0 0 46px rgba(255, 92, 43, 0.45);
+  box-shadow: 0 0 46px rgba(var(--accent-rgb), 0.45);
 }
 
 .history-hero-ridge {
@@ -1070,7 +1070,7 @@
 }
 
 .history-lb-panel ::selection {
-  background: rgba(255, 92, 43, 0.3);
+  background: rgba(var(--accent-rgb), 0.3);
   color: #fff;
 }
 
@@ -1188,7 +1188,7 @@
 
 .history-lb-badge.accent {
   border-color: transparent;
-  background: rgba(255, 92, 43, 0.14);
+  background: rgba(var(--accent-rgb), 0.14);
   color: #ff9a74;
 }
 
@@ -1331,13 +1331,13 @@
   background: linear-gradient(180deg, var(--accent-hover), var(--accent));
   color: var(--lb-on-accent);
   box-shadow:
-    0 10px 24px -12px rgba(255, 92, 43, 0.65),
+    0 10px 24px -12px rgba(var(--accent-rgb), 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .history-lb-btn.primary:hover:not(:disabled) {
   border-color: transparent;
-  background: linear-gradient(180deg, #ff7d55, var(--accent-hover));
+  background: linear-gradient(180deg, var(--accent-hot), var(--accent-hover));
 }
 
 .history-lb-btn.soft {

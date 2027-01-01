@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use wallpaper_core::*;
 
@@ -62,7 +62,13 @@ pub struct Inner {
     pub rotation_index: usize,
     pub device_summary: String,
     pub model_summary: String,
+    /// Per-schedule pre-run condition wait reasons (enabled, due, blocked).
+    pub schedule_waits: BTreeMap<String, ScheduleWaitReason>,
     pub shutdown: bool,
+    /// Until when new generation jobs and schedule runs are blocked because
+    /// the GUI is launching an application update installer
+    /// (`UPDATE_INSTALL_GUARD { lock: true }`). `None` = not locked.
+    pub update_install_until: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -84,6 +90,20 @@ impl AgentSession {
 impl Inner {
     pub fn agent_online(&self) -> bool {
         self.agents.values().any(|a| a.is_online())
+    }
+
+    /// True while an application update installer launch holds the lock.
+    /// Expired locks are cleared lazily so a cancelled UAC prompt or a failed
+    /// installer launch never blocks generation forever.
+    pub fn update_install_locked(&mut self) -> bool {
+        match self.update_install_until {
+            Some(until) if Instant::now() < until => true,
+            Some(_) => {
+                self.update_install_until = None;
+                false
+            }
+            None => false,
+        }
     }
 }
 
@@ -1041,9 +1061,53 @@ impl AppState {
         self.inner.lock().unwrap().queue.len()
     }
 
+    /// Evaluate the application update install guard under the state lock and,
+    /// when `lock` is true and installation is allowed, acquire the install
+    /// lock. While locked, `enqueue_job` refuses new work and the scheduler
+    /// skips its ticks, so a generation cannot start between this check and
+    /// the installer replacing the binaries. An already-held (non-expired)
+    /// lock is simply renewed: the schedules frozen by that lock must not
+    /// block a retry after the user dismissed the UAC prompt.
+    pub fn update_install_guard(&self, lock: bool) -> UpdateInstallGuard {
+        let schedules = self.db.list_schedules();
+        let now = chrono::Local::now();
+        let mut inner = self.inner.lock().unwrap();
+        if inner.update_install_locked() {
+            if lock {
+                inner.update_install_until =
+                    Some(Instant::now() + Duration::from_secs(UPDATE_INSTALL_LOCK_SECS));
+            }
+            return UpdateInstallGuard::allow();
+        }
+        let guard = crate::update_guard::evaluate_update_install_guard(
+            inner.active.is_some(),
+            inner.queue.len(),
+            &schedules,
+            now,
+        );
+        if guard.allowed && lock {
+            inner.update_install_until =
+                Some(Instant::now() + Duration::from_secs(UPDATE_INSTALL_LOCK_SECS));
+            tracing::info!("Update install lock acquired");
+        }
+        guard
+    }
+
+    /// Release the update install lock (for example when the installer
+    /// process could not be spawned). Safe to call when no lock is held.
+    pub fn cancel_update_install(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.update_install_until.take().is_some() {
+            tracing::info!("Update install lock released");
+        }
+    }
+
     /// Validate and enqueue a generation job. Returns the queued job.
     pub fn enqueue_job(&self, mut params: GenerationParams, priority: i32) -> Result<Job, String> {
         params.validate()?;
+        if self.inner.lock().unwrap().update_install_locked() {
+            return Err("The application is being updated; generation is temporarily unavailable".into());
+        }
         let settings = self.settings_snapshot();
         let model = self
             .resolve_model(&settings, Some(&params.model_id))
@@ -1091,6 +1155,16 @@ impl AppState {
             params.use_model_loras = false;
         }
         params.loras = self.resolve_loras(&params.loras)?;
+        // An explicit per-job VAE file must exist before the job is queued.
+        // `Some("")` intentionally selects the model's built-in VAE (ignoring
+        // the global setting) and `None` follows the global setting; neither
+        // needs a file check here.
+        if let Some(vae) = params.vae_path.as_deref() {
+            let vae = vae.trim();
+            if !vae.is_empty() && !Path::new(vae).is_file() {
+                return Err(format!("VAE file not found: {vae}"));
+            }
+        }
         if params.fit_to_desktop && (params.target_width < 64 || params.target_height < 64) {
             let Some((w, h)) = self.desktop_target_size() else {
                 return Err(
@@ -1186,9 +1260,17 @@ impl AppState {
             progress_total: 0,
             elapsed_ms: 0,
             worker_pid: None,
+            wait_reasons: Vec::new(),
+            stage_before_pause: String::new(),
+            resume_override: false,
         };
         {
             let mut inner = self.inner.lock().unwrap();
+            // Re-check under the lock: UPDATE_INSTALL_GUARD may have acquired
+            // the install lock after the early check above.
+            if inner.update_install_locked() {
+                return Err("The application is being updated; generation is temporarily unavailable".into());
+            }
             let owner = inner.owner_session;
             let owner_user = if inner.owner_user.is_empty() {
                 None
@@ -1262,6 +1344,60 @@ impl AppState {
         false
     }
 
+    /// User clicked "Continue anyway" on a paused background job. Persists the
+    /// per-job override so non-resource waiting conditions no longer pause it
+    /// again, clears the displayed wait reasons and resumes the worker. Hard
+    /// resource safety (critical free RAM) is still enforced: when the PC is
+    /// critically low on memory the request is refused with the concrete
+    /// reason and the job stays paused with its progress preserved.
+    pub fn continue_job(&self, job_id: &str) -> Result<(), (&'static str, String)> {
+        let active_id = {
+            let inner = self.inner.lock().unwrap();
+            match inner.active.as_ref() {
+                Some(a) if job_id.is_empty() || a.id == job_id => Some((a.id.clone(), a.stage.clone())),
+                _ => None,
+            }
+        };
+        let Some((active_id, stage)) = active_id else {
+            return Err(("not_found", "No paused job matches this id".into()));
+        };
+        if stage != "paused" {
+            return Err(("conflict", "The job is not paused".into()));
+        }
+        let settings = self.settings_snapshot();
+        let (_, avail_ram_mb) = sysinfo::quick_memory_mb();
+        if let Some(reason) = paused_job_continue_refusal(
+            avail_ram_mb,
+            settings.preempt_min_free_ram_mb,
+            settings.preempt_critical_free_ram_mb,
+        ) {
+            return Err(("resource", reason));
+        }
+        let snapshot = {
+            let mut inner = self.inner.lock().unwrap();
+            match inner.active.as_mut() {
+                Some(a) if a.id == active_id && a.stage == "paused" => {
+                    a.resume_override = true;
+                    a.wait_reasons.clear();
+                    Some(a.clone())
+                }
+                _ => None,
+            }
+        };
+        let Some(snapshot) = snapshot else {
+            return Err(("conflict", "The job is no longer paused".into()));
+        };
+        let _ = self.db.upsert_job(&snapshot);
+        tracing::info!(
+            "Continue anyway requested for paused job {} (override persisted)",
+            active_id
+        );
+        let _ = self.job_tx.send(JobCommand::Resume {
+            job_id: active_id,
+        });
+        Ok(())
+    }
+
     pub fn queue_status(&self, limit: u32) -> (Option<Job>, Vec<Job>) {
         let inner = self.inner.lock().unwrap();
         let active = inner.active.clone();
@@ -1319,6 +1455,7 @@ impl AppState {
             last_completed_job: inner.last_completed.clone(),
             device_summary: inner.device_summary.clone(),
             model_summary: inner.model_summary.clone(),
+            schedule_waits: inner.schedule_waits.values().cloned().collect(),
             service_host: format!(
                 "{} (pid {})",
                 std::env::var("COMPUTERNAME").unwrap_or_else(|_| "local".into()),
@@ -1426,6 +1563,43 @@ impl AppState {
         let inner = self.inner.lock().unwrap();
         pick_notification_job(inner.active.as_ref(), &inner.queue)
     }
+}
+
+/// Hard resource safety guard shared by automatic preemption and the manual
+/// "Continue anyway" action: a critical free-RAM shortage must never be
+/// bypassed by a user override. Returns the concrete reason when the guard
+/// trips. A threshold of 0 disables the check.
+pub(crate) fn critical_ram_reason(avail_ram_mb: u64, critical_free_ram_mb: u64) -> Option<String> {
+    if critical_free_ram_mb > 0 && avail_ram_mb < critical_free_ram_mb {
+        Some(format!(
+            "critical free RAM: {avail_ram_mb} MB available, below the {critical_free_ram_mb} MB critical threshold"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Refusal returned when "Continue anyway" cannot safely resume a paused job.
+/// Non-resource waiting conditions are bypassed by the override, but PC memory
+/// resource limits still apply: the hard critical free-RAM guard and the
+/// configurable soft free-RAM threshold (0 disables it) each refuse with a
+/// concrete explanation.
+pub(crate) fn paused_job_continue_refusal(
+    avail_ram_mb: u64,
+    preempt_min_free_ram_mb: u64,
+    critical_free_ram_mb: u64,
+) -> Option<String> {
+    if let Some(reason) = critical_ram_reason(avail_ram_mb, critical_free_ram_mb) {
+        return Some(format!(
+            "Cannot continue the paused job: {reason}. Close memory-heavy applications and try again."
+        ));
+    }
+    if preempt_min_free_ram_mb > 0 && avail_ram_mb < preempt_min_free_ram_mb {
+        return Some(format!(
+            "Cannot continue the paused job: free RAM {avail_ram_mb} MB is below the {preempt_min_free_ram_mb} MB limit. Close memory-heavy applications and try again."
+        ));
+    }
+    None
 }
 
 /// Safety reserves (MiB) used by the pre-flight memory checks.
@@ -1840,9 +2014,9 @@ mod tests {
         apply_agent_ack, backend_candidates, cpu_required_ram_mb, decide_memory,
         effective_device_request, evaluate_cpu_memory, evaluate_gpu_memory,
         gpu_offloaded_weights_mb, gpu_required_host_ram_mb, gpu_required_vram_mb,
-        gpu_resident_weight_budget_mb, match_backend_device, pick_backend, pick_notification_job,
-        DeviceInfo, Inner, MemoryDecision, GPU_MIN_RESIDENT_WEIGHT_DIVISOR, RAM_MARGIN_MB,
-        VRAM_MARGIN_MB,
+        gpu_resident_weight_budget_mb, match_backend_device, paused_job_continue_refusal,
+        pick_backend, pick_notification_job, DeviceInfo, Inner, MemoryDecision,
+        GPU_MIN_RESIDENT_WEIGHT_DIVISOR, RAM_MARGIN_MB, VRAM_MARGIN_MB,
     };
     use std::collections::BTreeMap;
     use wallpaper_core::*;
@@ -1891,7 +2065,32 @@ mod tests {
             progress_total: 20,
             elapsed_ms: 1200,
             worker_pid: None,
+            wait_reasons: Vec::new(),
+            stage_before_pause: String::new(),
+            resume_override: false,
         }
+    }
+
+    #[test]
+    fn continue_anyway_refuses_below_soft_or_critical_free_ram() {
+        // Plenty of RAM: the user override is allowed.
+        assert!(paused_job_continue_refusal(2048, 1024, 512).is_none());
+        // Soft threshold (0 = disabled) also protects resources.
+        assert!(paused_job_continue_refusal(800, 1024, 512).is_some());
+        assert!(paused_job_continue_refusal(800, 0, 512).is_none());
+        // Below the hard critical threshold: critical refusal wins.
+        let reason = paused_job_continue_refusal(256, 1024, 512).expect("critical RAM must refuse");
+        assert!(reason.contains("256 MB"), "reason should include available RAM: {reason}");
+        assert!(reason.contains("512 MB"), "reason should include threshold: {reason}");
+        assert!(reason.contains("critical free RAM"), "reason should name the guard: {reason}");
+        // Soft limit refusal names available RAM and the configured limit.
+        let soft = paused_job_continue_refusal(800, 1024, 512).expect("soft RAM must refuse");
+        assert!(soft.contains("800 MB"), "reason should include available RAM: {soft}");
+        assert!(soft.contains("1024 MB"), "reason should include limit: {soft}");
+        // Unknown free RAM (0) is never allowed while either guard is enabled.
+        assert!(paused_job_continue_refusal(0, 1024, 512).is_some());
+        // Thresholds of 0 disable the guards.
+        assert!(paused_job_continue_refusal(10, 0, 0).is_none());
     }
 
     #[test]

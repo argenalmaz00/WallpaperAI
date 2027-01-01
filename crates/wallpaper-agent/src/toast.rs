@@ -1372,6 +1372,9 @@ mod tests {
             progress_total: total,
             elapsed_ms: ms,
             worker_pid: None,
+            wait_reasons: Vec::new(),
+            stage_before_pause: String::new(),
+            resume_override: false,
         }
     }
 

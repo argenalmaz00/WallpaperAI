@@ -16,6 +16,7 @@ mod runner;
 mod server;
 mod service;
 mod state;
+mod update_guard;
 mod winsession;
 
 use std::path::PathBuf;

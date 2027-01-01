@@ -221,7 +221,7 @@
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright));
   opacity: .34;
   transition: width var(--dur-3) var(--ease-out);
 }
@@ -658,7 +658,7 @@
   left: 0;
   width: 40%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), #ff8a5c);
+  background: linear-gradient(90deg, var(--accent), var(--accent-bright));
   animation: bootLoadingSlide 1.35s var(--ease-in-out) infinite;
 }
 @keyframes bootLoadingSlide {

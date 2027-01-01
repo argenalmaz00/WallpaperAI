@@ -524,9 +524,14 @@ async fn tray_generate(shell: &shell::Shell, quiet: bool) {
         wallpaper_target: settings.wallpaper_target.clone(),
         source: "tray".into(),
         schedule_id: None,
+        manual: false,
         loras: settings.default_loras.clone(),
         // The service merges the LoRAs bound to the resolved model.
         use_model_loras: true,
+        // Tray generation follows the global VAE path / built-in VAE and the
+        // default auto VAE decode mode.
+        vae_path: None,
+        vae_decode: Default::default(),
         fit_to_desktop: settings.auto_fit_desktop,
         allow_upscale: settings.upscale_to_desktop,
         target_width: 0,

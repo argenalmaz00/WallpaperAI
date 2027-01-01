@@ -110,6 +110,38 @@ register('activity', {
     'queue.stage.sampling': 'Step {step} of {total}',
     'queue.stage.running': 'Running',
     'queue.stage.paused': 'Paused — waiting for conditions',
+    'queue.stage.samplingPlain': 'Generating',
+    'queue.stage.executing': 'Running the model',
+    'queue.stage.preparing': 'Preparing the model',
+    'queue.stage.compiling': 'Compiling the engine',
+    'queue.stage.tiling': 'Tiling the image',
+    'queue.stage.vaeEncode': 'Encoding with VAE',
+    'queue.stage.vaeDecode': 'Decoding the image',
+    'queue.stage.audioDecode': 'Decoding audio',
+    'queue.stage.videoUpscale': 'Upscaling video',
+    'queue.stage.saving': 'Saving the image',
+    'queue.continueAnyway': 'Continue anyway',
+    'queue.continueHint': 'Bypasses background waiting conditions; memory safety checks still apply.',
+    'queue.pausedAt': 'Paused at {stage}',
+    'queue.waitingFor': 'Waiting for: {reasons}',
+    'queue.wait.userActive': 'you are actively using the PC',
+    'queue.wait.schedulerPaused': 'scheduler is paused',
+    'queue.wait.battery': 'running on battery power',
+    'queue.wait.externalCpu': 'other apps are using the CPU',
+    'queue.wait.externalGpu': 'other apps are using the GPU',
+    'queue.wait.lowRam': 'low free memory',
+    'queue.wait.other': 'background conditions are not met',
+    'queue.wait.schedLocked': 'desktop is not locked',
+    'queue.wait.schedIdle': 'PC is not idle',
+    'queue.wait.schedCpu': 'CPU load is too high',
+    'queue.wait.schedGpu': 'GPU load is too high',
+    'queue.wait.schedGpuUnavailable': 'GPU load is unavailable',
+    'queue.wait.schedRam': 'low free memory',
+    'queue.wait.schedBusy': 'worker is busy',
+    'queue.wait.schedMemory': 'not enough free memory',
+    'queue.wait.schedPaused': 'scheduler is paused',
+    'queue.wait.schedNoUser': 'no signed-in user',
+    'queue.wait.schedOther': 'schedule conditions are not met',
     'queue.pausedBadge': 'Paused',
     'queue.stage.elapsed': '{time} elapsed',
     'queue.stage.eta': 'ETA {time}',
@@ -125,6 +157,7 @@ register('activity', {
     'toast.refreshed': 'Data refreshed',
     'toast.logsRefreshed': 'Logs refreshed',
     'toast.logsCopied': 'Logs copied to clipboard',
+    'toast.continueRequested': 'Continuing the paused generation',
     'logs.eyebrow': 'Service log',
     'logs.follow': 'Follow tail',
     'logs.lines': 'Lines: {count}',
@@ -223,9 +256,41 @@ register('activity', {
     'queue.priority': 'Приоритет {n}',
     'queue.stage.loading': 'Загрузка модели',
     'queue.stage.starting': 'Запуск worker',
-    'queue.stage.sampling': 'Step {step} of {total}',
+    'queue.stage.sampling': 'Шаг {step} из {total}',
     'queue.stage.running': 'Выполняется',
     'queue.stage.paused': 'Пауза — ожидание условий',
+    'queue.stage.samplingPlain': 'Генерация',
+    'queue.stage.executing': 'Выполнение модели',
+    'queue.stage.preparing': 'Подготовка модели',
+    'queue.stage.compiling': 'Компиляция движка',
+    'queue.stage.tiling': 'Разбиение изображения на фрагменты',
+    'queue.stage.vaeEncode': 'Кодирование VAE',
+    'queue.stage.vaeDecode': 'Декодирование изображения',
+    'queue.stage.audioDecode': 'Декодирование аудио',
+    'queue.stage.videoUpscale': 'Увеличение видео',
+    'queue.stage.saving': 'Сохранение изображения',
+    'queue.continueAnyway': 'Продолжить',
+    'queue.continueHint': 'Снимает фоновые ограничения; проверка безопасности памяти остаётся.',
+    'queue.pausedAt': 'Пауза на этапе: {stage}',
+    'queue.waitingFor': 'Ожидание: {reasons}',
+    'queue.wait.userActive': 'вы активно работаете за компьютером',
+    'queue.wait.schedulerPaused': 'планировщик на паузе',
+    'queue.wait.battery': 'питание от батареи',
+    'queue.wait.externalCpu': 'другие приложения нагружают CPU',
+    'queue.wait.externalGpu': 'другие приложения нагружают GPU',
+    'queue.wait.lowRam': 'мало свободной памяти',
+    'queue.wait.other': 'фоновые условия не выполнены',
+    'queue.wait.schedLocked': 'рабочий стол не заблокирован',
+    'queue.wait.schedIdle': 'компьютер не простаивает',
+    'queue.wait.schedCpu': 'слишком высокая загрузка CPU',
+    'queue.wait.schedGpu': 'слишком высокая загрузка GPU',
+    'queue.wait.schedGpuUnavailable': 'загрузка GPU недоступна',
+    'queue.wait.schedRam': 'мало свободной памяти',
+    'queue.wait.schedBusy': 'worker занят',
+    'queue.wait.schedMemory': 'недостаточно свободной памяти',
+    'queue.wait.schedPaused': 'планировщик на паузе',
+    'queue.wait.schedNoUser': 'нет активного пользователя',
+    'queue.wait.schedOther': 'условия расписания не выполнены',
     'queue.pausedBadge': 'Пауза',
     'queue.stage.elapsed': 'Прошло {time}',
     'queue.stage.eta': 'Осталось {time}',
@@ -241,6 +306,7 @@ register('activity', {
     'toast.refreshed': 'Данные обновлены',
     'toast.logsRefreshed': 'Журнал обновлён',
     'toast.logsCopied': 'Журнал скопирован в буфер обмена',
+    'toast.continueRequested': 'Продолжаем приостановленную генерацию',
     'logs.eyebrow': 'Журнал службы',
     'logs.follow': 'Автопрокрутка',
     'logs.lines': 'Строк: {count}',
@@ -382,21 +448,99 @@ function modelLabel(job, state) {
   return rec ? (rec.file_name || rec.id) : (pid || t('activity.queue.defaultModel'));
 }
 
+function stageLabelFor(stage, step, total) {
+  switch (String(stage || '').trim().toLowerCase()) {
+    case 'starting': return t('activity.queue.stage.starting');
+    case 'loading': return t('activity.queue.stage.loading');
+    case 'executing': return t('activity.queue.stage.executing');
+    case 'preparing': return t('activity.queue.stage.preparing');
+    case 'compiling': return t('activity.queue.stage.compiling');
+    case 'tiling': return t('activity.queue.stage.tiling');
+    case 'vae_encode': return t('activity.queue.stage.vaeEncode');
+    case 'decode':
+    case 'vae_decode': return t('activity.queue.stage.vaeDecode');
+    case 'audio_decode': return t('activity.queue.stage.audioDecode');
+    case 'video_upscale': return t('activity.queue.stage.videoUpscale');
+    case 'saving': return t('activity.queue.stage.saving');
+    case 'sampling': return total > 0
+      ? t('activity.queue.stage.sampling', { step, total })
+      : t('activity.queue.stage.samplingPlain');
+    default: return '';
+  }
+}
+
+function waitReasonText(reason) {
+  const key = String(reason || '').trim();
+  if (key === 'user-active') return t('activity.queue.wait.userActive');
+  if (key === 'scheduler-paused') return t('activity.queue.wait.schedulerPaused');
+  if (key === 'battery') return t('activity.queue.wait.battery');
+  if (key === 'external-cpu') return t('activity.queue.wait.externalCpu');
+  if (key === 'external-gpu') return t('activity.queue.wait.externalGpu');
+  if (key === 'low-ram') return t('activity.queue.wait.lowRam');
+  return t('activity.queue.wait.other');
+}
+
+function scheduleWaitText(key) {
+  switch (String(key || '').trim()) {
+    case 'locked': return t('activity.queue.wait.schedLocked');
+    case 'idle': return t('activity.queue.wait.schedIdle');
+    case 'cpu': return t('activity.queue.wait.schedCpu');
+    case 'gpu': return t('activity.queue.wait.schedGpu');
+    case 'gpu-unavailable': return t('activity.queue.wait.schedGpuUnavailable');
+    case 'ram': return t('activity.queue.wait.schedRam');
+    case 'busy': return t('activity.queue.wait.schedBusy');
+    case 'battery': return t('activity.queue.wait.battery');
+    case 'memory': return t('activity.queue.wait.schedMemory');
+    case 'paused': return t('activity.queue.wait.schedulerPaused');
+    case 'no-user': return t('activity.queue.wait.schedNoUser');
+    default: return t('activity.queue.wait.schedOther');
+  }
+}
+
+function pausedWaitText(job) {
+  const parts = [];
+  const seen = new Set();
+  const add = (value) => {
+    const text = String(value || '').trim();
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    parts.push(text);
+  };
+  const reasons = Array.isArray(job && job.wait_reasons) ? job.wait_reasons : [];
+  for (const reason of reasons) add(waitReasonText(reason));
+  const scheduleId = job && job.params ? String(job.params.schedule_id || '').trim() : '';
+  if (scheduleId) {
+    const st = getState();
+    const waits = st && st.status && Array.isArray(st.status.schedule_waits) ? st.status.schedule_waits : [];
+    const match = waits.find((w) => w && String(w.schedule_id) === scheduleId);
+    if (match) {
+      const key = String(match.key || '').trim();
+      const detail = String(match.detail || '').trim();
+      add(key && key !== 'generic' ? scheduleWaitText(key) : (detail || scheduleWaitText(key)));
+    }
+  }
+  return parts.join(' · ');
+}
+
 function jobProgress(job) {
   const total = Number(job.progress_total) || Number(job.params?.steps) || 0;
   const rawStep = Number(job.progress_step) || 0;
   const step = total > 0 ? Math.min(rawStep, total) : rawStep;
-  const stage = job.stage || '';
-  const determinate = total > 0 && (stage === 'sampling' || rawStep > 0);
+  const stage = String(job.stage || '').trim().toLowerCase();
+  const paused = stage === 'paused';
+  const stageBefore = String(job.stage_before_pause || '').trim().toLowerCase();
+  const visualStage = paused ? stageBefore : stage;
+  const determinate = total > 0 && (visualStage === 'sampling' || rawStep > 0);
   const pct = determinate ? clamp((step / total) * 100, 0, 100) : 0;
-  let label = t('activity.queue.stage.running');
-  if (stage === 'paused') label = t('activity.queue.stage.paused');
-  else if (stage === 'loading') label = t('activity.queue.stage.loading');
-  else if (stage === 'starting') label = t('activity.queue.stage.starting');
-  else if (determinate) label = t('activity.queue.stage.sampling', { step, total });
+  const stageText = stageLabelFor(visualStage, step, total);
+  let label = paused ? t('activity.queue.stage.paused') : (stageText || t('activity.queue.stage.running'));
+  const pausedWhere = paused && stageText ? t('activity.queue.pausedAt', { stage: stageText }) : '';
+  const waitText = paused ? pausedWaitText(job) : '';
   const elapsedMs = Number(job.elapsed_ms) || 0;
-  const etaMs = determinate && step > 0 && total > step ? Math.round((elapsedMs / step) * (total - step)) : null;
-  return { determinate, pct, label, elapsedMs, etaMs };
+  const etaMs = !paused && determinate && step > 0 && total > step
+    ? Math.round((elapsedMs / step) * (total - step))
+    : null;
+  return { determinate, pct, label, elapsedMs, etaMs, paused, pausedWhere, waitText };
 }
 
 function progressMeta(p) {
@@ -693,7 +837,11 @@ function overviewSig(s) {
 function jobActionsHtml(job, terminal) {
   const id = esc(job.id);
   if (!terminal) {
-    return `<button type="button" class="btn btn-danger-soft btn-sm" data-act="cancel-job" data-id="${id}">${icon('circle-x', 14)}<span>${esc(t('activity.queue.cancel'))}</span></button>`;
+    const paused = String(job.status || '') === 'running' && String(job.stage || '').trim().toLowerCase() === 'paused';
+    const cont = paused
+      ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-job" data-id="${id}" title="${esc(t('activity.queue.continueHint'))}">${icon('play', 14)}<span>${esc(t('activity.queue.continueAnyway'))}</span></button>`
+      : '';
+    return `${cont}<button type="button" class="btn btn-danger-soft btn-sm" data-act="cancel-job" data-id="${id}">${icon('circle-x', 14)}<span>${esc(t('activity.queue.cancel'))}</span></button>`;
   }
   const folder = job.image_path
     ? `<button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="show-image" data-id="${id}" aria-label="${esc(t('activity.queue.showFolder'))}" data-tip="${esc(t('activity.queue.showFolder'))}">${icon('folder-open', 15)}</button>`
@@ -704,12 +852,16 @@ function jobActionsHtml(job, terminal) {
 function jobExtraHtml(job, status, running, terminal) {
   if (running) {
     const p = jobProgress(job);
+    const pausedBits = [];
+    if (p.pausedWhere) pausedBits.push(p.pausedWhere);
+    if (p.paused && p.waitText) pausedBits.push(t('activity.queue.waitingFor', { reasons: p.waitText }));
     return `<div class="activity-job-progress">
       <div class="activity-job-progress-head">
         <span class="activity-job-stage" data-qp="label">${esc(p.label)}</span>
         <span class="activity-job-time" data-qp="meta">${esc(progressMeta(p))}</span>
       </div>
       <div class="bar${p.determinate ? '' : ' bar-indeterminate'}" data-qp="bar"><i style="width:${p.pct.toFixed(1)}%"></i></div>
+      ${pausedBits.length ? `<div class="activity-job-paused-note" data-qp="paused">${icon('pause', 12)}<span>${esc(pausedBits.join(' · '))}</span></div>` : ''}
     </div>`;
   }
   if (status === 'failed' && job.error) {
@@ -792,11 +944,18 @@ function queueHtml(s) {
 function queueSig(s) {
   const models = (s.models || []).map((m) => [m.id, m.file_name, m.is_default ? 1 : 0]);
   const jobs = jobBuckets(s).jobs.map((j) => [
-    j.id, j.status, j.priority, j.attempts || 0, j.stage || '', j.error || '', j.created_at || '',
+    j.id, j.status, j.priority, j.attempts || 0, j.stage || '', j.stage_before_pause || '',
+    Array.isArray(j.wait_reasons) ? j.wait_reasons.join(',') : '', j.resume_override ? 1 : 0,
+    j.error || '', j.created_at || '',
     j.started_at || '', j.finished_at || '', j.image_path || '', j.progress_total || 0,
     j.params?.prompt || '', modelLabel(j, s), j.params?.width || 0, j.params?.height || 0, j.params?.steps || 0,
+    j.params?.schedule_id || '',
   ]);
-  return JSON.stringify([Math.floor(Date.now() / 60000), models, s.settings?.default_model_id || '', jobs]);
+  const scheduleWaits = (Array.isArray(s.status?.schedule_waits) ? s.status.schedule_waits : [])
+    .map((w) => [w?.schedule_id || '', w?.key || '', w?.detail || '']);
+  return JSON.stringify([
+    Math.floor(Date.now() / 60000), models, s.settings?.default_model_id || '', scheduleWaits, jobs,
+  ]);
 }
 
 /* ==========================================================================
@@ -847,6 +1006,13 @@ async function cancelJob(id) {
   await Promise.allSettled([actions.refreshJobs(), actions.refreshStatus(), actions.refreshLogs()]);
 }
 
+async function resumeJob(id) {
+  if (!id) return;
+  await api.request({ cmd: 'CONTINUE_JOB', job_id: id });
+  ui.toast.info(t('activity.toast.continueRequested'));
+  await Promise.allSettled([actions.refreshJobs(), actions.refreshStatus(), actions.refreshLogs()]);
+}
+
 // Loads a finished job's full generation scenario into Studio as an editable draft.
 // The history row stays in the queue; nothing is re-enqueued on the service.
 function loadScenarioInStudio(id) {
@@ -876,6 +1042,8 @@ function loadScenarioInStudio(id) {
     fit_desktop: !!p.fit_to_desktop,
     allow_upscale: !!p.allow_upscale,
     loras: Array.isArray(p.loras) ? p.loras.filter((l) => l && l.lora_id).map((l) => ({ lora_id: String(l.lora_id), weight: l.weight })) : [],
+    vae_path: typeof p.vae_path === 'string' ? p.vae_path : null,
+    vae_decode: ['auto', 'tiled', 'full'].includes(p.vae_decode) ? p.vae_decode : 'auto',
   };
   persistSession('studioDraft', draft);
   navigate('studio');
@@ -1158,6 +1326,7 @@ export default {
       switch (act) {
         case 'refresh-all': await withBusy(btn, refreshAllManual); break;
         case 'go-studio': navigate('studio'); break;
+        case 'continue-job': await withBusy(btn, () => resumeJob(id)); break;
         case 'cancel-job': await withBusy(btn, () => cancelJob(id)); break;
         case 'load-studio': await withBusy(btn, () => loadScenarioInStudio(id)); break;
         case 'remove-job': await withBusy(btn, () => removeJob(id)); break;

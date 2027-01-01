@@ -313,6 +313,7 @@ register('common', {
 
     // Seasons
     'season.auto': 'Auto',
+    'season.autoWith': 'Auto ({season})',
     'season.spring': 'Spring',
     'season.summer': 'Summer',
     'season.autumn': 'Autumn',
@@ -542,6 +543,7 @@ register('common', {
     'day.monFull': 'Понедельник', 'day.tueFull': 'Вторник', 'day.wedFull': 'Среда', 'day.thuFull': 'Четверг', 'day.friFull': 'Пятница', 'day.satFull': 'Суббота', 'day.sunFull': 'Воскресенье',
 
     'season.auto': 'Авто',
+    'season.autoWith': 'Авто ({season})',
     'season.spring': 'Весна',
     'season.summer': 'Лето',
     'season.autumn': 'Осень',

@@ -53,6 +53,45 @@ impl Backend {
     }
 }
 
+/// How the inference engine decodes latents through the VAE.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VaeDecodeMode {
+    /// Tile VAE decode only when needed: quiet jobs and outputs above 1 MP.
+    Auto,
+    /// Always request tiled VAE decode (lowest peak memory).
+    Tiled,
+    /// Prefer full-frame VAE decode for non-quiet jobs; quiet mode still tiles
+    /// to keep peak memory safe.
+    Full,
+}
+
+impl Default for VaeDecodeMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+impl VaeDecodeMode {
+    /// Parse a UI/CLI value (`auto`/empty, `tiled`/`always`, `full`/`off`).
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => Some(Self::Auto),
+            "tiled" | "always" => Some(Self::Tiled),
+            "full" | "off" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Tiled => "tiled",
+            Self::Full => "full",
+        }
+    }
+}
+
 /// A compute device dynamically enumerated by an inference engine build.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct DeviceInfo {
@@ -161,6 +200,13 @@ pub struct GenerationParams {
     pub source: String,
     #[serde(default)]
     pub schedule_id: Option<String>,
+    /// True when the user explicitly asked for this run (e.g. "Run now" on a
+    /// schedule). Manual runs keep their schedule metadata/options, but are
+    /// not background work: they bypass automatic pre-run conditions, are
+    /// never preempted/paused by the scheduler or paused on battery, and stay
+    /// untouched when the interactive user changes.
+    #[serde(default)]
+    pub manual: bool,
     /// LoRA adapters applied to this generation (in order).
     #[serde(default)]
     pub loras: Vec<LoraRef>,
@@ -169,6 +215,21 @@ pub struct GenerationParams {
     /// entries in `loras` win when the same adapter is listed twice.
     #[serde(default)]
     pub use_model_loras: bool,
+    /// Optional per-job VAE override for decoding.
+    ///
+    /// * `None` — follow the global `settings.vae_path` when non-empty,
+    ///   otherwise use the model's built-in VAE.
+    /// * `Some("")` / whitespace — explicitly use the model's built-in VAE,
+    ///   ignoring the global setting.
+    /// * `Some(path)` — use this VAE file instead of the model's built-in VAE.
+    ///
+    /// Resolve it with [`GenerationParams::effective_vae_path`]; an empty path
+    /// is never sent to the engine as a VAE override.
+    #[serde(default)]
+    pub vae_path: Option<String>,
+    /// VAE decode/tiling mode (`auto` by default).
+    #[serde(default)]
+    pub vae_decode: VaeDecodeMode,
     /// Fit the generated image exactly to the desktop resolution (centre
     /// cover-crop + resize, never stretched). `target_width/height` are filled
     /// by the service from the primary monitor when left at 0.
@@ -240,7 +301,39 @@ pub struct LoraRecord {
     pub added_at: String,
 }
 
+/// Validate an optional VAE path override string (not whether the file exists;
+/// the service checks explicit overrides on enqueue and the engine at load).
+fn validate_vae_path_override(vae_path: &Option<String>) -> Result<(), String> {
+    if let Some(path) = vae_path {
+        if path.contains('\0') {
+            return Err("VAE path must not contain NUL characters".into());
+        }
+        if path.len() > 4096 {
+            return Err("VAE path is too long (max 4096 characters)".into());
+        }
+    }
+    Ok(())
+}
+
 impl GenerationParams {
+    /// Resolve the VAE file path handed to the inference engine, if any.
+    ///
+    /// Returns `None` when the model's built-in VAE should be used. `None` in
+    /// [`Self::vae_path`] falls back to the global `settings.vae_path`; an
+    /// explicit empty/whitespace override disables that fallback and selects
+    /// the built-in VAE. Empty paths are never returned as `Some("")`.
+    pub fn effective_vae_path(&self, global_vae_path: &str) -> Option<String> {
+        let chosen = match self.vae_path.as_deref() {
+            Some(v) => v.trim(),
+            None => global_vae_path.trim(),
+        };
+        if chosen.is_empty() {
+            None
+        } else {
+            Some(chosen.to_string())
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.loras.len() > 16 {
             return Err("At most 16 LoRA adapters can be attached to one generation".into());
@@ -248,6 +341,7 @@ impl GenerationParams {
         for l in &self.loras {
             l.validate()?;
         }
+        validate_vae_path_override(&self.vae_path)?;
         if self.fit_to_desktop && (self.target_width > 0 || self.target_height > 0) {
             if self.target_width < 64 || self.target_height < 64 {
                 return Err("Desktop target size must be at least 64x64".into());
@@ -289,11 +383,12 @@ impl GenerationParams {
     /// the only jobs that raise desktop notifications: ordinary manual
     /// generation in the open GUI window stays silent.
     pub fn is_background(&self) -> bool {
-        self.quiet
-            || self.source.starts_with("schedule")
-            || self.source == "idle"
-            || self.source == "lock"
-            || self.source == "tray"
+        !self.manual
+            && (self.quiet
+                || self.source.starts_with("schedule")
+                || self.source == "idle"
+                || self.source == "lock"
+                || self.source == "tray")
     }
 
     /// Estimate of the working memory (MiB) needed *in addition to* the model
@@ -430,6 +525,20 @@ pub struct Job {
     pub elapsed_ms: u64,
     #[serde(default)]
     pub worker_pid: Option<u32>,
+    /// Why a paused background job is waiting. Stable category keys:
+    /// `user-active`, `scheduler-paused`, `battery`, `external-cpu`,
+    /// `external-gpu`, `low-ram`.
+    #[serde(default)]
+    pub wait_reasons: Vec<String>,
+    /// Real pipeline stage (for example `sampling`, `vae_decode`) at the
+    /// moment the job was paused, so the UI can show where it stopped.
+    #[serde(default)]
+    pub stage_before_pause: String,
+    /// The user explicitly chose to continue this paused job anyway:
+    /// non-resource waiting conditions no longer pause it again for the rest
+    /// of this job's lifetime, while hard memory safety guards still apply.
+    #[serde(default)]
+    pub resume_override: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -534,6 +643,14 @@ pub struct ScheduleParams {
     /// list disables LoRAs for this schedule.
     #[serde(default)]
     pub loras: Option<Vec<LoraRef>>,
+    /// Optional per-schedule VAE override, same semantics as
+    /// [`GenerationParams::vae_path`] (`None` = global/built-in fallback,
+    /// `Some("")` = model built-in VAE, `Some(path)` = custom VAE file).
+    #[serde(default)]
+    pub vae_path: Option<String>,
+    /// Per-schedule VAE decode/tiling mode (`auto` by default).
+    #[serde(default)]
+    pub vae_decode: VaeDecodeMode,
     /// Pre-run condition: only start while the interactive desktop has been
     /// idle for at least `min_idle_minutes` (or the global idle minutes).
     #[serde(default)]
@@ -684,6 +801,7 @@ impl Schedule {
                 l.validate()?;
             }
         }
+        validate_vae_path_override(&self.params.vae_path)?;
         if !self.params.max_cpu_percent.is_finite()
             || self.params.max_cpu_percent < 0.0
             || self.params.max_cpu_percent > 100.0
@@ -784,6 +902,20 @@ pub struct WallpaperStatus {
     pub last_error: Option<String>,
 }
 
+/// Why an enabled schedule whose run is due has not started yet.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct ScheduleWaitReason {
+    pub schedule_id: String,
+    /// Stable reason category: `locked`, `idle`, `cpu`, `gpu`,
+    /// `gpu-unavailable`, `ram`, `busy`, `battery`, `memory`, `paused`,
+    /// `no-user` or `other`.
+    #[serde(default)]
+    pub key: String,
+    /// Concrete scheduler explanation, including measured values when relevant.
+    #[serde(default)]
+    pub detail: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ServiceStatus {
     pub version: String,
@@ -816,6 +948,10 @@ pub struct ServiceStatus {
     /// Short explanation of the current power policy, e.g. "user active" or "desktop locked".
     #[serde(default)]
     pub presence_detail: String,
+    /// Pre-run condition wait reasons for enabled schedules whose next run is
+    /// due now but blocked by a condition. Empty when nothing is waiting.
+    #[serde(default)]
+    pub schedule_waits: Vec<ScheduleWaitReason>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -951,6 +1087,45 @@ pub struct AgentPoll {
     /// True when the agent's desktop session is locked.
     #[serde(default)]
     pub session_locked: bool,
+}
+
+/// Minutes before a due schedule during which installing an application
+/// update is forbidden (a generation could start while files are replaced).
+pub const UPDATE_INSTALL_BLOCK_MINUTES: i64 = 10;
+/// How long a prepared update-install lock keeps new jobs/schedules paused
+/// while the installer is starting. The service is restarted by the installer,
+/// so the lock normally disappears; it expires on its own if the user cancels
+/// the UAC prompt or the installer fails to start.
+pub const UPDATE_INSTALL_LOCK_SECS: u64 = 300;
+
+/// Result of the service-side guard that decides whether the application may
+/// install a downloaded update right now. Enforced by the backend (the GUI
+/// only renders the returned reason).
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct UpdateInstallGuard {
+    pub allowed: bool,
+    /// Empty when allowed. Otherwise one of:
+    /// `generation` (an active/paused job), `queue` (queued jobs),
+    /// `schedule` (an enabled schedule is due or runs within 10 minutes),
+    /// `schedule_idle` (an enabled idle schedule without a computed next run).
+    pub reason: String,
+    /// Minutes until the blocking schedule's next run (0 = due now/overdue or
+    /// unknown). Only set for `schedule`.
+    #[serde(default)]
+    pub minutes_until_run: Option<u32>,
+    /// Schedule name for schedule blockers; checks are denied with a message
+    /// built by the GUI from `reason` + these fields.
+    #[serde(default)]
+    pub detail: String,
+}
+
+impl UpdateInstallGuard {
+    pub fn allow() -> Self {
+        Self {
+            allowed: true,
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1270,5 +1445,171 @@ mod tests {
         assert!(!p.is_background());
         p.quiet = true;
         assert!(p.is_background());
+        // An explicit manual run (e.g. schedule "Run now") is never background,
+        // even when it inherits schedule/quiet settings and schedule metadata.
+        let mut manual = GenerationParams::default();
+        manual.manual = true;
+        manual.quiet = true;
+        manual.source = "schedule:s1".into();
+        assert!(!manual.is_background());
+    }
+
+    #[test]
+    fn status_wait_reasons_are_backward_compatible_and_roundtrip() {
+        let mut value = serde_json::to_value(ServiceStatus::default()).unwrap();
+        value.as_object_mut().unwrap().remove("schedule_waits");
+        let old: ServiceStatus = serde_json::from_value(value.clone()).unwrap();
+        assert!(old.schedule_waits.is_empty());
+        let wait = ScheduleWaitReason {
+            schedule_id: "s1".into(),
+            key: "cpu".into(),
+            detail: "CPU load 50% is above the 25% limit".into(),
+        };
+        value["schedule_waits"] = serde_json::to_value(vec![wait.clone()]).unwrap();
+        let new: ServiceStatus = serde_json::from_value(value).unwrap();
+        assert_eq!(new.schedule_waits, vec![wait]);
+    }
+
+    #[test]
+    fn job_pause_metadata_defaults_for_older_payloads_and_roundtrips() {
+        let job = Job {
+            id: "job-1".into(),
+            status: JobStatus::Running,
+            priority: 0,
+            params: GenerationParams::default(),
+            created_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            error: None,
+            image_path: None,
+            history_id: None,
+            attempts: 1,
+            stage: "paused".into(),
+            progress_step: 3,
+            progress_total: 20,
+            elapsed_ms: 1200,
+            worker_pid: None,
+            wait_reasons: vec!["user-active".into(), "external-cpu".into()],
+            stage_before_pause: "vae_decode".into(),
+            resume_override: true,
+        };
+        let mut value = serde_json::to_value(&job).unwrap();
+        {
+            let obj = value.as_object_mut().unwrap();
+            obj.remove("wait_reasons");
+            obj.remove("stage_before_pause");
+            obj.remove("resume_override");
+        }
+        let legacy: Job = serde_json::from_value(value).unwrap();
+        assert!(legacy.wait_reasons.is_empty());
+        assert!(legacy.stage_before_pause.is_empty());
+        assert!(!legacy.resume_override);
+
+        let back: Job = serde_json::from_str(&serde_json::to_string(&job).unwrap()).unwrap();
+        assert_eq!(back.wait_reasons, job.wait_reasons);
+        assert_eq!(back.stage_before_pause, "vae_decode");
+        assert!(back.resume_override);
+    }
+
+    #[test]
+    fn generation_vae_params_default_serde_and_effective_path() {
+        // Legacy params without VAE fields deserialize to safe fallbacks.
+        let legacy: GenerationParams = serde_json::from_str(
+            r#"{"prompt":"p","width":512,"height":512,"steps":20,"cfg_scale":7.0,"seed":-1}"#,
+        )
+        .unwrap();
+        assert!(legacy.vae_path.is_none());
+        assert_eq!(legacy.vae_decode, VaeDecodeMode::Auto);
+        assert!(legacy.validate().is_ok());
+
+        // Explicit JSON null is the same as an omitted override.
+        let with_null: GenerationParams = serde_json::from_str(
+            r#"{"prompt":"p","width":512,"height":512,"steps":20,"cfg_scale":7.0,"seed":-1,"vae_path":null,"vae_decode":"auto"}"#,
+        )
+        .unwrap();
+        assert!(with_null.vae_path.is_none());
+        assert_eq!(with_null.effective_vae_path("C:\\vae\\global.safetensors").as_deref(), Some("C:\\vae\\global.safetensors"));
+
+        // None follows the global Settings VAE; empty global -> built-in VAE.
+        assert_eq!(legacy.effective_vae_path(""), None);
+        assert_eq!(
+            legacy.effective_vae_path("  C:\\vae\\global.safetensors  "),
+            Some("C:\\vae\\global.safetensors".to_string())
+        );
+
+        // Explicit empty/whitespace selects the model's built-in VAE and
+        // disables the global fallback; it is never returned as a path.
+        let mut builtin = GenerationParams::default();
+        builtin.vae_path = Some("   ".into());
+        assert_eq!(builtin.effective_vae_path("C:\\vae\\global.safetensors"), None);
+        let builtin_json = serde_json::to_string(&builtin).unwrap();
+        let builtin_back: GenerationParams = serde_json::from_str(&builtin_json).unwrap();
+        assert_eq!(builtin_back.vae_path.as_deref(), Some("   "));
+        assert_eq!(builtin_back.effective_vae_path("C:\\vae\\global.safetensors"), None);
+
+        // Per-job custom path wins over the global path and is trimmed.
+        let custom = GenerationParams {
+            vae_path: Some("  C:\\vae\\custom.ckpt  ".into()),
+            vae_decode: VaeDecodeMode::Tiled,
+            ..Default::default()
+        };
+        assert_eq!(
+            custom.effective_vae_path("C:\\vae\\global.safetensors"),
+            Some("C:\\vae\\custom.ckpt".to_string())
+        );
+        let json = serde_json::to_string(&custom).unwrap();
+        assert!(json.contains("\"vae_decode\":\"tiled\""), "{json}");
+        let back: GenerationParams = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.vae_path, custom.vae_path);
+        assert_eq!(back.vae_decode, VaeDecodeMode::Tiled);
+
+        assert_eq!(VaeDecodeMode::parse("auto"), Some(VaeDecodeMode::Auto));
+        assert_eq!(VaeDecodeMode::parse(""), Some(VaeDecodeMode::Auto));
+        assert_eq!(VaeDecodeMode::parse("always"), Some(VaeDecodeMode::Tiled));
+        assert_eq!(VaeDecodeMode::parse("tiled"), Some(VaeDecodeMode::Tiled));
+        assert_eq!(VaeDecodeMode::parse("off"), Some(VaeDecodeMode::Full));
+        assert_eq!(VaeDecodeMode::parse("full"), Some(VaeDecodeMode::Full));
+        assert_eq!(VaeDecodeMode::parse("bogus"), None);
+
+        // Validation rejects malformed VAE paths.
+        let mut bad = GenerationParams::default();
+        bad.vae_path = Some("C:\\vae\\bad\0.safetensors".into());
+        assert!(bad.validate().unwrap_err().contains("NUL"));
+        bad.vae_path = Some("x".repeat(4097));
+        assert!(bad.validate().unwrap_err().contains("too long"));
+    }
+
+    #[test]
+    fn schedule_vae_params_serde_defaults_and_roundtrip() {
+        let legacy: ScheduleParams = serde_json::from_str(r#"{"time":"09:00"}"#).unwrap();
+        assert!(legacy.vae_path.is_none());
+        assert_eq!(legacy.vae_decode, VaeDecodeMode::Auto);
+
+        let params = ScheduleParams {
+            time: "09:00".into(),
+            vae_path: Some("C:\\vae\\custom.safetensors".into()),
+            vae_decode: VaeDecodeMode::Full,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("\"vae_decode\":\"full\""), "{json}");
+        let back: ScheduleParams = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.vae_path, params.vae_path);
+        assert_eq!(back.vae_decode, VaeDecodeMode::Full);
+
+        let mut bad = Schedule {
+            id: "s".into(),
+            name: "n".into(),
+            mode: "daily".into(),
+            enabled: true,
+            prompt: "p".into(),
+            negative_prompt: String::new(),
+            params,
+            next_run_at: None,
+            last_run_at: None,
+            created_at: String::new(),
+        };
+        bad.params.vae_path = Some("bad\0path".into());
+        assert!(bad.validate().unwrap_err().contains("NUL"));
     }
 }

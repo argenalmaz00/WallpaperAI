@@ -526,6 +526,66 @@
   --m-accent: #ff6b3d;
   --m-iris: #a78bfa;
 }
+.set-mock[data-mock-theme="sepia"] {
+  --m-bg: #efe6d5;
+  --m-surface: #fbf6ea;
+  --m-soft: #e3d4b8;
+  --m-line: rgba(60, 42, 22, .13);
+  --m-text: #2b2016;
+  --m-muted: #96836c;
+  --m-accent: #b4531f;
+  --m-iris: #7a5a9e;
+}
+.set-mock[data-mock-theme="rose"] {
+  --m-bg: #fbeef0;
+  --m-surface: #fffbfc;
+  --m-soft: #f2dfe5;
+  --m-line: rgba(90, 35, 55, .12);
+  --m-text: #2e1721;
+  --m-muted: #ad8898;
+  --m-accent: #c2255c;
+  --m-iris: #7c4dcc;
+}
+.set-mock[data-mock-theme="slate"] {
+  --m-bg: #eef1f5;
+  --m-surface: #ffffff;
+  --m-soft: #e6ebf1;
+  --m-line: rgba(15, 23, 42, .14);
+  --m-text: #0b1220;
+  --m-muted: #7f8b9c;
+  --m-accent: #1d4ed8;
+  --m-iris: #6d28d9;
+}
+.set-mock[data-mock-theme="forest"] {
+  --m-bg: #07120e;
+  --m-surface: #10211a;
+  --m-soft: #1f3a2d;
+  --m-line: rgba(214, 255, 231, .10);
+  --m-text: #eefaf2;
+  --m-muted: #587567;
+  --m-accent: #4ade9f;
+  --m-iris: #d8b4fe;
+}
+.set-mock[data-mock-theme="ocean"] {
+  --m-bg: #06111c;
+  --m-surface: #0f2032;
+  --m-soft: #1d3a55;
+  --m-line: rgba(191, 226, 255, .10);
+  --m-text: #eef7ff;
+  --m-muted: #58748c;
+  --m-accent: #38bdf8;
+  --m-iris: #a5b4fc;
+}
+.set-mock[data-mock-theme="aurora"] {
+  --m-bg: #0b0917;
+  --m-surface: #17132b;
+  --m-soft: #2a2349;
+  --m-line: rgba(222, 210, 255, .10);
+  --m-text: #f4f0ff;
+  --m-muted: #6b6190;
+  --m-accent: #b388ff;
+  --m-iris: #5eead4;
+}
 .set-mock.is-split { flex-direction: row; padding: 0; gap: 0; }
 .set-mock-half { flex: 1; min-width: 0; padding: 9px; display: flex; flex-direction: column; gap: 7px; background: var(--m-bg); }
 .set-mock-half.light {
@@ -977,6 +1037,117 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* Updates (About) */
+.set-update {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.set-update-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.set-update-info { flex: 1; min-width: 0; }
+.set-update-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text);
+  line-height: 1.35;
+}
+.set-update-title .icon { color: var(--accent); flex: none; }
+.set-update-sub {
+  margin-top: 3px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+.set-update-head .btn { flex: none; }
+.set-update-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  line-height: 1.45;
+  min-width: 0;
+}
+.set-update-line > .icon { flex: none; margin-top: 1px; }
+.set-update-line > span { min-width: 0; overflow-wrap: anywhere; }
+.set-update-line.is-ok > .icon { color: var(--ok); }
+.set-update-line.is-error > .icon { color: var(--danger); }
+.set-update-line.is-warn > .icon { color: var(--warn); }
+.set-update-line.is-error > span,
+.set-update-line.is-warn > span { color: var(--text); }
+.set-update-line.is-muted { color: var(--text-3); }
+.set-update-release {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+.set-update-release-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.set-update-release-title {
+  font-size: var(--fs-sm);
+  font-weight: 620;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.set-update-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.45;
+}
+.set-update-notes { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.set-update-notes-title { font-size: var(--fs-xs); font-weight: 650; color: var(--text-2); }
+.set-update-notes-body {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow-y: auto;
+  user-select: text;
+}
+.set-update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-update-progress,
+.set-update-ready { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.set-update-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.set-update-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
 }
 
 /* ------------------------------ Sticky save bar ---------------------------- */

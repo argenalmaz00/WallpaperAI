@@ -21,6 +21,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+mod update;
+
 use serde_json::json;
 use tauri::{AppHandle, Manager, State};
 use wallpaper_core::*;
@@ -770,10 +772,17 @@ fn main() {
             copy_text,
             copy_image,
             open_path,
+            update::update_status,
+            update::update_check,
+            update::update_download,
+            update::update_cancel_download,
+            update::update_discard,
+            update::update_install,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
             app.manage(AppState::new(start_hidden));
+            app.manage(update::UpdateManager::new());
 
             // Reveal the window even if the frontend fails before calling
             // `app_ready` (for example, a script error on an old WebView2).

@@ -8,6 +8,7 @@
 //!                    [--seed N] [--sampler S] [--backend B] [--device D]
 //!                    [--negative T] [--model ID] [--lora ID[:W] ...]
 //!                    [--fit [--upscale] [--target-width N --target-height N]]
+//!                    [--vae PATH] [--vae-decode auto|tiled|full]
 //!                    [--quiet] [--apply]
 //!           cancel [job_id] | retry <job_id> | remove-job <job_id>
 //!           apply <path> | restore | pause <true|false>
@@ -119,9 +120,14 @@ async fn main() {
                 wallpaper_target: get("--wallpaper-target").unwrap_or_default(),
                 source: "cli".into(),
                 schedule_id: None,
+                manual: false,
                 loras,
                 // `--model-loras` inherits the LoRAs bound to the selected model.
                 use_model_loras: has("--model-loras"),
+                vae_path: get("--vae"),
+                vae_decode: get("--vae-decode")
+                    .and_then(|v| VaeDecodeMode::parse(&v))
+                    .unwrap_or_default(),
                 fit_to_desktop: has("--fit"),
                 allow_upscale: has("--upscale"),
                 target_width: get("--target-width").and_then(|v| v.parse().ok()).unwrap_or(0),

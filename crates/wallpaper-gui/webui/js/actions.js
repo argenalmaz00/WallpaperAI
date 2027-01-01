@@ -32,15 +32,26 @@ const media = window.matchMedia('(prefers-color-scheme: dark)');
 /* ==========================================================================
    Theme + language
    ========================================================================== */
+// Light/dark base for each explicit theme. "system" resolves via the media query.
+const THEME_BASES = {
+  dark: 'dark', forest: 'dark', ocean: 'dark', aurora: 'dark',
+  light: 'light', sepia: 'light', rose: 'light', slate: 'light',
+};
+
 export function resolveDark(theme) {
-  if (theme === 'dark') return true;
-  if (theme === 'light') return false;
+  const base = THEME_BASES[theme];
+  if (base) return base === 'dark';
   return media.matches;
 }
 
 export function applyThemeSetting(theme) {
-  const dark = resolveDark(theme || 'system');
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const requested = String(theme || 'system');
+  const known = Object.prototype.hasOwnProperty.call(THEME_BASES, requested);
+  const value = requested === 'system' || known ? requested : 'system';
+  const dark = resolveDark(value);
+  const resolved = value === 'system' ? (dark ? 'dark' : 'light') : value;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themeBase = dark ? 'dark' : 'light';
   setState({ dark });
 }
 
@@ -492,6 +503,22 @@ export async function cancelActiveJob() {
     const id = getState().status?.active_job?.id || getState().jobs.find((j) => j.status === 'running')?.id || '';
     await api.request({ cmd: 'CANCEL_GENERATION', job_id: id });
     toast.info(t('common.toast.cancelled'));
+    forceTick();
+    return true;
+  } catch (err) {
+    toast.error(api.humanError(err));
+    return false;
+  }
+}
+
+/// Ask the service to continue a paused background job anyway, bypassing
+/// non-resource waiting conditions. Hard memory safety guards still apply and
+/// their concrete refusal reason is shown to the user.
+export async function continueJobAnyway(jobId) {
+  try {
+    const id = jobId || getState().status?.active_job?.id || getState().jobs.find((j) => j.status === 'running' && j.stage === 'paused')?.id || '';
+    if (!id) return false;
+    await api.request({ cmd: 'CONTINUE_JOB', job_id: id });
     forceTick();
     return true;
   } catch (err) {

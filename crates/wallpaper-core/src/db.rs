@@ -30,6 +30,9 @@ fn map_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         progress_total: row.get::<_, i64>(13)? as u32,
         elapsed_ms: row.get::<_, i64>(14)? as u64,
         worker_pid: None,
+        wait_reasons: Vec::new(),
+        stage_before_pause: String::new(),
+        resume_override: false,
     })
 }
 

@@ -231,6 +231,31 @@ export function isoDate(offsetDays = 0, from = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/**
+ * Northern-hemisphere calendar season for a local date, matching the scheduler's
+ * `current_season` month ranges (Mar–May spring, Jun–Aug summer, Sep–Nov autumn,
+ * Dec–Feb winter).
+ */
+export function calendarSeason(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const month = Number.isNaN(d.getTime()) ? new Date().getMonth() : d.getMonth();
+  if (month >= 2 && month <= 4) return 'spring';
+  if (month >= 5 && month <= 7) return 'summer';
+  if (month >= 8 && month <= 10) return 'autumn';
+  return 'winter';
+}
+
+/**
+ * Effective season for a hemisphere: the southern hemisphere flips the northern
+ * calendar season (spring ↔ autumn, summer ↔ winter), matching the scheduler's
+ * seasonal prompt mapping.
+ */
+export function effectiveSeason(hemisphere = 'north', date = new Date()) {
+  const season = calendarSeason(date);
+  if (String(hemisphere || '').toLowerCase() !== 'south') return season;
+  return { spring: 'autumn', summer: 'winter', autumn: 'spring', winter: 'summer' }[season];
+}
+
 export function uid(prefix = 'id') {
   return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
 }

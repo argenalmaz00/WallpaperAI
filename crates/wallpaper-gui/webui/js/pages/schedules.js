@@ -8,7 +8,7 @@ import {
 } from '../actions.js';
 import { icon } from '../icons.js';
 import {
-  esc, fmtCountdown, fmtRelative, fmtDateTime, isoDate, parseIntStrict, pad2, basename, parseLocale,
+  esc, fmtCountdown, fmtRelative, fmtDateTime, isoDate, parseIntStrict, pad2, basename, parseLocale, effectiveSeason,
 } from '../format.js';
 import * as ui from '../ui.js';
 import { qs, qsa } from '../ui.js';
@@ -84,7 +84,34 @@ register('schedules', {
     condRamTip: 'Runs only while at least {value} MB of RAM is free.',
     waitingConditions: 'Waiting for conditions',
     waitingConditionsTip: 'The scheduled time has arrived, but the run is waiting for its run conditions to be met.',
+    generatingNow: 'Generating now',
+    generatingNowTip: 'A wallpaper from this schedule is being generated right now',
+    waitingPrefix: 'Waiting: {reason}',
+    waitShortLocked: 'desktop lock',
+    waitShortIdle: 'PC idle',
+    waitShortCpu: 'CPU load',
+    waitShortGpu: 'GPU load',
+    waitShortGpuUnavailable: 'GPU load unavailable',
+    waitShortRam: 'free RAM',
+    waitShortBusy: 'another job',
+    waitShortBattery: 'AC power',
+    waitShortMemory: 'memory',
+    waitShortNoUser: 'user sign-in',
+    waitShortPaused: 'scheduler paused',
+    waitShortGeneric: 'conditions',
+    waitLockedTip: 'The scheduled time has arrived. The run will start once the desktop is locked.',
+    waitIdleTip: 'The scheduled time has arrived. Waiting for at least {min} min without keyboard or mouse input.',
+    waitCpuTip: 'Waiting for CPU load to drop to {value}% or lower.',
+    waitGpuTip: 'Waiting for GPU load to drop to {value}% or lower.',
+    waitGpuUnavailableTip: 'GPU load could not be measured; the run will start when it becomes available.',
+    waitRamTip: 'Waiting for at least {value} MB of free RAM.',
+    waitBusyTip: 'Another generation job is running or queued; the run will start when it finishes.',
+    waitBatteryTip: 'The PC is running on battery power; the run will start when AC power is connected.',
+    waitMemoryTip: 'Not enough free memory to start the run; waiting for memory to free up.',
+    waitNoUserTip: 'No interactive user is signed in; the run will start once someone signs in.',
+    waitPausedTip: 'The scheduler is paused; resume it to allow the run to start.',
     summaryNextWaiting: 'next run waiting for conditions',
+    summaryNextWaitingReason: 'next run waiting: {reason}',
     emptyTitle: 'No schedules yet',
     emptyText: 'Create a schedule and Wallpaper AI will generate fresh wallpapers at the right time — daily, weekly, or whenever your PC is idle.',
     emptyCta: 'Create schedule',
@@ -315,7 +342,34 @@ register('schedules', {
     condRamTip: 'Запуск начнётся, только когда свободно не менее {value} МБ RAM.',
     waitingConditions: 'Ожидает условий',
     waitingConditionsTip: 'Запланированное время наступило, но запуск ждёт выполнения условий запуска.',
+    generatingNow: 'Идёт генерация',
+    generatingNowTip: 'Обои по этому расписанию сейчас генерируются',
+    waitingPrefix: 'Ожидание: {reason}',
+    waitShortLocked: 'блокировка экрана',
+    waitShortIdle: 'простой ПК',
+    waitShortCpu: 'загрузка CPU',
+    waitShortGpu: 'загрузка GPU',
+    waitShortGpuUnavailable: 'нет данных GPU',
+    waitShortRam: 'свободная RAM',
+    waitShortBusy: 'другая задача',
+    waitShortBattery: 'питание от сети',
+    waitShortMemory: 'память',
+    waitShortNoUser: 'вход пользователя',
+    waitShortPaused: 'пауза расписания',
+    waitShortGeneric: 'условия',
+    waitLockedTip: 'Время запуска наступило. Запуск начнётся, когда экран будет заблокирован.',
+    waitIdleTip: 'Время запуска наступило. Ожидание не менее {min} мин без ввода с клавиатуры и мыши.',
+    waitCpuTip: 'Ожидание снижения загрузки CPU до {value}% или ниже.',
+    waitGpuTip: 'Ожидание снижения загрузки GPU до {value}% или ниже.',
+    waitGpuUnavailableTip: 'Не удалось измерить загрузку GPU; запуск начнётся, когда данные станут доступны.',
+    waitRamTip: 'Ожидание не менее {value} МБ свободной RAM.',
+    waitBusyTip: 'Другая задача генерации выполняется или находится в очереди; запуск начнётся после её завершения.',
+    waitBatteryTip: 'Компьютер работает от батареи; запуск начнётся после подключения к сети.',
+    waitMemoryTip: 'Недостаточно свободной памяти для запуска; ожидание освобождения памяти.',
+    waitNoUserTip: 'Интерактивный пользователь не вошёл в систему; запуск начнётся после входа.',
+    waitPausedTip: 'Расписание на паузе; возобновите его, чтобы разрешить запуск.',
     summaryNextWaiting: 'ближайший запуск ожидает условий',
+    summaryNextWaitingReason: 'ближайший запуск ожидает: {reason}',
     emptyTitle: 'Расписаний пока нет',
     emptyText: 'Создайте расписание — Wallpaper AI будет сама создавать новые обои в нужное время: ежедневно, по дням недели или когда компьютер простаивает.',
     emptyCta: 'Создать расписание',
@@ -615,20 +669,106 @@ function conditionFlagsHtml(p, lang) {
   return flags;
 }
 
+/** Concrete pre-run wait reasons reported by the service, keyed by schedule id. */
+function scheduleWaitsMap(state) {
+  const map = new Map();
+  const list = state && state.status && Array.isArray(state.status.schedule_waits)
+    ? state.status.schedule_waits
+    : [];
+  for (const w of list) {
+    if (w && w.schedule_id) map.set(String(w.schedule_id), w);
+  }
+  return map;
+}
+
+/** Fingerprint that changes only when a schedule's wait reason changes. */
+function scheduleWaitsKey(state) {
+  return [...scheduleWaitsMap(state).values()]
+    .map((w) => `${String(w.schedule_id)}:${String(w.key || '')}`)
+    .sort()
+    .join('|');
+}
+
+/**
+ * Resolve why an enabled schedule's due run is waiting, preferring the
+ * concrete service-reported reason (with its stable category). Falls back to
+ * the condition flags for older services that do not report wait reasons.
+ */
+function waitInfoFor(s, paused = false, now = Date.now(), waitEntry = null) {
+  if (!s || !s.enabled || paused) return null;
+  if (waitEntry && waitEntry.key) return waitEntry;
+  if (!s.next_run_at || !hasPreRunCondition(s.params)) return null;
+  const due = Date.parse(s.next_run_at);
+  if (Number.isNaN(due) || due > now) return null;
+  return { schedule_id: s.id, key: 'generic', detail: '' };
+}
+
 /**
  * True when an enabled schedule's next run is due but cannot start yet because
  * it is waiting on one or more pre-run conditions (lock, idle, CPU, GPU, RAM).
  */
-function isWaitingForConditions(s, paused = false, now = Date.now()) {
-  if (!s || !s.enabled || paused || !s.next_run_at) return false;
-  if (!hasPreRunCondition(s.params)) return false;
-  const due = Date.parse(s.next_run_at);
-  return !Number.isNaN(due) && due <= now;
+function isWaitingForConditions(s, paused = false, now = Date.now(), waitEntry = null) {
+  return Boolean(waitInfoFor(s, paused, now, waitEntry));
 }
 
-/** Countdown text for the next run; overdue condition-gated rows say they are waiting. */
-function nextCountdownText(s, paused, lang, now = Date.now()) {
-  if (isWaitingForConditions(s, paused, now)) return t('schedules.waitingConditions');
+function waitShortText(key) {
+  switch (String(key || '')) {
+    case 'locked': return t('schedules.waitShortLocked');
+    case 'idle': return t('schedules.waitShortIdle');
+    case 'cpu': return t('schedules.waitShortCpu');
+    case 'gpu': return t('schedules.waitShortGpu');
+    case 'gpu-unavailable': return t('schedules.waitShortGpuUnavailable');
+    case 'ram': return t('schedules.waitShortRam');
+    case 'busy': return t('schedules.waitShortBusy');
+    case 'battery': return t('schedules.waitShortBattery');
+    case 'memory': return t('schedules.waitShortMemory');
+    case 'no-user': return t('schedules.waitShortNoUser');
+    case 'paused': return t('schedules.waitShortPaused');
+    default: return t('schedules.waitShortGeneric');
+  }
+}
+
+function waitingLabel(wait) {
+  return t('schedules.waitingPrefix', { reason: waitShortText(wait && wait.key) });
+}
+
+function waitingTip(wait, s, lang) {
+  const p = s && s.params ? s.params : {};
+  const key = String((wait && wait.key) || '');
+  if (key === 'locked') return t('schedules.waitLockedTip');
+  if (key === 'idle') {
+    const own = Number(p.min_idle_minutes);
+    const globalMin = Number((getState().settings || {}).idle_minutes);
+    const min = Number.isFinite(own) && own >= 1
+      ? own
+      : (Number.isFinite(globalMin) && globalMin >= 1 ? globalMin : 1);
+    return t('schedules.waitIdleTip', { min: fmtCondNumber(min, lang, 0) });
+  }
+  if (key === 'cpu') {
+    const value = fmtCondNumber(p.max_cpu_percent, lang);
+    return t('schedules.waitCpuTip', { value });
+  }
+  if (key === 'gpu') {
+    const value = fmtCondNumber(p.max_gpu_percent, lang);
+    return t('schedules.waitGpuTip', { value });
+  }
+  if (key === 'gpu-unavailable') return t('schedules.waitGpuUnavailableTip');
+  if (key === 'ram') {
+    const value = fmtCondNumber(p.min_free_ram_mb, lang, 0);
+    return t('schedules.waitRamTip', { value });
+  }
+  if (key === 'busy') return t('schedules.waitBusyTip');
+  if (key === 'battery') return t('schedules.waitBatteryTip');
+  if (key === 'memory') return t('schedules.waitMemoryTip');
+  if (key === 'no-user') return t('schedules.waitNoUserTip');
+  if (key === 'paused') return t('schedules.waitPausedTip');
+  return t('schedules.waitingConditionsTip');
+}
+
+/** Countdown text for the next run; a due waiting row names the blocking condition. */
+function nextCountdownText(s, paused, lang, now = Date.now(), waitEntry = null) {
+  const wait = waitInfoFor(s, paused, now, waitEntry);
+  if (wait) return waitingLabel(wait);
   return fmtCountdown(s && s.next_run_at, lang, now);
 }
 
@@ -643,7 +783,11 @@ function modeLabel(mode) {
 
 function seasonLabel(season) {
   const s = SEASONS.includes(season) ? season : 'auto';
-  return t(`common.season.${s}`);
+  if (s !== 'auto') return t(`common.season.${s}`);
+  const settings = getState().settings || {};
+  const hemisphere = settings.hemisphere === 'south' ? 'south' : 'north';
+  const seasonName = String(t(`common.season.${effectiveSeason(hemisphere)}`)).toLowerCase();
+  return t('common.season.autoWith', { season: seasonName });
 }
 
 /** Normalizes `params.prompt_list` into editable `{ prompt, negative_prompt }` entries. */
@@ -851,6 +995,7 @@ export default {
     let lastKey = null;
     let lastPaused = null;
     let lastActiveKey = null;
+    let lastWaitsKey = null;
     let pendingPause = false;
     let openMenu = null;
     let drawer = null;             // { handle, scheduleId, cleanup }
@@ -884,7 +1029,11 @@ export default {
       } else {
         const next = earliestNextSchedule(list);
         const diff = next ? Date.parse(next.next_run_at) - Date.now() : NaN;
+        const nextWait = next
+          ? waitInfoFor(next, paused, Date.now(), scheduleWaitsMap(st).get(String(next.id)) || null)
+          : null;
         if (next && diff > 0) text += ` · ${t('schedules.summaryNext', { when: fmtRelative(next.next_run_at, langNow()) })}`;
+        else if (nextWait) text += ` · ${t('schedules.summaryNextWaitingReason', { reason: waitShortText(nextWait.key) })}`;
         else if (next && isWaitingForConditions(next, paused)) text += ` · ${t('schedules.summaryNextWaiting')}`;
         else if (next) text += ` · ${t('schedules.summaryNextDue')}`;
         else text += ` · ${t('schedules.summaryNoNext')}`;
@@ -943,7 +1092,7 @@ export default {
       })}</div>`;
     }
 
-    function rowHtml(s, paused, jobState = '') {
+    function rowHtml(s, paused, jobState = '', waitEntry = null) {
       const lang = langNow();
       const p = s.params || {};
       const enabled = Boolean(s.enabled);
@@ -974,16 +1123,33 @@ export default {
       for (const flag of conditionFlagsHtml(p, lang)) flags.push(flag);
 
       const nextIso = enabled && s.next_run_at && !Number.isNaN(Date.parse(s.next_run_at)) ? s.next_run_at : '';
-      const nextWaiting = Boolean(nextIso) && isWaitingForConditions(s, paused);
+      const isRunningJob = jobState === 'running';
+      const wait = isRunningJob ? null : waitInfoFor(s, paused, Date.now(), waitEntry);
+      const nextWaiting = Boolean(nextIso) && Boolean(wait);
       const nextAccent = Boolean(nextIso) && !paused && !nextWaiting;
       const nextMuted = Boolean(nextIso) && paused;
       const nextTip = nextMuted
         ? t('schedules.nextPausedTip')
-        : nextWaiting ? t('schedules.waitingConditionsTip') : '';
+        : nextWaiting ? waitingTip(wait, s, lang) : '';
       const nextHtml = nextIso
-        ? `<span class="sched-meta-val" data-next="${esc(nextIso)}">${esc(nextCountdownText(s, paused, lang))}</span>
+        ? `<span class="sched-meta-val" data-next="${esc(nextIso)}">${esc(nextCountdownText(s, paused, lang, Date.now(), waitEntry))}</span>
            <span class="sched-meta-sub" data-next-abs="${esc(nextIso)}">${esc(fmtDateTime(nextIso, lang))}</span>`
         : `<span class="sched-meta-val is-empty">${esc(t('schedules.notScheduled'))}</span>`;
+      const runningLabel = t('schedules.generatingNow');
+      const runningTip = t('schedules.generatingNowTip');
+      const nextMetaHtml = isRunningJob
+        ? `<div class="sched-meta-item sched-meta-next is-running is-accent" data-tip="${esc(runningTip)}">
+              <span class="sched-meta-label">${esc(t('schedules.nextRun'))}</span>
+              <span class="sched-meta-val sched-meta-running" role="status" aria-label="${esc(runningLabel)}" title="${esc(runningTip)}">
+                <span class="sched-spin-ring" aria-hidden="true"></span>
+                <span class="sched-running-text">${esc(runningLabel)}</span>
+              </span>
+            </div>`
+        : `<div class="sched-meta-item sched-meta-next${nextAccent ? ' is-accent' : ''}${nextMuted ? ' is-muted' : ''}${nextWaiting ? ' is-waiting' : ''}"
+              ${nextTip ? `data-tip="${esc(nextTip)}"` : ''}>
+              <span class="sched-meta-label">${esc(t('schedules.nextRun'))}</span>
+              ${nextHtml}
+            </div>`;
       const lastIso = s.last_run_at && !Number.isNaN(Date.parse(s.last_run_at)) ? s.last_run_at : '';
       const lastHtml = lastIso
         ? `<span class="sched-meta-val" data-last="${esc(lastIso)}" title="${esc(fmtDateTime(lastIso, lang))}">${esc(fmtRelative(lastIso, lang))}</span>`
@@ -1014,11 +1180,7 @@ export default {
           </div>
 
           <div class="sched-meta">
-            <div class="sched-meta-item sched-meta-next${nextAccent ? ' is-accent' : ''}${nextMuted ? ' is-muted' : ''}${nextWaiting ? ' is-waiting' : ''}"
-              ${nextTip ? `data-tip="${esc(nextTip)}"` : ''}>
-              <span class="sched-meta-label">${esc(t('schedules.nextRun'))}</span>
-              ${nextHtml}
-            </div>
+            ${nextMetaHtml}
             <div class="sched-meta-item sched-meta-last">
               <span class="sched-meta-label">${esc(t('schedules.lastRun'))}</span>
               ${lastHtml}
@@ -1053,10 +1215,11 @@ export default {
         return;
       }
       const jobStates = scheduleJobStates(st);
+      const waits = scheduleWaitsMap(st);
       bodyEl.innerHTML = `
         ${paused ? pausedBarHtml() : ''}
         <div class="card sched-list" role="list" aria-label="${esc(t('common.nav.schedules'))}">
-          ${list.map((s) => rowHtml(s, paused, jobStates.get(String(s.id)) || '')).join('')}
+          ${list.map((s) => rowHtml(s, paused, jobStates.get(String(s.id)) || '', waits.get(String(s.id)) || null)).join('')}
         </div>`;
     }
 
@@ -1066,6 +1229,7 @@ export default {
       lastKey = schedulesKey(st.schedules || []);
       lastPaused = Boolean(st.status?.scheduler_paused);
       lastActiveKey = activeScheduleJobsKey(st);
+      lastWaitsKey = scheduleWaitsKey(st);
       const top = page.scrollTop;
       renderHead();
       renderBody();
@@ -1076,6 +1240,7 @@ export default {
       if (destroyed) return;
       const st = getState();
       lastActiveKey = activeScheduleJobsKey(st);
+      lastWaitsKey = scheduleWaitsKey(st);
       const top = page.scrollTop;
       renderHead();
       renderBody();
@@ -1085,21 +1250,25 @@ export default {
     /** Keep relative times (and the header summary) fresh without a full re-render. */
     function refreshTimes() {
       if (destroyed) return;
+      const st = getState();
       const lang = langNow();
-      const paused = Boolean(getState().status?.scheduler_paused);
+      const paused = Boolean(st.status?.scheduler_paused);
+      const waits = scheduleWaitsMap(st);
       const now = Date.now();
       qsa('[data-next]', bodyEl).forEach((el) => {
         const row = el.closest('.sched-row');
         const s = row ? findSchedule(row.dataset.id) : null;
-        const waiting = s ? isWaitingForConditions(s, paused, now) : false;
-        el.textContent = s ? nextCountdownText(s, paused, lang, now) : fmtCountdown(el.dataset.next, lang, now);
+        const waitEntry = s ? (waits.get(String(s.id)) || null) : null;
+        const wait = s ? waitInfoFor(s, paused, now, waitEntry) : null;
+        const waiting = Boolean(wait);
+        el.textContent = s ? nextCountdownText(s, paused, lang, now, waitEntry) : fmtCountdown(el.dataset.next, lang, now);
         const item = el.closest('.sched-meta-next');
         if (!item) return;
         item.classList.toggle('is-waiting', waiting);
         item.classList.toggle('is-accent', !paused && !waiting);
         item.classList.toggle('is-muted', paused);
         if (paused) item.setAttribute('data-tip', t('schedules.nextPausedTip'));
-        else if (waiting) item.setAttribute('data-tip', t('schedules.waitingConditionsTip'));
+        else if (waiting) item.setAttribute('data-tip', waitingTip(wait, s, lang));
         else item.removeAttribute('data-tip');
       });
       qsa('[data-last]', bodyEl).forEach((el) => {
@@ -1313,6 +1482,7 @@ export default {
       let need = false;
       if (changed.has('schedules') && schedulesKey(st.schedules || []) !== lastKey) need = true;
       if (changed.has('status') && Boolean(st.status?.scheduler_paused) !== lastPaused) need = true;
+      if (changed.has('status') && scheduleWaitsKey(st) !== lastWaitsKey) need = true;
       if (changed.has('jobs') || changed.has('status')) {
         if (activeScheduleJobsKey(st) !== lastActiveKey) need = true;
       }

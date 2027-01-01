@@ -47,12 +47,20 @@ it never touches the user's original file outside the models directory.
 
 - Default model: chosen in Settings or on first run ("Use" / Import). Stored in
   `settings.default_model_id`.
-- Optional VAE path: `settings.vae_path` is passed to the engine (`vae_path`
-  option) when non-empty.
+- Optional VAE path: `settings.vae_path` is the global fallback, passed to the
+  engine (`vae_path` option) when non-empty; when empty the model's built-in
+  VAE is used. Studio's VAE section can pick a per-generation VAE file, clear
+  it to fall back to Settings/built-in, or explicitly force the built-in VAE;
+  the same override is available per schedule (`ScheduleParams.vae_path`).
+  An empty path is never sent to the engine as an override.
+- VAE decode mode: `params.vae_decode` is `auto` (default), `tiled` or `full`.
+  `auto` tiles quiet jobs and outputs above 1 megapixel, `tiled` always uses
+  tiled VAE decode, and `full` prefers full-frame decode for non-quiet jobs
+  while quiet mode still tiles to keep peak memory safe.
 - Default prompt / negative prompt, size, steps, CFG, seed and sampler are
   stored in settings and used as defaults for the Generate page and schedules.
-- Per-schedule overrides (prompt, negative prompt, width, height, steps) take
-  precedence over global defaults; empty fields fall back to settings.
+- Per-schedule overrides (prompt, negative prompt, width, height, steps, VAE)
+  take precedence over global defaults; empty fields fall back to settings.
 
 ## Verified model in this repository
 

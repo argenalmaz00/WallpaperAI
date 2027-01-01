@@ -352,10 +352,12 @@ inference, or cloud API is part of the product.
   frame), `bootstrap`, `app_ready`, `quit_app`, `set_close_to_tray`,
   `window_action` (minimize / maximize / close / start_drag / state),
   `service_state`, `start_service`, `ensure_agent`, `pick_file`, `save_image`,
-  `copy_text`, `copy_image`, `open_path`. Errors are returned as
-  `unavailable|timeout|service:<msg>|invalid:<msg>|protocol:<msg>`. Native
-  file dialogs use `rfd`, the clipboard uses `arboard`, revealing files uses
-  Explorer. The Tauri event system and JS window API are not exposed.
+  `copy_text`, `copy_image`, `open_path`, and the application-update commands
+  `update_status`, `update_check`, `update_download`,
+  `update_cancel_download`, `update_discard`, `update_install`. Errors are
+  returned as `unavailable|timeout|service:<msg>|invalid:<msg>|protocol:<msg>`.
+  Native file dialogs use `rfd`, the clipboard uses `arboard`, revealing files
+  uses Explorer. The Tauri event system and JS window API are not exposed.
 - **Images**: a custom `wallpaper` URI protocol serves validated local files
   to the webview as `http://wallpaper.localhost/<hex-encoded UTF-8 path>`
   (the CSP `img-src` allows only `'self'`, `data:`, `blob:` and that origin).
@@ -398,8 +400,21 @@ inference, or cloud API is part of the product.
     auto-growing prompt composer with optional negative prompt and idea chips,
     collapsible parameter inspector (Size presets / width / height / swap,
     Steps, CFG, Seed, Sampler, Scheduler, backend, detected devices, LoRA
-    selection up to 16 with weights, Quiet mode, Fit to desktop, Allow
-    upscaling) and a Recent strip. Client-side validation mirrors
+    selection up to 16 with weights, a collapsible VAE section (effective
+    built-in / global / override VAE file via picker, "use built-in" reset for
+    the global VAE, and Auto / Tiled / Full VAE decode mode), Quiet mode, Fit to
+    desktop, Allow upscaling) and a Recent strip. The VAE section follows the
+    LoRA draft/override pattern: `GenerationParams.vae_path` is `None` (use
+    global `Settings.vae_path`, else model built-in), `Some("")` (force built-in
+    regardless of global VAE) or `Some(path)`; `vae_decode` is `auto`
+    (existing tiling rule: quiet or over 1 MP), `tiled` (always) or `full`
+    (tile only when quiet). Schedules accept the same two fields. While a job
+    runs, the Studio overlay hides the generic "Generating wallpaper" heading
+    and shows the real pipeline stage (preparing worker, loading model,
+    compiling, sampling, tiling, VAE encode/decode, audio decode, upscaling,
+    saving); for paused jobs it shows the stage paused at, the concrete wait
+    reasons (including the schedule's awaited conditions) and a "Continue
+    anyway" action. Client-side validation mirrors
     `GenerationParams::validate` (prompt required, 8000 UTF-8 bytes per
     prompt, 64–8192 multiples of 8, 4096×4096 area cap, 1–150 steps, CFG
     0–30, LoRA weight −4..4, at most 16 LoRAs) and shows inline errors.
@@ -420,13 +435,24 @@ inference, or cloud API is part of the product.
     CPU/RAM/GPU thresholds, quiet mode, apply wallpaper). All enabled launch
     conditions are checked together; the GPU threshold is unavailable and
     cleared when the selected backend is CPU. Drawer conditions also explain
-    that they are combined (AND).
+    that they are combined (AND). The list row's next-run column switches from
+    the countdown to an animated ring and "Generating now" while a job for that
+    schedule is running, returning to the countdown afterwards. Automatic
+    condition failures surface concrete `ServiceStatus.schedule_waits` reasons
+    (idle/lock/CPU/GPU/RAM/busy/battery/memory) in the row; saving an edit
+    preserves an existing valid `next_run_at` and never touches a running job,
+    while "Run now" is a manual foreground-priority run that bypasses
+    automatic conditions/preemption/battery waits (hard feasibility errors are
+    still returned).
   - **Activity** — Overview (service, worker, scheduler and agent status, job
     counters, system and app resource monitors), Queue (running and queued
-    jobs with progress and cancel; paused background jobs show a localized
-    paused badge while keeping progress and cancel; finished jobs can be
-    removed or loaded into Studio as an editable scenario with prompt,
-    parameters and LoRAs) and Logs
+    jobs with progress, real stage labels and cancel; paused background jobs
+    show the stage paused at, localized wait reason and a "Continue anyway"
+    action that bypasses non-resource waits such as user activity, scheduler
+    pause or battery policy while keeping CPU/GPU/RAM limits and refusing with
+    the concrete RAM reason when resources are insufficient; finished jobs can
+    be removed or loaded into Studio as an editable scenario with prompt,
+    parameters, VAE settings and LoRAs) and Logs
     (live-tail console with follow mode, copy, refresh and open-folder
     actions). The sidebar Studio item shows a rotating spinner while a
     generation started from Studio is running or queued.
@@ -454,14 +480,44 @@ inference, or cloud API is part of the product.
   `api.systemLanguage()`; switching language re-renders the current page
   without a restart and updates `<html lang>`. Dates and numbers are formatted
   with `Intl` for the active locale. `Settings.theme` (`system`, `light`,
-  `dark`) is applied through `<html data-theme>`; `system` follows Windows
-  `AppsUseLightTheme` from the periodic settings/status refreshes, so toggling
-  Windows dark mode updates the window without a restart.
+  `dark`, plus light palettes `sepia`, `rose`, `slate` and dark palettes
+  `forest`, `ocean`, `aurora`) is applied through `<html data-theme>` and
+  `<html data-theme-base>` (resolved light/dark base for previews and system
+  resolution); `system` follows Windows `AppsUseLightTheme` from the periodic
+  settings/status refreshes, so toggling Windows dark mode updates the window
+  without a restart. Unknown theme ids fall back to `system`;
+  `scripts/check-themes.mjs` verifies CSS brace balance, token coverage, WCAG
+  contrast and EN/RU/theme-id parity. `Settings.season_override` (`auto` or a
+  season) resolves to the effective season (calendar + hemisphere, or the
+  explicit override) for both the Settings "Auto (season)" label and seasonal
+  schedule prompt selection.
 - **Save image / delete**: "Save a copy" invokes the bridge `save_image`
   command (`rfd` native save dialog with a PNG filter, creating the target
   folder and appending `.png` only when the chosen name has no extension);
   confirm dialogs guard destructive actions (history and schedule deletion);
   toasts report success or the humanized error.
+- **Application updates** (`crates/wallpaper-gui/src/update.rs`, Settings →
+  About): strictly user-initiated. "Check for updates" fetches the public
+  GitHub releases list (`api.github.com/repos/argenalmaz00/WallpaperAI/releases`)
+  with WinHTTP (manual redirects, 5-hop limit, HTTPS-only URL validation) and
+  compares the newest stable release tag with the running version; an empty
+  list shows "no published updates yet", HTTP 403/429/404/network errors are
+  reported separately. "Download update" fetches the release asset (prefers
+  `WallpaperAI-Setup.exe`, else a `*setup*`/`*installer*.exe`; hosts limited to
+  `github.com`, `objects.githubusercontent.com`,
+  `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com`)
+  in a worker thread to `%ProgramData%\WallpaperAI\updates\` (honouring
+  `WALLPAPER_AI_DATA_DIR`), showing progress and supporting cancel. The file is
+  written as `.part`, checked against the asset size and GitHub `digest`
+  (`sha256:…`, when present) with a built-in SHA-256 plus a PE `MZ` header
+  check, then renamed and recorded in `updates/state.json`; the download stays
+  available across GUI restarts and can be deleted. "Install update" re-verifies
+  the file, asks the service `UPDATE_INSTALL_GUARD { lock: true }` (refused
+  during generation/queue or when an enabled schedule is due or runs within 10
+  minutes; the concrete reason is shown and the file is kept for retry), then
+  launches the installer via `ShellExecuteW("runas")` with
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, releases model memory and exits.
+  On launch failure the GUI calls `CANCEL_UPDATE_INSTALL` and stays open.
 - **History retention**: `Settings.history_limit` (default 100, `0` =
   unlimited, sanitized to `0..=100000`) caps retained history.
   `Db::prune_history(keep)` removes rows beyond the newest `keep` ordered by
@@ -503,9 +559,21 @@ inference, or cloud API is part of the product.
   trimmed) > schedule negative (non-empty trimmed) > global
   `settings.negative_prompt`. Idle/lock background triggers (no schedule) use
   the fixed global `settings.prompt` / `settings.negative_prompt`.
-- `RunScheduleNow` enqueues immediately without changing the next scheduled
-  run. `PauseScheduling` stops automatic enqueueing while manual generation and
-  manual run-now still work.
+- `RunScheduleNow` creates a manual run (`GenerationParams.manual = true`,
+  `is_background() == false`, priority 0) that bypasses automatic conditions,
+  preemption, battery policy and user-switch cancellation while keeping the
+  schedule's model/backend/prompt/options and schedule metadata; hard
+  feasibility errors (missing model, invalid params, memory refusal) are
+  returned to the caller. It does not change the next scheduled run.
+  Automatic ticks publish per-schedule blocking reasons in
+  `ServiceStatus.schedule_waits = [{schedule_id, key, detail}]`, retained
+  across the 30 s retry and cleared when the schedule fires, is skipped,
+  disabled or not due. Saving an existing schedule preserves stored `id`,
+  `created_at`, `last_run_at` and an existing valid `next_run_at` (mode/time
+  edits apply from the following run; `next_run_at` is recomputed only on
+  enabled transition or when missing/invalid, and cleared on disable); saving
+  never cancels or restarts a running job. `PauseScheduling` stops automatic
+  enqueueing while manual generation and manual run-now still work.
 - Per-schedule overrides: `params.backend` (`None` = global setting,
   `"auto"` = CUDA → Vulkan → CPU among installed engines, skipping CUDA when
   its probe exposes no CUDA device, or an explicit `cpu`/`vulkan`/`cuda`;
@@ -584,7 +652,17 @@ inference, or cloud API is part of the product.
   cancelled through the normal cancel path, and the job error records
   `Cancelled automatically: <reason>`; output from a cancelled job is
   discarded. If a user cancel is already pending, `PreemptCancel` is ignored
-  so the user's cancellation reason is preserved. Cancel/Shutdown/Restart/
+  so the user's cancellation reason is preserved. A user can override a paused
+  background job via `CONTINUE_JOB` (`AppState::continue_job` -> `JobCommand::
+  Resume` with `Job.resume_override = true`): the override is checked against
+  the soft/critical free-RAM thresholds (refused with the concrete reason
+  below `preempt_min_free_ram_mb`, cancelled below
+  `preempt_critical_free_ram_mb`), and while active it suppresses only
+  non-resource preemption reasons (`user-active`, `scheduler-paused`,
+  `battery`) — `external-cpu`, `external-gpu` and `low-ram` still pause the
+  job, so PC resource protection remains in force. Pause snapshots record
+  `wait_reasons` and `stage_before_pause` for UI display, and background
+  preemption ignores stale records. Cancel/Shutdown/Restart/
   ReleaseMemory commands also resume a suspended worker before graceful
   cancellation. Pause/Resume/Cancel are
   logged once per transition. New settings fields default to

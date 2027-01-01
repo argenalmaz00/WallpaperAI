@@ -477,6 +477,37 @@
   color: var(--text-4);
 }
 
+/* While this schedule's generation is running, the next-run countdown is
+   replaced by a spinning ring + status text (no numeric countdown). */
+.sched-meta-next.is-running .sched-meta-label {
+  color: var(--sched-run-tone-ink, var(--accent-ink));
+}
+
+.sched-meta-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sched-run-tone-ink, var(--accent-ink));
+  cursor: help;
+}
+
+.sched-spin-ring {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-full);
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+
+.sched-running-text {
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 .sched-row-actions {
   display: flex;
   align-items: center;
@@ -1737,5 +1768,12 @@
   .sched-plist-empty,
   .sched-plist-card {
     transition: none;
+  }
+
+  .sched-spin-ring {
+    animation: none;
+    border-color: var(--accent-soft);
+    border-top-color: var(--accent);
+    border-right-color: var(--accent);
   }
 }

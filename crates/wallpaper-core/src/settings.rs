@@ -118,7 +118,9 @@ pub struct Settings {
     pub season_override: String,
 
     // ---- UI / notifications ----
-    /// UI theme: `system` (follow Windows light/dark mode), `light`, `dark`.
+    /// UI theme: `system` (follow Windows light/dark mode), `light`, `dark`,
+    /// or one of the optional palettes (`sepia`, `rose`, `slate`, `forest`,
+    /// `ocean`, `aurora`).
     pub theme: String,
     /// UI language: `auto` (follow system), `en`, `ru`.
     pub language: String,
@@ -314,7 +316,10 @@ impl Settings {
             self.scheduler = "auto".into();
         }
         self.rotation_interval_minutes = self.rotation_interval_minutes.clamp(1, 24 * 60 * 30);
-        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
+        if !matches!(
+            self.theme.as_str(),
+            "system" | "light" | "dark" | "sepia" | "rose" | "slate" | "forest" | "ocean" | "aurora"
+        ) {
             self.theme = "system".into();
         }
         if !matches!(self.language.as_str(), "auto" | "en" | "ru") {
@@ -567,6 +572,28 @@ mod tests {
         s.sanitize();
         assert_eq!(s.language, "en");
         assert_eq!(s.history_limit, 25);
+    }
+
+    #[test]
+    fn sanitize_accepts_custom_themes_and_falls_back_for_unknown() {
+        let mut s = Settings::default();
+        assert_eq!(s.theme, "system");
+        for theme in ["system", "light", "dark", "sepia", "rose", "slate", "forest", "ocean", "aurora"] {
+            s.theme = theme.into();
+            s.sanitize();
+            assert_eq!(s.theme, theme, "theme {theme} should be preserved");
+        }
+        for bad in ["", "midnight", "SEPIA", "light ", "auto"] {
+            s.theme = bad.into();
+            s.sanitize();
+            assert_eq!(s.theme, "system", "theme {bad:?} should fall back to system");
+        }
+        // Custom theme ids survive a save/load round trip.
+        let mut saved = Settings::default();
+        saved.theme = "aurora".into();
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.theme, "aurora");
     }
 
     #[test]

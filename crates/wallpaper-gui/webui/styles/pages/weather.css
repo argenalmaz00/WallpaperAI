@@ -73,7 +73,8 @@
   will-change: transform;
   background: radial-gradient(closest-side, rgba(255, 255, 255, .98) 0%, rgba(196, 206, 255, .5) 55%, rgba(196, 206, 255, 0) 100%);
 }
-[data-theme="dark"] .weather-cloud {
+[data-theme="dark"] .weather-cloud,
+[data-theme-base="dark"] .weather-cloud {
   background: radial-gradient(closest-side, rgba(168, 180, 255, .34) 0%, rgba(132, 140, 255, .16) 48%, rgba(132, 140, 255, 0) 100%);
 }
 .weather-cloud-a {

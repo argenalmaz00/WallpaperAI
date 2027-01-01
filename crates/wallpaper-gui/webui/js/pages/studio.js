@@ -45,10 +45,42 @@ register('studio', {
     'stage.missing': 'Image file not found',
     'stage.missingHint': 'It may have been moved or deleted from the images folder.',
     'stage.rendering': 'Rendering',
-    'stage.magicTitle': 'Weaving magic…',
     'stage.starting': 'Starting the worker…',
     'stage.loading': 'Loading the model…',
     'stage.sampling': 'Sampling step {step} of {total}',
+    'stage.samplingPlain': 'Generating',
+    'stage.executing': 'Running the model…',
+    'stage.preparing': 'Preparing the model…',
+    'stage.compiling': 'Compiling the engine…',
+    'stage.tiling': 'Tiling the image…',
+    'stage.vaeEncode': 'Encoding with VAE…',
+    'stage.vaeDecode': 'Decoding the image…',
+    'stage.audioDecode': 'Decoding audio…',
+    'stage.videoUpscale': 'Upscaling video…',
+    'stage.saving': 'Saving the image…',
+    'stage.paused': 'Paused',
+    'stage.pausedAt': 'Paused at: {stage}',
+    'stage.waitingFor': 'Waiting for: {reasons}',
+    'stage.continueAnyway': 'Continue anyway',
+    'stage.continueHint': 'Bypasses background waiting conditions; memory safety checks still apply.',
+    'wait.userActive': 'you are actively using the PC',
+    'wait.schedulerPaused': 'scheduler is paused',
+    'wait.battery': 'running on battery power',
+    'wait.externalCpu': 'other apps are using the CPU',
+    'wait.externalGpu': 'other apps are using the GPU',
+    'wait.lowRam': 'low free memory',
+    'wait.other': 'background conditions are not met',
+    'wait.schedLocked': 'desktop is not locked',
+    'wait.schedIdle': 'PC is not idle',
+    'wait.schedCpu': 'CPU load is too high',
+    'wait.schedGpu': 'GPU load is too high',
+    'wait.schedGpuUnavailable': 'GPU load is unavailable',
+    'wait.schedRam': 'low free memory',
+    'wait.schedBusy': 'worker is busy',
+    'wait.schedMemory': 'not enough free memory',
+    'wait.schedPaused': 'scheduler is paused',
+    'wait.schedNoUser': 'no signed-in user',
+    'wait.schedOther': 'schedule conditions are not met',
     'stage.elapsed': 'Elapsed {time}',
     'stage.eta': 'left {time}',
     'stage.stepPill': 'Step {step} / {total}',
@@ -94,6 +126,7 @@ register('studio', {
     'toast.loraLimit': 'At most {count} LoRAs can be enabled',
     'toast.nothingToCopy': 'Nothing to copy',
     'toast.reset': 'Settings defaults restored',
+    'toast.continueRequested': 'Continuing the paused generation',
     'composer.label': 'Prompt',
     'composer.placeholder': 'Describe the wallpaper you want to create…',
     'composer.promptAria': 'Wallpaper description',
@@ -112,6 +145,7 @@ register('studio', {
     'section.sampler': 'Sampler',
     'section.engine': 'Engine',
     'section.lora': 'LoRA',
+    'section.vae': 'VAE',
     'section.extra': 'Desktop & extra',
     'size.desktop': 'Desktop',
     'size.desktopTip': 'Your primary display: {w} × {h}',
@@ -155,6 +189,27 @@ register('studio', {
     'lora.unverified': 'Unverified',
     'lora.inherited': 'From model',
     'lora.inheritedTip': 'This LoRA is bound to the selected model in Settings',
+    'vae.effective': 'Effective VAE',
+    'vae.sourceBuiltin': 'Built-in',
+    'vae.sourceSettings': 'From Settings',
+    'vae.sourceCustom': 'Override',
+    'vae.builtinName': 'Model VAE',
+    'vae.summaryBuiltin': 'Built-in',
+    'vae.summarySettings': 'Settings · {name}',
+    'vae.summaryCustom': 'Custom · {name}',
+    'vae.path': 'VAE file',
+    'vae.pathPh': 'Empty — Settings default or model built-in',
+    'vae.pathHint': 'A file here overrides the VAE for this generation only. Leave empty to use the VAE from Settings → Advanced, or the model’s built-in VAE when Settings has none.',
+    'vae.browse': 'Choose a VAE file',
+    'vae.clear': 'Clear VAE file',
+    'vae.pickTitle': 'Choose a VAE file',
+    'vae.pickFailed': 'Could not open the VAE file picker',
+    'vae.builtinToggle': 'Use the model’s built-in VAE',
+    'vae.builtinHint': 'Ignores the VAE file from Settings for this generation.',
+    'vae.decode': 'VAE decode',
+    'vae.decodeTiled': 'Tiled',
+    'vae.decodeFull': 'Full',
+    'vae.decodeHint': 'Auto tiles large images and quiet jobs to save memory. Tiled always decodes in tiles; Full decodes the whole frame at once (quiet mode still tiles).',
     'extra.quiet': 'Quiet mode',
     'extra.quietHint': 'Lets the model use only part of your hardware while you work at the PC.',
     'extra.fit': 'Fit to desktop',
@@ -179,6 +234,8 @@ register('studio', {
     'validation.backend': 'Pick a backend from the list.',
     'validation.loraWeight': 'LoRA weight must be a number from −4 to 4.',
     'validation.loraLimit': 'At most 16 LoRAs can be used at once.',
+    'validation.vaePath': 'The VAE path must not contain NUL characters or exceed 4096 characters.',
+    'validation.vaeDecode': 'Pick a VAE decode mode from the list.',
     'validation.noModel': 'No ready models. Import a model in Settings first.',
 
     'details.title': 'Generation details',
@@ -203,7 +260,7 @@ register('studio', {
     sub: 'Опишите идею — модель нарисует обои для рабочего стола.',
     openImages: 'Папка с изображениями',
     parameters: 'Параметры',
-    toggleParams: 'Показать или скрыть параметры',
+    'toggleParams': 'Показать или скрыть параметры',
 
     'model.label': 'Модель',
     'model.default': 'Модель по умолчанию',
@@ -224,13 +281,45 @@ register('studio', {
     'stage.missing': 'Файл изображения не найден',
     'stage.missingHint': 'Возможно, его переместили или удалили из папки с изображениями.',
     'stage.rendering': 'Rendering',
-    'stage.magicTitle': 'Генерация обоев…',
     'stage.starting': 'Запуск worker…',
     'stage.loading': 'Загрузка модели…',
-    'stage.sampling': 'Step {step} / {total}',
+    'stage.sampling': 'Шаг {step} из {total}',
+    'stage.samplingPlain': 'Генерация',
+    'stage.executing': 'Выполнение модели…',
+    'stage.preparing': 'Подготовка модели…',
+    'stage.compiling': 'Компиляция движка…',
+    'stage.tiling': 'Разбиение изображения на фрагменты…',
+    'stage.vaeEncode': 'Кодирование VAE…',
+    'stage.vaeDecode': 'Декодирование изображения…',
+    'stage.audioDecode': 'Декодирование аудио…',
+    'stage.videoUpscale': 'Увеличение видео…',
+    'stage.saving': 'Сохранение изображения…',
+    'stage.paused': 'Пауза',
+    'stage.pausedAt': 'Пауза на этапе: {stage}',
+    'stage.waitingFor': 'Ожидание: {reasons}',
+    'stage.continueAnyway': 'Продолжить',
+    'stage.continueHint': 'Снимает фоновые ограничения; проверка безопасности памяти остаётся.',
+    'wait.userActive': 'вы активно работаете за компьютером',
+    'wait.schedulerPaused': 'планировщик на паузе',
+    'wait.battery': 'питание от батареи',
+    'wait.externalCpu': 'другие приложения нагружают CPU',
+    'wait.externalGpu': 'другие приложения нагружают GPU',
+    'wait.lowRam': 'мало свободной памяти',
+    'wait.other': 'фоновые условия не выполнены',
+    'wait.schedLocked': 'рабочий стол не заблокирован',
+    'wait.schedIdle': 'компьютер не простаивает',
+    'wait.schedCpu': 'слишком высокая загрузка CPU',
+    'wait.schedGpu': 'слишком высокая загрузка GPU',
+    'wait.schedGpuUnavailable': 'загрузка GPU недоступна',
+    'wait.schedRam': 'мало свободной памяти',
+    'wait.schedBusy': 'worker занят',
+    'wait.schedMemory': 'недостаточно свободной памяти',
+    'wait.schedPaused': 'планировщик на паузе',
+    'wait.schedNoUser': 'нет активного пользователя',
+    'wait.schedOther': 'условия расписания не выполнены',
     'stage.elapsed': 'Прошло {time}',
     'stage.eta': 'осталось {time}',
-    'stage.stepPill': 'Step {step} / {total}',
+    'stage.stepPill': 'Шаг {step} / {total}',
     'stage.activeBadge': 'Генерация',
     'stage.queuedBadge': 'В очереди: {count}',
     'stage.cancelHint': 'Останавливает текущую генерацию; результат не сохранится.',
@@ -273,6 +362,7 @@ register('studio', {
     'toast.loraLimit': 'Можно включить не более {count} LoRA',
     'toast.nothingToCopy': 'Нечего копировать',
     'toast.reset': 'Восстановлены значения из настроек',
+    'toast.continueRequested': 'Продолжаем приостановленную генерацию',
     'composer.label': 'Prompt',
     'composer.placeholder': 'Опишите обои, которые хотите создать…',
     'composer.promptAria': 'Prompt для обоев',
@@ -291,6 +381,7 @@ register('studio', {
     'section.sampler': 'Sampler',
     'section.engine': 'Backend',
     'section.lora': 'LoRA',
+    'section.vae': 'VAE',
     'section.extra': 'Рабочий стол и прочее',
     'size.desktop': 'Рабочий стол',
     'size.desktopTip': 'Основной дисплей: {w} × {h}',
@@ -334,6 +425,27 @@ register('studio', {
     'lora.unverified': 'Не проверено',
     'lora.inherited': 'От модели',
     'lora.inheritedTip': 'Эта LoRA привязана к выбранной модели в настройках',
+    'vae.effective': 'Итоговый VAE',
+    'vae.sourceBuiltin': 'Встроенный',
+    'vae.sourceSettings': 'Из настроек',
+    'vae.sourceCustom': 'Переопределён',
+    'vae.builtinName': 'VAE модели',
+    'vae.summaryBuiltin': 'Встроенный',
+    'vae.summarySettings': 'Настройки · {name}',
+    'vae.summaryCustom': 'Свой · {name}',
+    'vae.path': 'Файл VAE',
+    'vae.pathPh': 'Пусто — VAE из настроек или встроенный',
+    'vae.pathHint': 'Файл здесь заменяет VAE только для этой генерации. Оставьте пустым, чтобы использовать VAE из «Настройки → Дополнительно», а если он там не задан — встроенный VAE модели.',
+    'vae.browse': 'Выбрать файл VAE',
+    'vae.clear': 'Очистить файл VAE',
+    'vae.pickTitle': 'Выберите файл VAE',
+    'vae.pickFailed': 'Не удалось открыть выбор файла VAE',
+    'vae.builtinToggle': 'Использовать встроенный VAE модели',
+    'vae.builtinHint': 'Игнорирует файл VAE из настроек для этой генерации.',
+    'vae.decode': 'Декодирование VAE',
+    'vae.decodeTiled': 'Плитками',
+    'vae.decodeFull': 'Полный кадр',
+    'vae.decodeHint': '«Авто» включает плитки для больших изображений и тихих задач, чтобы экономить память. «Плитками» всегда декодирует по частям; «Полный кадр» — целиком (в тихом режиме всё равно используются плитки).',
     'extra.quiet': 'Тихий режим',
     'extra.quietHint': 'Модель использует лишь часть ресурсов, пока вы работаете за компьютером.',
     'extra.fit': 'Вписать в рабочий стол',
@@ -358,6 +470,8 @@ register('studio', {
     'validation.backend': 'Выберите backend из списка.',
     'validation.loraWeight': 'Вес LoRA — число от −4 до 4.',
     'validation.loraLimit': 'Одновременно можно использовать не более 16 LoRA.',
+    'validation.vaePath': 'Путь к VAE не должен содержать NUL-символы или быть длиннее 4096 символов.',
+    'validation.vaeDecode': 'Выберите режим декодирования VAE из списка.',
     'validation.noModel': 'Нет готовых моделей. Сначала импортируйте модель в настройках.',
 
     'details.title': 'Подробности генерации',
@@ -385,6 +499,7 @@ register('studio', {
 const SAMPLERS = ['auto', 'euler', 'euler_a', 'heun', 'dpm2', 'dpm++2s_a', 'dpm++2m', 'dpm++2mv2', 'ipndm', 'ipndm_v', 'lcm', 'ddim_trailing', 'er_sde'];
 const SCHEDULERS = ['auto', 'discrete', 'karras', 'exponential', 'ays', 'gits', 'sgm_uniform', 'simple', 'normal', 'ddim_uniform', 'beta', 'kl_optimal'];
 const BACKENDS = ['auto', 'cpu', 'cuda', 'vulkan'];
+const VAE_DECODE_MODES = ['auto', 'tiled', 'full'];
 const BACKEND_ICONS = { auto: 'sparkles', cpu: 'cpu', cuda: 'zap', vulkan: 'gauge' };
 const NICE = {
   euler: 'Euler', euler_a: 'Euler a', heun: 'Heun', dpm2: 'DPM2', 'dpm++2s_a': 'DPM++ 2S a',
@@ -396,6 +511,7 @@ const NICE = {
 };
 const MIN_SIDE = 64, MAX_SIDE = 8192, MAX_AREA = 4096 * 4096;
 const MAX_PROMPT_BYTES = 8000, MAX_STEPS = 150, MAX_CFG = 30, MAX_LORA_WEIGHT = 4, MAX_LORAS = 16;
+const MAX_VAE_PATH = 4096;
 const SIZE_PRESETS = [
   { id: 'desktop', desktop: true },
   { id: '16:9', w: 1920, h: 1080 },
@@ -404,7 +520,7 @@ const SIZE_PRESETS = [
   { id: '1:1', w: 1024, h: 1024 },
 ];
 const WALLPAPER_TARGETS = ['desktop', 'lock', 'both'];
-const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: false, extra: false };
+const SECTION_DEFAULTS = { size: true, generation: true, sampler: false, engine: false, lora: false, vae: false, extra: false };
 
 let form = null;                 // working copy of the generation form (strings, like the old GUI)
 let pickedGenModelId = '';       // '' = default model from settings
@@ -444,6 +560,58 @@ function backendLabel(v) {
   return NICE[v] || String(v);
 }
 
+function vaeDecodeLabel(v) {
+  if (v === 'tiled') return t('studio.vae.decodeTiled');
+  if (v === 'full') return t('studio.vae.decodeFull');
+  return tc('status.auto');
+}
+
+function globalVaePath() {
+  return String((getState().settings || {}).vae_path ?? '').trim();
+}
+
+// What the engine will actually use for the current Studio selection:
+// an explicit Studio file → the Settings VAE (unless built-in is forced) → model built-in.
+function effectiveVae() {
+  const custom = String(form.vae_path ?? '').trim();
+  if (custom) return { source: 'custom', path: custom };
+  if (form.vae_builtin) return { source: 'builtin', path: '' };
+  const globalPath = globalVaePath();
+  if (globalPath) return { source: 'settings', path: globalPath };
+  return { source: 'builtin', path: '' };
+}
+
+function vaeSourceLabel(source) {
+  if (source === 'custom') return t('studio.vae.sourceCustom');
+  if (source === 'settings') return t('studio.vae.sourceSettings');
+  return t('studio.vae.sourceBuiltin');
+}
+
+function vaeSummary() {
+  const eff = effectiveVae();
+  let label;
+  if (eff.source === 'builtin') label = t('studio.vae.summaryBuiltin');
+  else {
+    const name = basename(eff.path) || eff.path;
+    label = eff.source === 'settings'
+      ? t('studio.vae.summarySettings', { name })
+      : t('studio.vae.summaryCustom', { name });
+  }
+  return `${label} · ${vaeDecodeLabel(form.vae_decode)}`;
+}
+
+function effectiveVaeHtml() {
+  const eff = effectiveVae();
+  const name = eff.path ? (basename(eff.path) || eff.path) : t('studio.vae.builtinName');
+  const title = eff.path ? ` title="${esc(eff.path)}"` : '';
+  return `
+    <span class="studio-vae-effective-label">${esc(t('studio.vae.effective'))}</span>
+    <span class="studio-vae-effective-main">
+      <span class="studio-vae-badge is-${eff.source}">${esc(vaeSourceLabel(eff.source))}</span>
+      <span class="studio-vae-effective-path"${title}>${esc(name)}</span>
+    </span>`;
+}
+
 // Destination used by the service when a generated job applies itself.
 function wallpaperTargetDefault() {
   const v = (getState().settings || {}).wallpaper_target;
@@ -473,6 +641,9 @@ function stateDefaults(s, monitors) {
     quiet: Boolean(s.quiet_mode),
     fit_desktop: Boolean(s.auto_fit_desktop),
     allow_upscale: Boolean(s.upscale_to_desktop),
+    vae_path: '',
+    vae_builtin: false,
+    vae_decode: 'auto',
     loras: inheritedEntriesFor(defaultModelIdFor(s)),
   };
 }
@@ -487,7 +658,8 @@ function ensureForm() {
   } else {
     form = {
       prompt: '', negative_prompt: '', width: '1024', height: '1024', steps: '20', cfg: '7.0', seed: '-1',
-      sampler: 'auto', scheduler: 'auto', backend: 'auto', quiet: false, fit_desktop: false, allow_upscale: false, loras: [],
+      sampler: 'auto', scheduler: 'auto', backend: 'auto', quiet: false, fit_desktop: false, allow_upscale: false,
+      vae_path: '', vae_builtin: false, vae_decode: 'auto', loras: [],
     };
   }
   applyModelInheritance();
@@ -604,19 +776,102 @@ function activeProgress() {
   return { active, queuedCount: Math.max(queuedJobs.length, queuedStatus) };
 }
 
+function stageLabelFor(stage, step, total) {
+  switch (String(stage || '').trim().toLowerCase()) {
+    case 'starting': return t('studio.stage.starting');
+    case 'loading': return t('studio.stage.loading');
+    case 'executing': return t('studio.stage.executing');
+    case 'preparing': return t('studio.stage.preparing');
+    case 'compiling': return t('studio.stage.compiling');
+    case 'tiling': return t('studio.stage.tiling');
+    case 'vae_encode': return t('studio.stage.vaeEncode');
+    case 'decode':
+    case 'vae_decode': return t('studio.stage.vaeDecode');
+    case 'audio_decode': return t('studio.stage.audioDecode');
+    case 'video_upscale': return t('studio.stage.videoUpscale');
+    case 'saving': return t('studio.stage.saving');
+    case 'sampling': return total > 0 ? t('studio.stage.sampling', { step, total }) : t('studio.stage.samplingPlain');
+    default: return '';
+  }
+}
+
+function waitReasonText(reason) {
+  const key = String(reason || '').trim();
+  if (key === 'user-active') return t('studio.wait.userActive');
+  if (key === 'scheduler-paused') return t('studio.wait.schedulerPaused');
+  if (key === 'battery') return t('studio.wait.battery');
+  if (key === 'external-cpu') return t('studio.wait.externalCpu');
+  if (key === 'external-gpu') return t('studio.wait.externalGpu');
+  if (key === 'low-ram') return t('studio.wait.lowRam');
+  return t('studio.wait.other');
+}
+
+function scheduleWaitText(key) {
+  switch (String(key || '').trim()) {
+    case 'locked': return t('studio.wait.schedLocked');
+    case 'idle': return t('studio.wait.schedIdle');
+    case 'cpu': return t('studio.wait.schedCpu');
+    case 'gpu': return t('studio.wait.schedGpu');
+    case 'gpu-unavailable': return t('studio.wait.schedGpuUnavailable');
+    case 'ram': return t('studio.wait.schedRam');
+    case 'busy': return t('studio.wait.schedBusy');
+    case 'battery': return t('studio.wait.battery');
+    case 'memory': return t('studio.wait.schedMemory');
+    case 'paused': return t('studio.wait.schedulerPaused');
+    case 'no-user': return t('studio.wait.schedNoUser');
+    default: return t('studio.wait.schedOther');
+  }
+}
+
+function pausedWaitText(job) {
+  const parts = [];
+  const seen = new Set();
+  const add = (value) => {
+    const text = String(value || '').trim();
+    if (!text || seen.has(text)) return;
+    seen.add(text);
+    parts.push(text);
+  };
+  const reasons = Array.isArray(job && job.wait_reasons) ? job.wait_reasons : [];
+  for (const reason of reasons) add(waitReasonText(reason));
+  const scheduleId = job && job.params ? String(job.params.schedule_id || '').trim() : '';
+  if (scheduleId) {
+    const st = getState();
+    const waits = st && st.status && Array.isArray(st.status.schedule_waits) ? st.status.schedule_waits : [];
+    const match = waits.find((w) => w && String(w.schedule_id) === scheduleId);
+    if (match) {
+      const key = String(match.key || '').trim();
+      const detail = String(match.detail || '').trim();
+      add(key && key !== 'generic' ? scheduleWaitText(key) : (detail || scheduleWaitText(key)));
+    }
+  }
+  return parts.join(' · ');
+}
+
 function jobProgress(job) {
   const total = Number(job.progress_total) || Number(job.params && job.params.steps) || 0;
   const rawStep = Number(job.progress_step) || 0;
   const step = total > 0 ? Math.min(rawStep, total) : rawStep;
-  const stage = job.stage || '';
-  const determinate = total > 0 && (stage === 'sampling' || rawStep > 0);
+  const stage = String(job.stage || '').trim().toLowerCase();
+  const paused = stage === 'paused';
+  const stageBefore = String(job.stage_before_pause || '').trim().toLowerCase();
+  const visualStage = paused ? stageBefore : stage;
+  const determinate = total > 0 && (visualStage === 'sampling' || rawStep > 0);
   const pct = determinate ? Math.max(0, Math.min(100, (step / total) * 100)) : 0;
-  let label = t('studio.stage.starting');
-  if (stage === 'loading') label = t('studio.stage.loading');
-  else if (stage === 'sampling' && total > 0) label = t('studio.stage.sampling', { step, total });
+  const stageText = stageLabelFor(visualStage, step, total);
+  const label = paused ? t('studio.stage.paused') : (stageText || t('studio.stage.samplingPlain'));
+  const pausedWhere = paused && stageText
+    ? t('studio.stage.pausedAt', { stage: stageText.replace(/…$/, '') })
+    : '';
+  const waitText = paused ? pausedWaitText(job) : '';
   const elapsedMs = Number(job.elapsed_ms) || 0;
-  const etaMs = determinate && step > 0 && total > step ? Math.round((elapsedMs / step) * (total - step)) : null;
-  return { total, step, stage, determinate, pct, label, elapsedMs, etaMs };
+  const etaMs = !paused && determinate && step > 0 && total > step
+    ? Math.round((elapsedMs / step) * (total - step))
+    : null;
+  return {
+    total, step, stage, paused, activeStage: visualStage, determinate, pct, label,
+    pausedWhere, waitText, elapsedMs, etaMs,
+  };
 }
 
 /* ==========================================================================
@@ -650,6 +905,7 @@ function summaryFor(sec) {
     if (!bound.length) return t('studio.lora.summaryNone');
     return `${enabledLoras().length} / ${bound.length}`;
   }
+  if (sec === 'vae') return vaeSummary();
   if (sec === 'extra') {
     const on = [];
     if (form.quiet) on.push(t('studio.extra.quiet'));
@@ -744,13 +1000,17 @@ function generatingStageHtml(active) {
         <div class="studio-magic-motes">${motes}</div>
         <div class="studio-magic-veil"></div>
       </div>
-      <div class="studio-gen">
-        <div class="studio-gen-title">${esc(t('studio.stage.magicTitle'))}</div>
+      <div class="studio-gen${info.paused ? ' is-paused' : ''}">
         <div class="studio-gen-phase">
           <span class="studio-gen-spinner" aria-hidden="true">${ui.spinner(18)}</span>
           <span class="studio-gen-sub" data-gen="label">${esc(info.label)}</span>
         </div>
         ${prompt ? `<div class="studio-gen-prompt">${esc(prompt)}</div>` : ''}
+        <div class="studio-gen-paused" data-gen="paused"${info.paused ? '' : ' hidden'}>
+          <div class="studio-gen-paused-where" data-gen="paused-where">${esc(info.pausedWhere)}</div>
+          <div class="studio-gen-paused-waits" data-gen="paused-waits">${info.waitText ? esc(t('studio.stage.waitingFor', { reasons: info.waitText })) : ''}</div>
+          <button type="button" class="btn btn-primary btn-sm" data-act="continue-anyway" title="${esc(t('studio.stage.continueHint'))}">${icon('play', 13)}<span>${esc(t('studio.stage.continueAnyway'))}</span></button>
+        </div>
         <div class="bar studio-gen-bar ${info.determinate ? '' : 'bar-indeterminate'}"><i data-gen="bar" style="width:${info.pct.toFixed(1)}%"></i></div>
         <div class="studio-gen-stats">
           <span data-gen="elapsed">${esc(t('studio.stage.elapsed', { time: fmtDuration(info.elapsedMs) }))}</span>
@@ -1033,6 +1293,38 @@ function loraSectionBody() {
     </div>`;
 }
 
+function vaeSectionBody() {
+  const pathVal = String(form.vae_path ?? '');
+  const hasCustom = !!pathVal.trim();
+  const hasGlobal = !!globalVaePath();
+  const showBuiltin = !hasCustom && hasGlobal;
+  const builtinChecked = showBuiltin && !!form.vae_builtin;
+  return `
+    <div class="studio-vae-effective" data-vae-effective>${effectiveVaeHtml()}</div>
+    <div class="field">
+      <label class="field-label" for="st-vae-path">${esc(t('studio.vae.path'))}</label>
+      <div class="studio-vae-row">
+        <input class="input" id="st-vae-path" type="text" data-f="vae_path" value="${esc(pathVal)}" placeholder="${esc(t('studio.vae.pathPh'))}" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn btn-secondary btn-icon" data-act="browse-vae" title="${esc(t('studio.vae.browse'))}" aria-label="${esc(t('studio.vae.browse'))}">${icon('folder-search', 16)}</button>
+        <button type="button" class="btn btn-ghost btn-icon" data-act="clear-vae" title="${esc(t('studio.vae.clear'))}" aria-label="${esc(t('studio.vae.clear'))}"${hasCustom ? '' : ' disabled'}>${icon('x', 16)}</button>
+      </div>
+      <p class="field-hint">${esc(t('studio.vae.pathHint'))}</p>
+    </div>
+    <div class="studio-vae-builtin-wrap" data-vae-builtin-row${showBuiltin ? '' : ' hidden'}>
+      <label class="check studio-vae-builtin" for="st-vae-builtin">
+        <input id="st-vae-builtin" type="checkbox" data-vae-builtin aria-describedby="st-vae-builtin-hint"${builtinChecked ? ' checked' : ''}${showBuiltin ? '' : ' disabled'}>
+        <span class="check-box" aria-hidden="true"></span>
+        <span class="studio-vae-builtin-text">${esc(t('studio.vae.builtinToggle'))}</span>
+      </label>
+      <p class="field-hint" id="st-vae-builtin-hint">${esc(t('studio.vae.builtinHint'))}</p>
+    </div>
+    <div class="field">
+      <label class="field-label">${esc(t('studio.vae.decode'))}</label>
+      <div data-select="vae_decode"></div>
+      <p class="field-hint">${esc(t('studio.vae.decodeHint'))}</p>
+    </div>`;
+}
+
 function switchRowHtml(key, label, hint, checked, extra = '') {
   return `
     <div class="studio-switch-row${extra ? ' ' + extra : ''}">
@@ -1067,6 +1359,7 @@ function inspectorHtml() {
     </div>
     <div class="studio-secs">
       ${sectionHtml('lora', 'layers', loraSectionBody())}
+      ${sectionHtml('vae', 'image', vaeSectionBody())}
       ${sectionHtml('size', 'ruler', sizeSectionBody())}
       ${sectionHtml('generation', 'gauge', generationSectionBody())}
       ${sectionHtml('sampler', 'orbit', samplerSectionBody())}
@@ -1184,6 +1477,26 @@ function renderLoraList(P) {
   if (body) body.innerHTML = loraSectionBody();
 }
 
+function updateVaeState(P) {
+  const page = P && P.page;
+  if (!page) return;
+  const effBox = page.querySelector('[data-vae-effective]');
+  if (effBox) effBox.innerHTML = effectiveVaeHtml();
+  const hasCustom = !!String(form.vae_path ?? '').trim();
+  const hasGlobal = !!globalVaePath();
+  const showBuiltin = !hasCustom && hasGlobal;
+  if (!showBuiltin) form.vae_builtin = false;
+  const wrap = page.querySelector('[data-vae-builtin-row]');
+  if (wrap) wrap.hidden = !showBuiltin;
+  const check = page.querySelector('[data-vae-builtin]');
+  if (check) {
+    check.disabled = !showBuiltin;
+    check.checked = showBuiltin && !!form.vae_builtin;
+  }
+  const clearBtn = page.querySelector('[data-act="clear-vae"]');
+  if (clearBtn) clearBtn.disabled = !hasCustom;
+}
+
 function syncAll(P) {
   const page = P.page;
   page.querySelectorAll('textarea[data-f], input[data-f]').forEach((el) => {
@@ -1207,8 +1520,10 @@ function syncAll(P) {
   P.selects.sampler?.setValue(form.sampler, { silent: true });
   P.selects.scheduler?.setValue(form.scheduler, { silent: true });
   P.selects.backend?.setValue(form.backend, { silent: true });
+  P.selects.vae_decode?.setValue(VAE_DECODE_MODES.includes(form.vae_decode) ? form.vae_decode : 'auto', { silent: true });
   P.selects.model?.setValue(pickedGenModelId, { silent: true });
   renderLoraList(P);
+  updateVaeState(P);
   updateCounters(P);
   updateAutoGrow(P);
   updateSummaries(page);
@@ -1292,11 +1607,16 @@ function updateLive(P) {
     const gen = P.refs.stage.querySelector('.studio-gen');
     if (gen && active) {
       const info = jobProgress(active);
+      gen.classList.toggle('is-paused', info.paused);
       const gLabel = gen.querySelector('[data-gen="label"]');
       const gElapsed = gen.querySelector('[data-gen="elapsed"]');
       const gEta = gen.querySelector('[data-gen="eta"]');
       const gDot = gen.querySelector('[data-gen="dot"]');
       const gBar = gen.querySelector('[data-gen="bar"]');
+      const gPaused = gen.querySelector('[data-gen="paused"]');
+      const gPausedWhere = gen.querySelector('[data-gen="paused-where"]');
+      const gPausedWaits = gen.querySelector('[data-gen="paused-waits"]');
+      const gContinueTitle = gen.querySelector('[data-act="continue-anyway"]');
       if (gLabel) gLabel.textContent = info.label;
       if (gElapsed) gElapsed.textContent = t('studio.stage.elapsed', { time: fmtDuration(info.elapsedMs) });
       if (gEta) {
@@ -1308,6 +1628,14 @@ function updateLive(P) {
         gBar.style.width = `${info.pct.toFixed(1)}%`;
         gBar.parentElement.classList.toggle('bar-indeterminate', !info.determinate);
       }
+      if (gPaused) gPaused.hidden = !info.paused;
+      if (gPausedWhere) gPausedWhere.textContent = info.paused ? info.pausedWhere : '';
+      if (gPausedWaits) {
+        gPausedWaits.textContent = info.paused && info.waitText
+          ? t('studio.stage.waitingFor', { reasons: info.waitText })
+          : '';
+      }
+      if (gContinueTitle) gContinueTitle.title = t('studio.stage.continueHint');
     }
   }
 }
@@ -1586,6 +1914,10 @@ function validateForm() {
   if (!SCHEDULERS.includes(form.scheduler)) add('scheduler', t('studio.validation.scheduler'));
   if (!BACKENDS.includes(form.backend)) add('backend', t('studio.validation.backend'));
 
+  if (!VAE_DECODE_MODES.includes(form.vae_decode)) add('vae_decode', t('studio.validation.vaeDecode'));
+  const vaeRaw = String(form.vae_path ?? '').trim();
+  if (vaeRaw.includes('\0') || vaeRaw.length > MAX_VAE_PATH) add('vae_path', t('studio.validation.vaePath'));
+
   if (!readyModels().length) add('model', t('studio.validation.noModel'));
 
   const lib = loraLibrary();
@@ -1604,6 +1936,12 @@ function validateForm() {
   if (loras.length > MAX_LORAS) add('lora', t('studio.validation.loraLimit'));
 
   const settings = getState().settings || {};
+  // null = follow the Settings VAE path (or the model's built-in VAE when
+  // Settings is empty); '' = explicitly use the model's built-in VAE; a path =
+  // per-generation override. Never send an empty string as a custom file path.
+  let vaePath = null;
+  if (vaeRaw) vaePath = vaeRaw;
+  else if (form.vae_builtin) vaePath = '';
   const params = {
     prompt,
     negative_prompt: negative,
@@ -1624,6 +1962,8 @@ function validateForm() {
     schedule_id: null,
     loras,
     use_model_loras: false,
+    vae_path: vaePath,
+    vae_decode: VAE_DECODE_MODES.includes(form.vae_decode) ? form.vae_decode : 'auto',
     fit_to_desktop: !!form.fit_desktop,
     allow_upscale: !!(form.fit_desktop && form.allow_upscale),
     target_width: 0,
@@ -1664,6 +2004,23 @@ async function submitGenerate(P) {
 async function cancelJob() {
   cancelRequestedAt = Date.now();
   try { await actions.cancelActiveJob(); } catch { /* actions already reports */ }
+}
+
+async function continuePausedJob(btn) {
+  if (!(btn instanceof HTMLElement)) return;
+  if (btn.disabled || btn.getAttribute('aria-busy') === 'true') return;
+  const { active } = activeProgress();
+  btn.setAttribute('aria-busy', 'true');
+  btn.disabled = true;
+  try {
+    const ok = await actions.continueJobAnyway(active ? active.id : '');
+    if (ok) ui.toast.info(t('studio.toast.continueRequested'));
+  } finally {
+    if (btn.isConnected) {
+      btn.removeAttribute('aria-busy');
+      btn.disabled = false;
+    }
+  }
 }
 
 /* ==========================================================================
@@ -1796,10 +2153,9 @@ function applySettingsChange(P, s) {
   if (changed) syncAll(P);
   else {
     refreshModelSelect(P);
-    if (lorasChanged) {
-      renderLoraList(P);
-      updateSummaries(P.page);
-    }
+    if (lorasChanged) renderLoraList(P);
+    updateVaeState(P);
+    updateSummaries(P.page);
   }
   hideValidation(P);
 }
@@ -1826,6 +2182,22 @@ function applyDraft(d) {
   if (typeof d.quiet === 'boolean') form.quiet = d.quiet;
   if (typeof d.fit_desktop === 'boolean') form.fit_desktop = d.fit_desktop;
   if (typeof d.allow_upscale === 'boolean') form.allow_upscale = d.allow_upscale;
+  if (Object.prototype.hasOwnProperty.call(d, 'vae_path')) {
+    if (typeof d.vae_path === 'string') {
+      const v = d.vae_path.trim();
+      form.vae_path = v;
+      if (v) form.vae_builtin = false;
+      else if (typeof d.vae_builtin === 'boolean') form.vae_builtin = d.vae_builtin;
+      else form.vae_builtin = true; // explicit empty string = model built-in VAE
+    } else if (d.vae_path === null) {
+      form.vae_path = '';
+      form.vae_builtin = false;
+    }
+  }
+  if (typeof d.vae_builtin === 'boolean' && !String(form.vae_path ?? '').trim()) {
+    form.vae_builtin = d.vae_builtin;
+  }
+  if (VAE_DECODE_MODES.includes(d.vae_decode)) form.vae_decode = d.vae_decode;
   if (form.negative_prompt && !sections.negative) {
     sections.negative = true;
     persistSession('studioSections', sections);
@@ -1847,12 +2219,42 @@ function applyDraft(d) {
   return ok ? 'studio.toast.draft' : 'studio.toast.draftModel';
 }
 
+async function browseVae(P) {
+  let picked;
+  try {
+    picked = await api.pickFile('vae', false, t('studio.vae.pickTitle'));
+  } catch (err) {
+    ui.toast.error(t('studio.vae.pickFailed'), { detail: api.humanError(err) });
+    return;
+  }
+  const path = Array.isArray(picked) ? picked[0] : (picked || '');
+  if (!path || !P.page || !document.body.contains(P.page)) return;
+  form.vae_path = path;
+  form.vae_builtin = false;
+  const input = P.page.querySelector('[data-f="vae_path"]');
+  if (input) { input.value = path; input.classList.remove('is-invalid'); }
+  updateVaeState(P);
+  updateSummaries(P.page);
+  hideValidation(P);
+}
+
+function clearVae(P) {
+  form.vae_path = '';
+  form.vae_builtin = false;
+  const input = P.page.querySelector('[data-f="vae_path"]');
+  if (input) { input.value = ''; input.classList.remove('is-invalid'); }
+  updateVaeState(P);
+  updateSummaries(P.page);
+  hideValidation(P);
+}
+
 function handleAction(kind, act, P) {
   switch (kind) {
     case 'images-folder': ui.openFolderWithToast(getState().imagesDir || (getState().boot && getState().boot.imagesDir) || ''); break;
     case 'toggle-params': toggleInspector(P); break;
     case 'generate': submitGenerate(P); break;
     case 'cancel': cancelJob(); break;
+    case 'continue-anyway': continuePausedJob(act); break;
     case 'toggle-neg': toggleNegative(P); break;
     case 'clear-prompt': clearPrompt(P); break;
     case 'swap': swapDims(P); break;
@@ -1862,6 +2264,8 @@ function handleAction(kind, act, P) {
     case 'toggle-sec': toggleSection(act, P); break;
     case 'open-models': navigate('settings', { tab: 'models' }); break;
     case 'open-loras': navigate('settings', { tab: 'loras' }); break;
+    case 'browse-vae': browseVae(P); break;
+    case 'clear-vae': clearVae(P); break;
     case 'apply': case 'apply-lock': case 'save': case 'copy-image': case 'copy-prompt': case 'folder': handlePreviewAction(kind); break;
     case 'details': openDetails(P); break;
     default: break;
@@ -1928,6 +2332,20 @@ function mountSelects(P) {
   make('sampler', SAMPLERS, t('studio.sampler.sampler'));
   make('scheduler', SCHEDULERS, t('studio.sampler.scheduler'));
   make('backend', BACKENDS, t('studio.engine.backend'), (v) => BACKEND_ICONS[v] || '');
+  const vaeDecode = createSelect({
+    options: VAE_DECODE_MODES.map((v) => ({ value: v, label: vaeDecodeLabel(v) })),
+    value: VAE_DECODE_MODES.includes(form.vae_decode) ? form.vae_decode : 'auto',
+    searchable: false,
+    ariaLabel: t('studio.vae.decode'),
+    onChange: (v) => {
+      form.vae_decode = v;
+      updateSummaries(page);
+      hideValidation(P);
+    },
+  });
+  const vaeSlot = page.querySelector('[data-select="vae_decode"]');
+  if (vaeSlot) vaeSlot.appendChild(vaeDecode.el);
+  P.selects.vae_decode = vaeDecode;
 }
 
 function syncStage(P) {
@@ -2032,6 +2450,7 @@ function mount(root, params) {
   P.refs.toggleParams = page.querySelector('.studio-params-toggle');
 
   mountSelects(P);
+  updateVaeState(P);
   renderStage(P);
   updatePreviewDependent(P);
   updateCounters(P);
@@ -2066,6 +2485,10 @@ function mount(root, params) {
       if (key === 'prompt' || key === 'negative_prompt') {
         updateCounters(P);
         autoGrow(el, key === 'prompt' ? 150 : 110);
+      } else if (key === 'vae_path') {
+        if (el.value.trim()) form.vae_builtin = false;
+        updateVaeState(P);
+        updateSummaries(page);
       } else if (key === 'width' || key === 'height' || key === 'steps' || key === 'cfg' || key === 'seed') {
         updateSummaries(page);
       }
@@ -2093,6 +2516,13 @@ function mount(root, params) {
   const onChange = (ev) => {
     const el = ev.target;
     if (!el || !el.matches) return;
+    if (el.matches('[data-vae-builtin]')) {
+      form.vae_builtin = el.checked && !String(form.vae_path ?? '').trim();
+      updateVaeState(P);
+      updateSummaries(page);
+      hideValidation(P);
+      return;
+    }
     if (el.matches('[data-lora-toggle]')) {
       handleLoraToggle(el.dataset.loraToggle, el.checked, el, P);
       return;
@@ -2113,6 +2543,7 @@ function mount(root, params) {
         const range = page.querySelector('[data-range="steps"]');
         if (range && Number.isFinite(n)) { range.value = String(Math.max(1, Math.min(MAX_STEPS, n))); setRangeFill(range); }
       }
+      if (key === 'vae_path') updateVaeState(P);
       updateSummaries(page);
     }
   };

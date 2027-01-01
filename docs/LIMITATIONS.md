@@ -345,10 +345,13 @@ claims of failure or success.
   the Tauri window/taskbar icon uses `crates\wallpaper-gui\icons\icon.ico`.
   Windows may cache stale taskbar/Explorer icons for the same path after an
   upgrade, in which case Explorer or the icon cache needs a refresh.
-- Theme support covers the in-app System / Light / Dark setting (System
-  follows the Windows `AppsUseLightTheme` value). Windows Contrast Themes
-  (high contrast) and the DWM accent color on title bars are not specifically
-  handled; the custom HTML titlebar follows the in-app theme tokens.
+- Theme support covers the in-app System / Light / Dark setting plus six
+  additional palettes (light: Sepia, Rose, Slate; dark: Forest, Ocean, Aurora);
+  System follows the Windows `AppsUseLightTheme` value. All themes share the
+  semantic CSS token set and are checked for WCAG text contrast by
+  `scripts/check-themes.mjs`. Windows Contrast Themes (high contrast) and the
+  DWM accent color on title bars are not specifically handled; the custom HTML
+  titlebar follows the in-app theme tokens.
 - The GUI follows the Windows "app mode" (`AppsUseLightTheme`), not the
   separate "Windows mode" (`SystemUsesLightTheme`) setting.
 
